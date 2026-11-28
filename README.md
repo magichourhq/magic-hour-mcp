@@ -142,21 +142,24 @@ MAGIC_HOUR_API_BASE_URL=https://api.sideko.dev/v1/mock/magichour/magic-hour/late
 ## Read-only workflow guidance
 
 `get_workflow_guide` accepts `video-face-swap`, `image-editor`, `image-to-video`,
-`video-generator`, `lip-sync`, `ugc-ads`, `talking-photo` or `media-apis`. It returns
-inputs, product and API documentation URLs, exact creation-tool names, ordered
+`video-generator`, `lip-sync`, `video-translator`, `ugc-ads`, `talking-photo` or
+`media-apis`. It returns inputs, product and API documentation URLs, exact creation-tool names, ordered
 steps, example requests, follow-up edits and review criteria. It makes no API
 request, spends no credits and does not verify account access. Like other tools, it requires the existing authentication flow.
 
 Clients can also discover the public `magic-hour://workflows/index` resource and
 read `magic-hour://workflows/{workflow}`. UGC uses `create_spoken_ad_video` with a
-prepared image, script and supported duration; image composition is a separate
-Image Editor call. Keep the returned project ID and use `wait_for_video_project`
-to retrieve the finished file.
+prepared image, script and supported duration. Reuse an approved image; use Image
+Editor only for a requested visual change or a source problem that prevents the shot.
+Keep the returned project ID and use `wait_for_video_project` to retrieve the finished file.
 
 For example, ask for `image-to-video` to animate an approved product photo directly,
 review the finished clip and reuse it for a later edit. Edit the still only when
 the requested appearance must change or a source problem prevents the shot. The `talking-photo` guide
 requires a portrait and an existing audio file; text alone cannot start that tool.
+The `video-translator` guide uses the source video's speech to translate, preserve
+the speaker's voice and synchronize lips in one job. Use `lip-sync` when replacement
+audio is already supplied. Do not add voice cloning or lip sync to the same translation.
 Guides describe workflows, not prevalidated generated outputs or account eligibility.
 
 This helps assistants that connect to this server select workflows; it does not

@@ -15,6 +15,7 @@ Workflow = Literal[
     "image-to-video",
     "video-generator",
     "lip-sync",
+    "video-translator",
     "ugc-ads",
     "talking-photo",
     "media-apis",
@@ -97,7 +98,22 @@ WORKFLOWS = {
         ],
         "example_request": "Make this character deliver my recorded line. Preserve the scene and let the entire sentence finish.",
         "follow_up": "Add captions to the accepted lip-synced clip rather than generating the performance again.",
-        "review": "Check mouth timing, pauses, face identity and cuts. Translation and voice production are separate steps.",
+        "review": "Check mouth timing, pauses, face identity and cuts. This route uses supplied replacement audio. To translate the original speech while preserving the speaker's voice and synchronizing lips, use translate_video instead; it includes all three steps.",
+    },
+    "video-translator": {
+        "title": "Dub a video while preserving the speaker's voice and syncing lips",
+        "input": "A source video containing speech, a supported target_language and the requested start_seconds/end_seconds interval. Read the creation schema for current language, duration, resolution and plan constraints.",
+        "product_url": f"{SITE}/products/ai-video-translator",
+        "api_docs_url": f"{DOCS}/api-reference/video-projects/ai-video-translator",
+        "creation_tool": "translate_video",
+        "steps": [
+            "Reuse the source clip. Pass a native attachment in video, or its uploaded path or supported direct file URL in assets.video_file_path.",
+            "Call translate_video with target_language and the requested interval. This one operation translates speech, preserves the speaker's voice and synchronizes lips; do not add separate voice cloning or lip-sync jobs for the same dub. Use lip-sync when replacement audio is already supplied.",
+            "Retain the returned id and use wait_for_video_project. After a timeout, resume the same project; download the completed video from its exact signed URL.",
+        ],
+        "example_request": "Dub this video into Spanish, keeping the speaker's voice and matching the lip movements. Show me the finished video.",
+        "follow_up": "Add captions only when requested. Retrieve the same project again for an expired download link instead of creating another dub.",
+        "review": "Watch and listen to the entire output. Check translated meaning, names and numbers, voice likeness, lip timing, scene continuity, soundtrack and the final word. Voice preservation and lip sync are capabilities, not guarantees of perfect fidelity; identify any review you cannot perform.",
     },
     "ugc-ads": {
         "title": "Create a scripted presenter video or ad",
@@ -106,7 +122,7 @@ WORKFLOWS = {
         "api_docs_url": f"{SITE}/openapi.json",
         "creation_tool": "create_spoken_ad_video",
         "steps": [
-            "Prepare the presenter image with Image Editor if needed; wait for the image result before creating the video.",
+            "Reuse an approved prepared image directly. Use Image Editor only for a requested visual change or a source problem that prevents the shot; wait for that image result before creating the video.",
             "Pass assets.image_file_path, the approved script and end_seconds to create_spoken_ad_video using supported account settings.",
             "Use wait_for_video_project with the returned id; review speech timing, identity and any spoken claims before reuse.",
         ],
@@ -122,7 +138,7 @@ WORKFLOWS = {
         "creation_tool": "create_talking_photo",
         "steps": [
             "Use a portrait and an existing approved recording. If the user has only text, obtain the audio first; this tool cannot turn text into speech.",
-            "Optionally colorize an old photo with colorize_photo and wait_for_image_project before animating it. Preserve the person's likeness.",
+            "Reuse the supplied portrait and recording, preserving the person's likeness and audio performance. Colorize or edit the portrait only when requested; wait for any requested image edit before animating it.",
             "Call create_talking_photo with the image and audio attachments or their existing Magic Hour paths. Include the full sentence in the selected segment, then wait_for_video_project.",
         ],
         "example_request": "Bring this old family portrait to life using my recording of the letter. Keep the face recognizable and include the full spoken passage.",
@@ -186,7 +202,7 @@ def register_workflow_guidance(mcp: FastMCP) -> None:
         output_schema=WORKFLOW_GUIDE_OUTPUT_SCHEMA,
         description=(
             'Returns required inputs, ordered steps, example requests and review criteria for '
-            'eight supported Magic Hour workflows. Use when planning a generation, not to run one. '
+            'supported Magic Hour workflows. Use when planning a generation, not to run one. '
             'Requires authentication but does not check account eligibility or spend credits.'
         ),
         annotations=ToolAnnotations(
