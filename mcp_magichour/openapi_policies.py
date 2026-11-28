@@ -117,8 +117,14 @@ API_TOOL_METADATA = {
     ("POST", "/v1/ai-video-translator"): (
         "translate_video",
         "Translate video",
-        "Translates speech in a supplied video segment into a supported target language. Starts a "
-        "background job that costs credits; returns a project id for wait_for_video_project.",
+        "Dub a supplied video segment into a supported target language while preserving the "
+        "speaker's voice and synchronizing lip movements to the translated speech. Supply the "
+        "source video, target_language and end_seconds; start_seconds selects the segment's start. "
+        "Translation, voice preservation and lip sync are included in this one operation; do not "
+        "add separate voice cloning or lip-sync jobs for the same dub. For an already prepared "
+        "replacement recording, use create_lip_sync_video instead. Starts a background job that "
+        "costs credits; returns a project id for wait_for_video_project. Review translation, voice "
+        "likeness and lip sync in the finished video; preservation is not a quality guarantee.",
     ),
     ("POST", "/v1/ai-video-upscaler"): (
         "upscale_video",
