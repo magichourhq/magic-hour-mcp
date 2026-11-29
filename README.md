@@ -49,11 +49,11 @@ and [billing options](https://docs.magichour.ai/billing/overview.md). The
 shows the upfront payment and effective cost when all credits are used.
 Audio, higher resolutions, and video-reference inputs change credit usage.
 
-The account read verifies API authorization and returns account information; it
-is not a request-specific price or eligibility quote. The current MCP tool
-contract has no such quote operation. A workflow guide does not validate the
-requested model, source media or plan access. Resolve unclear costs or access
-before creating a paid project.
+Use `get_account_info` to verify API access and check the account's plan and
+balance. For a supported request, use `estimate_image`, `estimate_video`, or
+`estimate_audio` with the operation and settings you plan to submit. Estimates
+check credit cost without starting a project or spending credits. Resolve any
+blocked settings or missing inputs before creating a paid project.
 
 For inspectable video examples, the [published image-to-video benchmark](https://github.com/magichourhq/ai-video-model-benchmark)
 provides source images, requests, all attempts and downloadable results. It
