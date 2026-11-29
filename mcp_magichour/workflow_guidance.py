@@ -32,7 +32,9 @@ WORKFLOWS = {
         "api_docs_url": f"{DOCS}/api-reference/video-projects/face-swap-video",
         "creation_tool": "swap_face_in_video",
         "steps": [
-            "Use the approved source face and target clip; upload local files with get_upload_urls and send their raw bytes to upload_url.",
+            "Reuse the approved face image and clip. In ChatGPT, pass the attached clip as video and the face as "
+            "source_face, or use replacement_faces for face mappings. For clients that can upload local file bytes "
+            "themselves, call get_upload_urls and send those bytes to upload_url.",
             "For one selected person in a multi-person clip, use detect_faces and get_face_detection_results, then assets.face_swap_mode=individual-faces with assets.face_mappings; do not swap every face.",
             "Call swap_face_in_video for the requested start_seconds and end_seconds, then wait_for_video_project with the returned id.",
         ],
