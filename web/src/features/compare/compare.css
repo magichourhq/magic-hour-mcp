@@ -1,0 +1,127 @@
+/* Two outputs share the preview area, so comparing doesn't change the card's height. Each pane fits its whole image. */
+.compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  align-self: stretch;
+  justify-self: stretch;
+  min-height: 0;
+  background: var(--line);
+}
+
+.compare-pane {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  place-items: center;
+  border: 2px solid transparent;
+  background: var(--panel-muted);
+}
+
+.compare-pane[data-selected] {
+  border-color: var(--accent);
+}
+
+.compare-select {
+  display: flex;
+  width: 100%;
+  min-height: 36px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 8px;
+  border: 0;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+/* The whole pane selects its image, not only the caption. */
+.compare-select::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+
+.compare-select:focus-visible {
+  outline: none;
+}
+
+.compare-select:focus-visible::after {
+  outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  outline-offset: -3px;
+}
+
+.compare-state {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.compare-select[aria-pressed="true"] .compare-state {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.preview .compare-pane img {
+  min-height: 0;
+}
+
+/* Keeps "Try again" clickable above the pane's select area. */
+.compare-pane .placeholder .action {
+  position: relative;
+}
+
+/* Compare sits beside the thumbnails, and moves below them when they need the whole row. */
+.output-row {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.output-row .output-thumbnails {
+  max-width: 100%;
+}
+
+/* The image shown next to the selected one. */
+.output-thumbnail[data-compared][aria-pressed="false"] {
+  border-color: var(--accent);
+  border-style: dashed;
+}
+
+.compare-toggle {
+  flex: none;
+  margin-left: auto;
+}
+
+.compare-toggle[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+}
+
+/* Side by side, two wide images in a narrow card would be too small to compare. */
+@media (max-width: 560px) {
+  .preview:has(.compare[data-stacked]) {
+    aspect-ratio: auto;
+    min-height: 0;
+    max-height: none;
+  }
+
+  .compare[data-stacked] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .preview .compare[data-stacked] img {
+    height: auto;
+  }
+}
