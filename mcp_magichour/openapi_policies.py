@@ -395,7 +395,9 @@ GENERATION_PARAMETER_DESCRIPTIONS = {
     },
     "/v1/face-swap": {
         ("style", "version"): "Select face-swap version `v1` or `v2`. `default` uses the server-selected "
-        "version, which may change over time.",
+        "version, which may change over time. Preserve an explicitly requested version. If a completed "
+        "v1 swap has duplicated or distorted mouths, offer a v2 comparison on the same short segment. "
+        "This is a separately charged generation, not a retry, and still needs quality review.",
         ("assets", "face_swap_mode"): "Choose which faces to swap. `all-faces` uses one source image "
         "for all detected faces (`image_file_path` required). `individual-faces` uses exact "
         "`face_mappings`.",

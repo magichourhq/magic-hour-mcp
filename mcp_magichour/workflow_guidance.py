@@ -40,7 +40,11 @@ WORKFLOWS = {
         ],
         "example_request": "Put my face into this short movie-style scene. Keep the other people unchanged and show me the finished clip.",
         "follow_up": "Reuse the accepted clip for subtitles or another edit; do not regenerate the scene merely to change its captions.",
-        "review": "Check identity, occlusions and temporal stability. Obtain permission for the likenesses used.",
+        "review": "Compare the output with the source during mouth opening, head turns and occlusions. "
+        "Check identity, overlapping mouths and temporal stability; a completed job can still fail quality review. "
+        "If V1 produces distorted mouths, offer a V2 comparison on the same short segment. Preserve an explicitly "
+        "requested version unless the user agrees to change it; the comparison is a new charged generation "
+        "and does not guarantee a fix. Obtain permission for the likenesses used.",
     },
     "image-editor": {
         "title": "Edit a portrait, scene or reference image",
