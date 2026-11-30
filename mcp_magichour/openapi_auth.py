@@ -29,6 +29,7 @@ _UPSTREAM_ALLOWED_HEADERS = {
     "content-length",
     "content-type",
     "host",
+    "idempotency-key",
     "transfer-encoding",
     "user-agent",
 }
