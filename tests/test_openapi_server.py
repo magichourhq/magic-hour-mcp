@@ -314,6 +314,23 @@ class OpenApiServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("EXACT_DOWNLOAD_URL[0] = https://videos.magichour.ai/id/output.png?sig=123", result.content[1].text)
         self.assertEqual(result.content[2].type, "image")
 
+    async def test_image_wait_in_chatgpt_skips_inline_previews(self):
+        project = {"id": "img-123", "status": "complete", "downloads": [{"url": "https://videos.magichour.ai/id/output.png?sig=123"}]}
+        fetch = AsyncMock(return_value=(b"image-bytes", "image/png"))
+
+        with patch("mcp_magichour.openapi_server._wait_for_project", new=AsyncMock(return_value=project)), patch(
+            "mcp_magichour.openapi_server._fetch_media_bytes", new=fetch
+        ), patch("mcp_magichour.openapi_server.current_authorization_header", return_value="Bearer synthetic-test-token"), patch(
+            "mcp_magichour.oauth_compat.current_authorization_header", return_value="Bearer synthetic-test-token"
+        ):
+            async with Client(mcp) as caller:
+                inline = await caller.call_tool("wait_for_image_project", {"id": "img-123"})
+                in_chatgpt = await caller.call_tool("wait_for_image_project", {"id": "img-123"}, meta={"openai/session": "session-1"})
+
+        self.assertIn("image", [item.type for item in inline.content])
+        self.assertNotIn("image", [item.type for item in in_chatgpt.content])
+        fetch.assert_awaited_once()
+
     async def test_video_wait_result_uses_sanitized_download_fields(self):
         project = {
             "id": "vid-123",
