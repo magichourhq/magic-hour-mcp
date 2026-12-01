@@ -131,6 +131,15 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
+  /* Stacked, the first pane has both of the card's top corners. */
+  .compare[data-stacked] .compare-pane {
+    border-top-right-radius: 0;
+  }
+
+  .compare[data-stacked] .compare-pane:first-child {
+    border-top-right-radius: 11px;
+  }
+
   .preview .compare[data-stacked] img {
     height: auto;
   }
