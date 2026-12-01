@@ -36,7 +36,6 @@
   background: var(--panel);
   color: var(--text);
   font-size: 13px;
-  font-weight: 500;
   cursor: pointer;
 }
 
@@ -48,10 +47,6 @@
 }
 
 .compare-select:focus-visible {
-  outline: none;
-}
-
-.compare-select:focus-visible::after {
   outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent);
   outline-offset: -3px;
 }
@@ -93,7 +88,6 @@
   max-width: 100%;
 }
 
-/* The image shown next to the selected one. */
 .output-thumbnail[data-compared][aria-pressed="false"] {
   border-color: var(--accent);
   border-style: dashed;
@@ -107,21 +101,4 @@
 .compare-toggle[aria-pressed="true"] {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 12%, var(--panel));
-}
-
-/* Side by side, two wide images in a narrow card would be too small to compare. */
-@media (max-width: 560px) {
-  .preview:has(.compare[data-stacked]) {
-    aspect-ratio: auto;
-    min-height: 0;
-    max-height: none;
-  }
-
-  .compare[data-stacked] {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .preview .compare[data-stacked] img {
-    height: auto;
-  }
 }

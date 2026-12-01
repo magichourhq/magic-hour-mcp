@@ -14,7 +14,6 @@ type ReadAction = "status" | "preview" | "download";
 type ResultState = {
   toolOutput: unknown;
   selectedOutput: number;
-  /** The two image outputs shown side by side, or null when a single output is shown. */
   comparedOutputs: ComparedOutputs | null;
   contextRevision: number;
   previewRevision: number;
@@ -476,7 +475,6 @@ export default function App() {
     setDraftFeedback(null);
   };
 
-  /** Changes which two images are shown. The selected output stays, so no action changes its target. */
   const setComparedOutputs = (outputs: ComparedOutputs | null) => {
     setResult((current) => ({ ...current, comparedOutputs: outputs }));
   };
