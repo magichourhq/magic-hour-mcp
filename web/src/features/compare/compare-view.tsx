@@ -1,17 +1,11 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import type { ComparedOutputs } from "./compare";
 import "./compare.css";
 
 /** Images at least this wide for their height stack in a narrow card, where side by side would shrink them too far. */
 const WIDE_IMAGE_RATIO = 1.5;
 
-/** Shows two image outputs next to each other. Each pane names its image and selects it on click. */
-export function CompareView({ outputs, selected, onSelect, children }: {
-  outputs: ComparedOutputs;
-  selected: number;
-  onSelect: (output: number) => void;
-  children: (output: number) => ReactNode;
-}) {
+/** Shows two image outputs next to each other, one `ComparePane` each. */
+export function CompareView({ children }: { children: ReactNode }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [stacked, setStacked] = useState(false);
 
@@ -32,19 +26,26 @@ export function CompareView({ outputs, selected, onSelect, children }: {
 
   return (
     <div ref={rootRef} className="compare" role="group" aria-label="Image comparison" data-stacked={stacked || undefined}>
-      {outputs.map((output, position) => {
-        const isSelected = output === selected;
-        return (
-          <div key={position} className="compare-pane" data-selected={isSelected || undefined}>
-            {/** Selecting cancels a pending read, so a click on the image that is already selected does nothing. */}
-            <button className="compare-select" type="button" aria-pressed={isSelected} onClick={() => { if (!isSelected) onSelect(output); }}>
-              <span>Image {output + 1}</span>
-              <span className="compare-state">{isSelected ? "Selected" : "Select"}</span>
-            </button>
-            {children(output)}
-          </div>
-        );
-      })}
+      {children}
+    </div>
+  );
+}
+
+/** One compared image. The pane names its image and selects it on click. */
+export function ComparePane({ output, selected, onSelect, children }: {
+  output: number;
+  selected: boolean;
+  onSelect: (output: number) => void;
+  children: ReactNode;
+}) {
+  return (
+    <div className="compare-pane" data-selected={selected || undefined}>
+      {/** Selecting cancels a pending read, so a click on the image that is already selected does nothing. */}
+      <button className="compare-select" type="button" aria-pressed={selected} onClick={() => { if (!selected) onSelect(output); }}>
+        <span>Image {output + 1}</span>
+        <span className="compare-state">{selected ? "Selected" : "Select"}</span>
+      </button>
+      {children}
     </div>
   );
 }
