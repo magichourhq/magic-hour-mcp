@@ -15,6 +15,7 @@
   grid-template-rows: auto minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
   place-items: center;
   border: 2px solid transparent;
   background: var(--panel-muted);
@@ -22,6 +23,15 @@
 
 .compare-pane[data-selected] {
   border-color: var(--accent);
+}
+
+/* The outer corners follow the card's rounded top, so the card doesn't clip the selection border. */
+.compare-pane:first-child {
+  border-top-left-radius: 11px;
+}
+
+.compare-pane:last-child {
+  border-top-right-radius: 11px;
 }
 
 .compare-select {
