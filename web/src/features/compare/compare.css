@@ -98,6 +98,12 @@
   margin-left: auto;
 }
 
+/* Compare takes the width of Download, which sits right below it. */
+.compare-toggle,
+.actions .action {
+  min-width: 122px;
+}
+
 .compare-toggle[aria-pressed="true"] {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 12%, var(--panel));
