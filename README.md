@@ -196,7 +196,7 @@ Notes:
 - The shared `/v1/files/upload-urls` endpoint is named `get_upload_urls`. It accepts `video`, `audio`, and `image` items.
 - Use `wait_for_*_project` to poll jobs. Use `exact_download_urls` exactly as
   returned; never append expiration metadata.
-- Image and audio wait tools also return inline media when supported.
+- Image and audio wait tools also return inline media when supported. In ChatGPT they return links only: the result card shows the media, and inline previews can exceed the conversation limit.
 
 Rebuild and type-check the MCP App UI with `cd web && npm ci && npm run build`.
 
