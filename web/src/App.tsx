@@ -2,7 +2,7 @@ import { useApp } from "@modelcontextprotocol/ext-apps/react";
 import { useEffect, useEffectEvent, useRef, useState, type MouseEvent, type SyntheticEvent } from "react";
 import { captureUiError, captureUiResult } from "./analytics";
 import { compareWith, followCompared, startComparing, type ComparedOutputs } from "./features/compare/compare";
-import { CompareView } from "./features/compare/compare-view";
+import { ComparePane, CompareView } from "./features/compare/compare-view";
 import { draftReadyMessage, followUpsFor, sourceInstructionsFor, type FollowUp } from "./features/follow-ups/follow-ups";
 import { MoreMenu } from "./features/follow-ups/more-menu";
 
@@ -587,8 +587,12 @@ export default function App() {
     <main className="card" aria-live="polite">
       <section className="preview" aria-label="Generated media preview">
         {compared
-          ? <CompareView outputs={compared} selected={selectedOutput} onSelect={selectOutput}>
-            {(output) => previewOf(urls[output] ?? null, `${name}, image ${output + 1}`)}
+          ? <CompareView>
+            {compared.map((output, position) => (
+              <ComparePane key={position} output={output} selected={output === selectedOutput} onSelect={selectOutput}>
+                {previewOf(urls[output] ?? null, `${name}, image ${output + 1}`)}
+              </ComparePane>
+            ))}
           </CompareView>
           : previewOf(downloadUrl, name)}
         {canFullscreen && type !== "video" && (
