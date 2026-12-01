@@ -1,6 +1,8 @@
 import { useApp } from "@modelcontextprotocol/ext-apps/react";
 import { useEffect, useEffectEvent, useRef, useState, type MouseEvent, type SyntheticEvent } from "react";
 import { captureUiError, captureUiResult } from "./analytics";
+import { compareWith, followCompared, startComparing, type ComparedOutputs } from "./features/compare/compare";
+import { ComparePane, CompareView } from "./features/compare/compare-view";
 import { draftReadyMessage, followUpsFor, sourceInstructionsFor, type FollowUp } from "./features/follow-ups/follow-ups";
 import { MoreMenu } from "./features/follow-ups/more-menu";
 
@@ -12,6 +14,7 @@ type ReadAction = "status" | "preview" | "download";
 type ResultState = {
   toolOutput: unknown;
   selectedOutput: number;
+  comparedOutputs: ComparedOutputs | null;
   contextRevision: number;
   previewRevision: number;
   pendingRead: { id: string; projectType: string; contextRevision: number; action: ReadAction } | null;
@@ -89,6 +92,7 @@ function receiveToolOutput(current: ResultState, toolOutput: unknown, readOrigin
   if (next[UI_READ_ORIGIN] === readOrigin) return current;
   const sameProject = Boolean(optionalText(previous.id) && previous.id === next.id && previous.project_type === next.project_type);
   let selectedOutput = 0;
+  let comparedOutputs: ComparedOutputs | null = null;
   if (sameProject && previous.status === "complete" && next.status === "complete") {
     const previousPaths = projectUrls(previous).map((url) => new URL(url).pathname);
     const selectedPath = previousPaths[current.selectedOutput];
@@ -98,9 +102,10 @@ function receiveToolOutput(current: ResultState, toolOutput: unknown, readOrigin
         return { ...current, pendingRead: null, feedback: { message: "Could not match this output. Your selection is unchanged.", action: "preview" } };
       }
       selectedOutput = nextPaths.indexOf(selectedPath);
+      comparedOutputs = followCompared(current.comparedOutputs, previousPaths, nextPaths);
     }
   }
-  return { ...current, toolOutput, selectedOutput, contextRevision: current.contextRevision + 1, pendingRead: null, feedback: null };
+  return { ...current, toolOutput, selectedOutput, comparedOutputs, contextRevision: current.contextRevision + 1, pendingRead: null, feedback: null };
 }
 
 function projectType(result: Record<string, unknown>, url: string | null): MediaType {
@@ -243,8 +248,8 @@ function Preview({ projectId, type, url, name, status, message, revision, canRec
 
 export default function App() {
   const [readOrigin] = useState(() => crypto.randomUUID());
-  const [result, setResult] = useState<ResultState>({ toolOutput: undefined, selectedOutput: 0, contextRevision: 0, previewRevision: 0, pendingRead: null, feedback: null });
-  const { toolOutput, selectedOutput, previewRevision, pendingRead, feedback } = result;
+  const [result, setResult] = useState<ResultState>({ toolOutput: undefined, selectedOutput: 0, comparedOutputs: null, contextRevision: 0, previewRevision: 0, pendingRead: null, feedback: null });
+  const { toolOutput, selectedOutput, comparedOutputs, previewRevision, pendingRead, feedback } = result;
   const activeRead = useRef<ResultState["pendingRead"]>(null);
   const [trackingRevision, setTrackingRevision] = useState(0);
   const [canFullscreen, setCanFullscreen] = useState(false);
@@ -398,6 +403,7 @@ export default function App() {
           ...current,
           toolOutput: candidate,
           selectedOutput: refreshing && currentPath ? refreshedPaths.indexOf(currentPath) : 0,
+          comparedOutputs: refreshing ? followCompared(current.comparedOutputs, originalPaths, refreshedPaths) : null,
           contextRevision: current.contextRevision + 1,
           previewRevision: current.previewRevision + (action === "preview" ? 1 : 0),
         };
@@ -469,6 +475,10 @@ export default function App() {
     setDraftFeedback(null);
   };
 
+  const setComparedOutputs = (outputs: ComparedOutputs | null) => {
+    setResult((current) => ({ ...current, comparedOutputs: outputs }));
+  };
+
   const requestFullscreen = async () => {
     if (!app) return;
     try {
@@ -511,6 +521,17 @@ export default function App() {
       setOpeningDraft(false);
     }
   };
+
+  const hasImageOutputs = urls.length > 1 && type === "image";
+  const compared = hasImageOutputs ? comparedOutputs : null;
+  const previewOf = (url: string | null, label: string) => (
+    <Preview
+      key={`${projectId}:${project.project_type}:${url ? new URL(url).pathname : ""}`}
+      projectId={projectId} type={type} url={url} name={label} status={status} message={message}
+      revision={previewRevision} canRecover={canReadProject && status === "complete"} recovering={pendingRead !== null}
+      onRecover={() => readProject("preview")} hasFeedback={feedback !== null}
+    />
+  );
 
   const apiError = record(project.error);
   if (apiError.code === "insufficient_credits") {
@@ -565,12 +586,15 @@ export default function App() {
   return (
     <main className="card" aria-live="polite">
       <section className="preview" aria-label="Generated media preview">
-        <Preview
-          key={`${projectId}:${project.project_type}:${downloadUrl ? new URL(downloadUrl).pathname : ""}`}
-          projectId={projectId} type={type} url={downloadUrl} name={name} status={status} message={message}
-          revision={previewRevision} canRecover={canReadProject && status === "complete"} recovering={pendingRead !== null}
-          onRecover={() => readProject("preview")} hasFeedback={feedback !== null}
-        />
+        {compared
+          ? <CompareView>
+            {compared.map((output, position) => (
+              <ComparePane key={position} output={output} selected={output === selectedOutput} onSelect={selectOutput}>
+                {previewOf(urls[output] ?? null, `${name}, image ${output + 1}`)}
+              </ComparePane>
+            ))}
+          </CompareView>
+          : previewOf(downloadUrl, name)}
         {canFullscreen && type !== "video" && (
           <button className="preview-fullscreen" type="button" onClick={requestFullscreen} aria-label="Fullscreen">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5" /></svg>
@@ -588,10 +612,25 @@ export default function App() {
           <p>{feedback.message}</p>
           {(canReadProject || feedback.action === "download") && <button className="action action-secondary" type="button" disabled={pendingRead !== null} onClick={() => feedback.action === "status" ? setTrackingRevision((revision) => revision + 1) : void readProject(feedback.action)}>{feedback.label ?? "Try again"}</button>}
         </div>}
-        {urls.length > 1 && type === "image" && <div className="output-thumbnails" role="group" aria-label="Image outputs">
-          {urls.map((url, index) => <button key={url} className="output-thumbnail" type="button" aria-label={`Select image ${index + 1} of ${urls.length}`} aria-pressed={index === selectedOutput} onClick={() => selectOutput(index)}>
-            <img src={url} alt="" loading="lazy" />
-          </button>)}
+        {hasImageOutputs && <div className="output-row">
+          <div className="output-thumbnails" role="group" aria-label="Image outputs">
+            {urls.map((url, index) => {
+              /** While comparing, an image that isn't shown replaces the one that isn't selected. A shown image is selected. */
+              const joinsComparison = compared !== null && !compared.includes(index);
+              return (
+                <button key={url} className="output-thumbnail" type="button" aria-label={`${joinsComparison ? "Compare" : "Select"} image ${index + 1} of ${urls.length}`}
+                  aria-pressed={joinsComparison ? undefined : index === selectedOutput} data-compared={compared?.includes(index) || undefined}
+                  onClick={() => joinsComparison ? setComparedOutputs(compareWith(compared, selectedOutput, index)) : selectOutput(index)}>
+                  <img src={url} alt="" loading="lazy" />
+                </button>
+              );
+            })}
+          </div>
+          <button className="action action-secondary compare-toggle" type="button" aria-pressed={compared !== null}
+            onClick={() => setComparedOutputs(compared ? null : startComparing(selectedOutput, urls.length))}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true"><path d="M3 5h7v14H3zm11 0h7v14h-7z" /></svg>
+            Compare
+          </button>
         </div>}
         {urls.length > 1 && type !== "image" && (
           <label className="output-picker">

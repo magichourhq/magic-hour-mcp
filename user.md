@@ -138,6 +138,12 @@ including when output order changes. A failed refresh keeps the current result;
 it does not generate another project or spend generation credits. Clients without
 this control can ask the assistant to retrieve the original project again.
 
+When a request returns several images, the result card shows a thumbnail for each
+one. **Compare** shows two of them side by side. Pick another thumbnail to change
+the image that is not selected, then select the one to keep. Download and the
+follow-up actions use the selected image. Comparing and selecting images do not
+generate another project or spend generation credits.
+
 For photos attached in ChatGPT, use `upload_chatgpt_image` with the native file
 reference. It transfers a PNG, JPEG or WebP image (up to 20 MiB) to the connected
 Magic Hour account and returns the `file_path` for the generation tool. The chat
