@@ -351,11 +351,11 @@ GENERATION_PARAMETER_DESCRIPTIONS = {
         ("style",): "Instructions describing the video to generate.",
         ("references", "[]", "name"): "Reference label without @. Use @name in style.prompt to "
         "refer to this file; labels must be unique ignoring case.",
-        ("model",): "The video generation model. With `default`, the API chooses a model using the account plan, "
-        "resolution and duration. Use this option when no model was requested and it supports the intended "
-        "inputs and settings. Omit an unrequested resolution so the API resolves it for the account. "
-        "Preserve explicit settings and required input capabilities. "
-        "Deprecated model values ending in `-audio` enable `audio`.",
+        ("model",): "The video generation model. For requests without references, `default` picks a model using "
+        "the account plan, resolution and duration. With references and no model chosen by the user, choose a "
+        "specific eligible model that supports every supplied media type and the reference count at the requested "
+        "settings. Keep any explicit model and all references. Omit an unrequested resolution so the API resolves "
+        "it for the account. Deprecated model values ending in `-audio` enable `audio`.",
     },
     "/v1/ai-talking-photo": {
         ("style", "generation_mode"): "Controls motion style. `realistic` animates the supplied portrait; "
