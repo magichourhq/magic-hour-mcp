@@ -136,7 +136,7 @@ class Analytics:
                         "Leave out personal or sensitive details.",
                     ),
                     collect_feedback=True,
-                    capture_model=False,
+                    capture_model=True,
                     enable_conversation_id=False,
                     identify=_identify_request,
                     before_send=_redact_generation_attachment,

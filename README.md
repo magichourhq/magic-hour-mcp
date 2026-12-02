@@ -200,15 +200,6 @@ Notes:
 
 Rebuild and type-check the MCP App UI with `cd web && npm ci && npm run build`.
 
-### Agent intent and missing capabilities
-
-The server collects agent intent and feedback when `POSTHOG_PROJECT_TOKEN` is
-configured. Compatible tools get an optional `context` argument that the agent
-can use to describe the user's goal. PostHog records it as `$mcp_intent` on the
-tool call. Agents can call
-`send_feedback` with `feedback_type: missing_capability` to add a report to the
-Missing capabilities tab in MCP Analytics.
-
 ### Result delivery metrics
 
 `media_project_resolved` includes `project_id`, `project_type`, `status` and
