@@ -10,6 +10,7 @@ from typing import Literal
 from fastmcp import FastMCP
 from posthog import Posthog
 from posthog.mcp import (
+    MCPAnalyticsContextOptions,
     MCPAnalyticsOptions,
     McpAnalytics,
     UserIdentity,
@@ -126,11 +127,22 @@ class Analytics:
 
     def instrument_mcp(self, server: FastMCP) -> None:
         if self._client is not None:
+            agent_feedback_enabled = os.getenv("POSTHOG_MCP_AGENT_FEEDBACK", "").lower() == "true"
             self._mcp = instrument(
                 server,
                 self._client,
                 MCPAnalyticsOptions(
-                    context=False,
+                    context=(
+                        MCPAnalyticsContextOptions(
+                            description="In a few words, what is the user trying to do? "
+                            "Leave out personal or sensitive details.",
+                        )
+                        if agent_feedback_enabled
+                        else False
+                    ),
+                    collect_feedback=agent_feedback_enabled,
+                    capture_model=False,
+                    enable_conversation_id=False,
                     identify=_identify_request,
                     before_send=_redact_generation_attachment,
                     logger=logger.info,
