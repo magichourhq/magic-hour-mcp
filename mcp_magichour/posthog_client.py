@@ -127,20 +127,15 @@ class Analytics:
 
     def instrument_mcp(self, server: FastMCP) -> None:
         if self._client is not None:
-            agent_feedback_enabled = os.getenv("POSTHOG_MCP_AGENT_FEEDBACK", "").lower() == "true"
             self._mcp = instrument(
                 server,
                 self._client,
                 MCPAnalyticsOptions(
-                    context=(
-                        MCPAnalyticsContextOptions(
-                            description="In a few words, what is the user trying to do? "
-                            "Leave out personal or sensitive details.",
-                        )
-                        if agent_feedback_enabled
-                        else False
+                    context=MCPAnalyticsContextOptions(
+                        description="In a few words, what is the user trying to do? "
+                        "Leave out personal or sensitive details.",
                     ),
-                    collect_feedback=agent_feedback_enabled,
+                    collect_feedback=True,
                     capture_model=False,
                     enable_conversation_id=False,
                     identify=_identify_request,
