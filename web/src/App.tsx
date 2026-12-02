@@ -226,10 +226,11 @@ function Preview({ projectId, type, url, name, status, message, revision, canRec
     }
   };
   if (status !== "complete" || !url) {
+    const finishedWithoutLink = status === "complete";
     const failed = isFailed(status);
     const waitingHeading = type === "video" ? "Rendering your video" : "Waiting for result";
-    const heading = failed ? "Project unavailable" : waitingHeading;
-    return <Placeholder icon={failed ? "!" : "…"} heading={heading} message={message} />;
+    const heading = finishedWithoutLink ? "Result link unavailable" : failed ? "Project unavailable" : waitingHeading;
+    return <Placeholder icon={failed || finishedWithoutLink ? "!" : "…"} heading={heading} message={finishedWithoutLink ? "Your project finished." : message} />;
   }
   if (loadFailed) return <Placeholder icon={recovering ? "…" : "!"} heading={recovering ? "Loading your result" : "Preview unavailable"} message={recovering ? "Recovering your existing result." : canRecover ? "Try again, or use Download to get your result." : "Use Download to get your result."}
     onRetry={!recovering && canRecover && !hasFeedback && automaticRecovery.current ? () => { void onRecover(); } : undefined} />;
@@ -351,8 +352,10 @@ export default function App() {
     const refreshing = status === "complete";
     const originalPaths = urls.map((url) => new URL(url).pathname);
     const selectedPath = originalPaths[selectedOutput];
+    const recoveryFailure = downloadUrl ? "Could not load your result. Try again, or use Download."
+      : "Could not load your result. Try again.";
     const failureMessage = action === "download" ? "Could not download your result. Try again."
-      : refreshing ? "Could not load your result. Try again, or use Download."
+      : refreshing ? recoveryFailure
       : "Could not check this project's status. Try again.";
     setResult((current) => ({ ...current, pendingRead: request, feedback: null }));
     const download = async (url: string): Promise<boolean> => {
