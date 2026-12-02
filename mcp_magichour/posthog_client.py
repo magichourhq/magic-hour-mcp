@@ -137,7 +137,7 @@ class Analytics:
                     ),
                     collect_feedback=True,
                     capture_model=True,
-                    enable_conversation_id=False,
+                    enable_conversation_id=True,
                     identify=_identify_request,
                     before_send=_redact_generation_attachment,
                     logger=logger.info,
