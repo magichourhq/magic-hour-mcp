@@ -58,10 +58,10 @@ API_TOOL_METADATA = {
     ("POST", "/v1/files/upload-urls"): (
         "get_upload_urls",
         "Get upload URLs",
-        "Creates presigned upload URL and file-path pairs for local media. Use when your client "
-        "can PUT the raw bytes to upload_url, then pass file_path to the create tool. For a "
-        "ChatGPT attachment, use the creation tool's attachment field, upload_chatgpt_image, "
-        "or upload_chatgpt_media. This tool only issues upload URLs.",
+        "For clients outside ChatGPT that can PUT raw media bytes. Returns presigned "
+        "upload_url and file_path pairs. PUT the bytes to upload_url, then pass file_path "
+        "to the creation tool. In ChatGPT, use the creation tool's attachment field, "
+        "upload_chatgpt_image, or upload_chatgpt_media.",
     ),
     ("GET", "/v1/face-detection/{id}"): (
         "get_face_detection_results",
