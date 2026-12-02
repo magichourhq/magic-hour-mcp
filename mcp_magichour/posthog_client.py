@@ -10,6 +10,7 @@ from typing import Literal
 from fastmcp import FastMCP
 from posthog import Posthog
 from posthog.mcp import (
+    MCPAnalyticsContextOptions,
     MCPAnalyticsOptions,
     McpAnalytics,
     UserIdentity,
@@ -130,7 +131,13 @@ class Analytics:
                 server,
                 self._client,
                 MCPAnalyticsOptions(
-                    context=False,
+                    context=MCPAnalyticsContextOptions(
+                        description="In a few words, what is the user trying to do? "
+                        "Leave out personal or sensitive details.",
+                    ),
+                    collect_feedback=True,
+                    capture_model=True,
+                    enable_conversation_id=True,
                     identify=_identify_request,
                     before_send=_redact_generation_attachment,
                     logger=logger.info,
