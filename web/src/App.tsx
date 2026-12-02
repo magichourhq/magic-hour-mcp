@@ -504,7 +504,7 @@ export default function App() {
         { type: "text" as const, text: action.instruction },
         {
           type: "text" as const,
-          text: `Source for this ${action.label} draft: Magic Hour ${type} project ${projectId}, output ${outputNumber}, path ${new URL(downloadUrl).pathname}. Retrieve that project and use this exact output. ${sourceInstructions} If several source items are ambiguous, ask which one to use.`,
+          text: `Source for this ${action.label} draft: Magic Hour ${type} project ${projectId}, output ${outputNumber}. Retrieve that project and pass the exact download URL whose path is ${new URL(downloadUrl).pathname} as the source. That path identifies the output and is not a file path the tools accept. ${sourceInstructions} If several source items are ambiguous, ask which one to use.`,
           _meta: { "openai/title": `${name} · ${type} ${outputNumber}` },
         },
       ],
