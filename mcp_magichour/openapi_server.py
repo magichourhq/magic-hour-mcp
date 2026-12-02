@@ -103,6 +103,7 @@ CHATGPT_STORAGE_HOSTS = frozenset({
     "oaisdmntprseasia.blob.core.windows.net",
     "oaisdmntprsouthcentralus.blob.core.windows.net",
     "oaisdmntprukwest.blob.core.windows.net",
+    "oaisdmntprwestcentralus.blob.core.windows.net",
     "oaisdmntprwestus.blob.core.windows.net",
     "oaisdmntprwestus2.blob.core.windows.net",
     "oaisdmntprwestus3.blob.core.windows.net",
