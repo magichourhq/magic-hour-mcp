@@ -18,6 +18,7 @@ import mcp.types as mt
 from fastmcp import FastMCP
 from fastmcp.apps import AppConfig, ResourceCSP
 from fastmcp.exceptions import ToolError
+from fastmcp.server.dependencies import get_context
 from fastmcp.server.middleware import CallNext, Middleware as ToolMiddleware, MiddlewareContext
 from fastmcp.server.providers.openapi import MCPType, RouteMap
 from fastmcp.tools.base import Tool, ToolResult
@@ -67,6 +68,7 @@ from .project_result_app import (
     MCP_APP_VIEW_URI,
     install_ui_read_origin,
     read_mcp_app_html,
+    ui_read_origin,
 )
 from .tool_logging import ToolCallLoggingMiddleware
 from .workflow_guidance import register_workflow_guidance
@@ -624,6 +626,8 @@ async def _wait_for_project(
     project_id: str,
     poll_interval_seconds: float,
     timeout_seconds: float,
+    *,
+    retry_transient: bool,
 ) -> dict[str, Any]:
     if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
         raise ValueError("timeout_seconds must be finite and greater than 0.")
@@ -635,9 +639,18 @@ async def _wait_for_project(
 
     async def poll() -> dict[str, Any]:
         nonlocal last_project
+        retry_available = retry_transient
         async with build_api_client() as client:
+            headers = {"Authorization": current_authorization_header()}
             while True:
-                response = await client.get(path, headers={"Authorization": current_authorization_header()})
+                response = await client.get(path, headers=headers)
+                if (
+                    retry_available
+                    and response.status_code in (502, 503, 504)
+                    and "Retry-After" not in response.headers
+                ):
+                    retry_available = False
+                    response = await client.get(path, headers=headers)
                 if response.status_code == 404:
                     raise ToolError(
                         f"Could not find {project_type} project {project_id} for the connected Magic Hour account. "
@@ -677,7 +690,15 @@ async def _wait_for_project_result(
     max_bytes_per_download: int = DEFAULT_MEDIA_FETCH_MAX_BYTES,
 ) -> ToolResult:
     distinct_id = api_key_distinct_id(current_authorization_header().partition(" ")[2])
-    project = await _wait_for_project(project_type, project_id, poll_interval_seconds, timeout_seconds)
+    request = get_context().request_context
+    meta = request.meta.model_dump() if request and request.meta else {}
+    project = await _wait_for_project(
+        project_type,
+        project_id,
+        poll_interval_seconds,
+        timeout_seconds,
+        retry_transient=ui_read_origin(meta) is not None,
+    )
     await analytics.capture_media_project_resolved(
         distinct_id=distinct_id,
         project_id=project_id,

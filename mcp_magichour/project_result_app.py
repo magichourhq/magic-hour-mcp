@@ -35,17 +35,25 @@ MCP_APP_VIEW_CSP = (
 )
 
 
+def ui_read_origin(meta: dict[str, object]) -> str | None:
+    origin = meta.get(UI_READ_ORIGIN)
+    if isinstance(origin, str) and re.fullmatch(
+        r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", origin
+    ):
+        return origin
+    return None
+
+
 def install_ui_read_origin(mcp: FastMCP) -> None:
     handler = mcp._mcp_server.request_handlers[mt.CallToolRequest]
 
     async def handle(request: mt.CallToolRequest) -> mt.ServerResult:
         response = await handler(request)
         meta = request.params.meta.model_dump() if request.params.meta else {}
-        origin = meta.get(UI_READ_ORIGIN)
+        origin = ui_read_origin(meta)
         if (
             request.params.name in {*PROJECT_WAIT_TOOL_BY_ASSET.values(), "create_credit_checkout"}
-            and isinstance(origin, str)
-            and re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", origin)
+            and origin is not None
             and isinstance(response.root, mt.CallToolResult)
         ):
             # Hosts may also broadcast this response; the originating widget applies it directly.
