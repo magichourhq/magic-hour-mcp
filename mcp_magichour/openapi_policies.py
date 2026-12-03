@@ -660,6 +660,12 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
             "endpoint with that id to retrieve detected faces before doing individual face swaps."
         )
 
+    if method == "GET" and path == "/v1/estimate/image":
+        additions.append(
+            "For `ai-image-generator` and `ai-image-editor`, enter a specific model ID and resolution. "
+            "When the create request uses defaults, resolve the account's actual settings before quoting."
+        )
+
     is_estimate = method == "POST" and path in GENERATION_ESTIMATE_PATHS
     if is_estimate:
         additions.append(
