@@ -390,7 +390,7 @@ Auto Subtitle Generator
   - `custom_config` (object, optional): Custom subtitle configuration.
     - `font` (string, optional): Font name from Google Fonts. Not all fonts support all languages or character sets. We recommend verifying language support and appearance directly on https://fonts.google.com before use.
     - `font_size` (number, optional): Font size in pixels. If not provided, the font size is automatically calculated based on the video resolution.
-    - `font_style` (string, optional): Font style (e.g., normal, italic, bold)
+    - `font_style` (string, optional): Use a style the selected Google Font offers. If it only offers Regular, set font_style to regular.
     - `text_color` (string, optional): Primary text color in hex format
     - `highlighted_text_color` (string, optional): Color used to highlight the current spoken text
     - `stroke_color` (string, optional): Stroke (outline) color of the text
