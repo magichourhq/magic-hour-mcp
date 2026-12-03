@@ -633,8 +633,9 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
             model["description"] = resolution_guidance + model.get("description", "")
         if path == "/v1/ai-image-generator":
             guidance = (
-                "When the user has not requested a model, use `default` rather than selecting "
-                "a premium model. Preserve an explicit model. "
+                "Use `default` when the user leaves the model open. With `default`, omit "
+                "resolution unless the user requests a size. The API chooses a size for their plan. "
+                "Keep explicit model and resolution choices and check eligibility. "
             )
             if guidance not in model.get("description", ""):
                 model["description"] = guidance + model.get("description", "")
