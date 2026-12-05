@@ -33,7 +33,7 @@ from mcp_magichour.openapi_server import (
 EXPECTED_MCP_SERVER_INSTRUCTIONS = """
 Create and edit images and video, generate music and speech, clone voices, and retrieve existing audio projects.
 Tool calls require authentication.
-When exposed, use a matching estimate with the exact create body; resolve blocked/unavailable. For a complete request, default to one eligible result without a budget question. Respect explicit settings and limits; never invent a quote. Estimates never authorize spending.
+Quote with tool and accepted pricing fields; quotes don't check balance or model eligibility. For a complete request, default to one eligible result without a budget question. Respect explicit settings and limits; never invent a quote. Estimates never authorize spending.
 get_workflow_guide gives static inputs/docs/review, not account eligibility.
 After creation, use matching wait_for_*_project unless a video card shows.
 For *_file_path, never send sandbox paths (/mnt/data/...). Upload native attachments with upload_chatgpt_image or upload_chatgpt_media; use returned file_path. PUT other local bytes via get_upload_urls. Public URLs must fetch raw bytes. Preserve signed URLs and query parameters; never append expiry metadata.
@@ -100,8 +100,8 @@ class ChatGPTDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("generate music and speech", copy)
             self.assertIn("clone voices", copy)
             self.assertIn("retrieve existing audio projects", copy)
-        self.assertIn("When exposed, use a matching estimate with the exact create body", instructions)
-        self.assertIn("resolve blocked/unavailable", instructions)
+        self.assertIn("Quote with tool and accepted pricing fields", instructions)
+        self.assertIn("quotes don't check balance or model eligibility", instructions)
         self.assertIn("For a complete request, default to one eligible result without a budget question. Respect explicit settings and limits; never invent a quote", instructions)
         self.assertIn("Estimates never authorize spending", instructions)
 
