@@ -829,7 +829,7 @@ Body Swap
 
 **Request Body:**
 - `name` (string, optional) default=Body Swap - dateTime: Give your image a custom name for easy identification.
-- `resolution` (string, required) enum=['640px', '1k', '2k', '4k']: Output resolution. Determines credits charged for the run.
+- `resolution` (string, required) enum=['640px', '1k', '2k', '4k']: Output resolution. On Free, use 640px. Resolution determines the credits charged.
 - `assets` (object, required): Person image and scene image for body swap
   - `person_file_path` (string, required): Image of the person to place into the scene. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
   - `scene_file_path` (string, required): Original scene image (background). This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
@@ -1020,7 +1020,7 @@ AI Voice Generator
 - `name` (string, optional) default=Voice Generator - dateTime: Optional project name for identifying this output. Omit to use the API's default project name.
 - `style` (object, required): The content used to generate speech.
   - `prompt` (string, required): Text used to generate speech. The character limit is 5000 characters.
-  - `voice_name` (string, required) enum=[1743 values, e.g. ['Elon Musk', 'Mark Zuckerberg', 'Joe Rogan', 'Barack Obama', 'Morgan Freeman', 'Kanye West'], ...]: The voice to use for the speech. Use the `id` of a voice returned by `GET /v1/voices`.
+  - `voice_name` (string, required) enum=[1742 values, e.g. ['Elon Musk', 'Mark Zuckerberg', 'Joe Rogan', 'Barack Obama', 'Morgan Freeman', 'Kanye West'], ...]: The voice to use for the speech. Use the `id` of a voice returned by `GET /v1/voices`.
   - `language` (string, optional) enum=[82 values, e.g. ['auto', 'chinese', 'english', 'japanese', 'korean', 'german'], ...] default=auto: Spoken language. Use a canonical lowercase language name, or auto to detect the language from the text. Defaults to auto.
   - `speed` (number, optional) default=1 range=[0.75,1.3]: Speech speed multiplier, from 0.75 to 1.30 inclusive. Defaults to 1 (normal speed).
 
