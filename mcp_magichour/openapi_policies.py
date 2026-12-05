@@ -151,8 +151,9 @@ API_TOOL_METADATA = {
         "add_subtitles_to_video",
         "Add subtitles to video",
         "Adds automatically generated subtitles to a supplied video segment using a subtitle "
-        "preset or custom text styling. Starts a background job that costs credits; returns a "
-        "project id for wait_for_video_project.",
+        "preset or custom text styling. Starts a background job that costs credits. Pass the "
+        "returned project ID to wait_for_video_project. When complete, download the MP4 with "
+        "burned-in captions in the video's spoken language from the same project.",
     ),
     ("POST", "/v1/character-replace"): (
         "replace_character_in_video",
