@@ -155,6 +155,8 @@ def _customize_openapi_tool(route: Any, component: Any) -> None:
     customize_openapi_component(route, component)
     if isinstance(component, Tool):
         add_chatgpt_media_inputs(component)
+        # Match the validation already applied when a client calls the tool.
+        component.parameters.setdefault("additionalProperties", False)
 
 
 class _ChatGPTMediaMiddleware(ToolMiddleware):
