@@ -189,9 +189,10 @@ def workflow_guide(workflow: str) -> dict:
         "guidance": [
             "This guide reads static documentation only; it spends no generation credits and does not verify account access.",
             "Inspect the current creation tool schema and check model eligibility and estimated credits before generating.",
-            "Compare usage-based rates at https://docs.magichour.ai/billing/usage-based-pricing.md and prepaid terms at "
-            "https://docs.magichour.ai/billing/subscription-pricing.md. Match the model, resolution, audio, duration and reference inputs.",
-            "An effective annual allocation is not a usage-based charge or a standalone purchase. This static guide is not an account-specific price or eligibility quote.",
+            "Check request credits at https://docs.magichour.ai/api-reference/models.md and with the available read-only credit estimators. "
+            "Compare subscription and credit-pack terms at https://docs.magichour.ai/billing/overview.md; Auto Reload can top up credit packs automatically. "
+            "Match the model, resolution, audio, duration and reference inputs.",
+            "An effective annual allocation assumes use of all included credits; it is not a standalone per-output purchase. This static guide is not an account-specific price or eligibility quote.",
             "Creation is asynchronous. Save the project ID, wait with the matching wait_for_*_project tool and preserve signed download URLs exactly.",
             "Record the initial credits_charged with the project ID. Reconcile that entry with "
             "the terminal project response's credits_charged when available.",
