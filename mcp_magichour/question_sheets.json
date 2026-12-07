@@ -509,7 +509,7 @@
             "re-make": "edit_video with the source clip and the requested new look."
           },
           "default": "Keep.",
-          "why": "edit_video antitype: never the right tool in 36 runs (1.7). Test: 1 → 4, 1 → 4, 2.5 → 5 with the code tools."
+          "why": "In the earlier benchmark, edit_video averaged 1.7 on mismatched tasks. Code tools improved 1 → 4, 1 → 4, and 2.5 → 5. That benchmark did not verify targeted preservation."
         },
         {
           "id": "shape_how",
