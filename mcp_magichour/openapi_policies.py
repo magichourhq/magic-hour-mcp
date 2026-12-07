@@ -85,6 +85,13 @@ API_TOOL_METADATA = {
         "Use when someone asks to see, play, download or reopen an existing video. "
         "Pass the existing project ID. Read-only.",
     ),
+    ("GET", "/v1/video-projects/latest-completed"): (
+        "open_latest_completed_video",
+        "Open latest completed video",
+        "Use when the user asks for their most recent completed Magic Hour video without a project ID. "
+        "Opens the existing result card with Play and Download. If the connected account has no completed "
+        "video, say so. This operation is read-only and spends no credits.",
+    ),
     ("DELETE", "/v1/video-projects/{id}"): (
         "delete_video_project",
         "Delete video project",
@@ -781,6 +788,7 @@ def customize_openapi_component(route: Any, component: Any) -> None:
         )
         reopen_labels = {
             "/v1/video-projects/{id}": ("Opening your video project…", "Video project opened"),
+            "/v1/video-projects/latest-completed": ("Finding your latest video…", "Latest video checked"),
             "/v1/image-projects/{id}": ("Opening your image project…", "Image project opened"),
             "/v1/audio-projects/{id}": ("Opening your audio project…", "Audio project opened"),
         }

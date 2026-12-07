@@ -42,14 +42,18 @@ function isFailed(status: string): boolean {
 }
 
 function cardOutputFromCall(structuredContent: unknown, isError: unknown): unknown {
-  if (Object.keys(record(structuredContent)).length) return structuredContent;
+  const output = record(structuredContent);
+  if (output.project === null) return { status: "empty" };
+  const latest = record(output.project);
+  if (latest.project_type === "video" && latest.status === "complete") return latest;
+  if (Object.keys(output).length) return output;
   return isError ? TEXT_ONLY_ERROR_OUTPUT : {};
 }
 
 function chatGptOutput(globals: unknown): unknown {
   const host = record(globals);
   const output = record(host.toolOutput);
-  if (Object.keys(output).length) return output;
+  if (Object.keys(output).length) return cardOutputFromCall(output, false);
   const callResult = record(record(host.toolResponseMetadata).call_tool_result);
   return cardOutputFromCall(callResult.structuredContent, callResult.isError);
 }
@@ -534,6 +538,9 @@ export default function App() {
   );
 
   const apiError = record(project.error);
+  if (status === "empty") {
+    return <main className="card"><section className="content"><h1>No completed videos yet</h1></section></main>;
+  }
   if (apiError.code === "insufficient_credits") {
     const shortfall = typeof apiError.credit_shortfall === "number" ? apiError.credit_shortfall : null;
     const addCredits = async () => {

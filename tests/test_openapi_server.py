@@ -116,6 +116,48 @@ class OpenApiServerTests(unittest.IsolatedAsyncioTestCase):
                     [item["expires_at"] for item in expected],
                 )
 
+    async def test_latest_completed_video_uses_read_only_card_with_or_without_a_result(self):
+        from mcp_magichour.openapi_auth import BearerPassthroughAuth, _authorization_header
+        from mcp_magichour.project_result_app import MCP_APP_VIEW_URI
+
+        url = "https://videos.magichour.ai/latest/video.mp4?sig=fresh"
+        download = {"url": url, "expires_at": "2026-12-08T00:00:00.000Z"}
+        latest = {
+            "id": "latest-video", "name": "Latest", "status": "complete", "type": "IMAGE_TO_VIDEO",
+            "enabled": True, "created_at": "2026-12-07T00:00:00.000Z", "height": 720, "width": 1280,
+            "start_seconds": 0, "end_seconds": 5, "fps": 24, "total_frame_cost": 10,
+            "credits_charged": 10, "error": None, "download": download, "downloads": [download],
+        }
+        projects = iter([latest, None])
+
+        def upstream(request):
+            self.assertEqual((request.method, request.url.path), ("GET", "/v1/video-projects/latest-completed"))
+            self.assertEqual(request.headers["Authorization"], "Bearer synthetic-test-token")
+            return httpx.Response(200, json={"project": next(projects)})
+
+        token = _authorization_header.set("Bearer synthetic-test-token")
+        try:
+            async with httpx.AsyncClient(
+                base_url="https://api.example.test", auth=BearerPassthroughAuth(),
+                transport=httpx.MockTransport(upstream),
+            ) as api:
+                with patch("mcp_magichour.openapi_server.build_api_client", return_value=api):
+                    server = create_mcp()
+                async with Client(server) as caller:
+                    name = "open_latest_completed_video"
+                    tool = next(tool for tool in await caller.list_tools() if tool.name == name)
+                    self.assertTrue(tool.annotations.readOnlyHint)
+                    self.assertEqual(tool.meta["ui"]["resourceUri"], MCP_APP_VIEW_URI)
+                    result = await caller.call_tool(name, {})
+                    empty = await caller.call_tool(name, {})
+        finally:
+            _authorization_header.reset(token)
+
+        self.assertEqual(result.structured_content["project"]["exact_download_urls"], [url])
+        self.assertEqual(result.structured_content["project"]["downloads"], [download])
+        self.assertEqual(empty.structured_content, {"project": None})
+        self.assertIn("no completed videos", empty.content[0].text)
+
     async def test_metadata_fits_claude_code_utf8_budget(self):
         from mcp_magichour.openapi_server import MCP_SERVER_INSTRUCTIONS
 

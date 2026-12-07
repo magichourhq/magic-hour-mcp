@@ -914,7 +914,15 @@ class _ProjectResultCard(ToolMiddleware):
             "get_image_project": "image",
             "get_audio_project": "audio",
         }.get(context.message.name)
-        if project_type and project and project.get("id"):
+        if context.message.name == "open_latest_completed_video" and isinstance(project, dict):
+            latest = project.get("project")
+            if isinstance(latest, dict) and latest.get("id"):
+                structured = _project_structured_content_for_agent(latest)
+                structured["downloads"] = latest["downloads"]
+                result.structured_content = {"project": {**structured, "project_type": "video"}}
+            else:
+                result.content = [TextContent(type="text", text="The connected account has no completed videos.")]
+        elif project_type and project and project.get("id"):
             structured = _project_structured_content_for_agent(project)
             if "downloads" in project:
                 structured["downloads"] = project["downloads"]
