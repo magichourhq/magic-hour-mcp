@@ -676,7 +676,7 @@
     },
     "/v1/estimate/video": {
       "get": {
-        "description": "Get the credits a video create request charges when it is submitted. Pass `tool`, then the fields below that the tool's create request uses, with the same values. Tools billed per frame charge an estimate at submission, assuming 30 fps for an uploaded video unless a Lip Sync `max_fps_limit` is set, and settle to the frames that render. Does not create a project or spend credits. It prices the fields passed here. It does not check whether your plan allows the request, your balance or the rest of the create request.",
+        "description": "Get the credits a video create request charges when it is submitted. Pass `tool`, then the fields below that the tool's create request uses, with the same values. Tools billed per frame charge an estimate at submission, assuming 30 fps for an uploaded video unless a Lip Sync `max_fps_limit` is set, and settle to the frames that render. Does not create a project or spend credits. It prices the fields passed here. It does not check whether your plan allows the request, your balance or the rest of the create request. For example, a 5-second Lip Sync clip at the 30 fps assumption is estimated at 150 credits for Lite or Standard and 300 for Pro.",
         "summary": "Estimate video credits",
         "tags": [
           "Video Projects"
