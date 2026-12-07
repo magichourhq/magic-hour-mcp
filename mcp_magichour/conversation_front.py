@@ -416,7 +416,7 @@ def register_conversation_front(mcp: FastMCP) -> None:
         name="plan_conversation",
         title="Plan a media request",
         description=(
-            "Use for ambiguous or multi-step media requests. With complete inputs, call the tool directly. "
+            "Use for ambiguous or multi-step media requests. With complete inputs, call the tool directly unless it requires planning. "
             "Use trim_media for exact trims and edit_video for targeted edits, including what to preserve. "
             "For planning, choose one family. Families: " + families + "; film: several clips, a story, "
             "an ad, a reel, an explainer, an interview, a video with a purpose. " + ROUTING_RULE + " "
