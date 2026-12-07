@@ -39,6 +39,14 @@ PROJECT_CONTENT_BLOCK_GUIDANCE = (
 # MCP-facing metadata is keyed by the canonical API route. The HTTP contract
 # and synced OpenAPI source remain unchanged.
 API_TOOL_METADATA = {
+    ("POST", "/v1/estimate"): (
+        "check_generation_request",
+        "Check generation request",
+        "Check an exact Image-to-Video request against the connected account before spending. Copy the create "
+        "arguments into request and use tool=image-to-video. Keep the same model, settings and Magic Hour asset paths. "
+        "This gives the cost, resolved defaults and account eligibility without executing anything. On blocked, explain "
+        "the specific reason and ask before changing explicit settings. If unavailable, do not infer eligibility.",
+    ),
     ("GET", "/v1/account"): (
         "get_account_info",
         "Get account info",

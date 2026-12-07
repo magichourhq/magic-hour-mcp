@@ -116,6 +116,43 @@ class OpenApiServerTests(unittest.IsolatedAsyncioTestCase):
                     [item["expires_at"] for item in expected],
                 )
 
+    async def test_exact_generation_check_posts_the_same_request_as_a_read_only_tool(self):
+        from mcp_magichour.openapi_auth import BearerPassthroughAuth, _authorization_header
+
+        body = {
+            "tool": "image-to-video",
+            "request": {
+                "assets": {"image_file_path": "api-assets/account/photo.png"},
+                "model": "ltx-2.5", "end_seconds": 5, "resolution": "480p", "audio": False,
+                "style": {"prompt": "Camera pans to the right"},
+            },
+        }
+
+        def upstream(request):
+            self.assertEqual((request.method, request.url.path), ("POST", "/v1/estimate"))
+            self.assertEqual(request.headers["Authorization"], "Bearer synthetic-test-token")
+            self.assertEqual(json.loads(request.content), body)
+            return httpx.Response(200, json={"status": "eligible", "estimated_credits": 20})
+
+        token = _authorization_header.set("Bearer synthetic-test-token")
+        try:
+            async with httpx.AsyncClient(
+                base_url="https://api.example.test", auth=BearerPassthroughAuth(),
+                transport=httpx.MockTransport(upstream),
+            ) as api:
+                with patch("mcp_magichour.openapi_server.build_api_client", return_value=api):
+                    server = create_mcp()
+                async with Client(server) as caller:
+                    name = "check_generation_request"
+                    tool = next(tool for tool in await caller.list_tools() if tool.name == name)
+                    self.assertTrue(tool.annotations.readOnlyHint)
+                    self.assertTrue(tool.annotations.idempotentHint)
+                    result = await caller.call_tool(name, body)
+        finally:
+            _authorization_header.reset(token)
+
+        self.assertEqual(result.structured_content, {"status": "eligible", "estimated_credits": 20})
+
     async def test_metadata_fits_claude_code_utf8_budget(self):
         from mcp_magichour.openapi_server import MCP_SERVER_INSTRUCTIONS
 

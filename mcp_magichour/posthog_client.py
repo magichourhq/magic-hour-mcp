@@ -50,7 +50,8 @@ def _identify_request(_: object, extra: object) -> UserIdentity | None:
 
 def _redact_generation_attachment(event: PostHogCaptureEvent) -> PostHogCaptureEvent:
     properties = event.get("properties", {})
-    fields = attachment_fields(properties.get("$mcp_tool_name", ""))
+    tool = properties.get("$mcp_tool_name", "")
+    fields = ["request"] if tool == "check_generation_request" else attachment_fields(tool)
     if fields:
         parameters = properties.get("$mcp_parameters", {})
         arguments = parameters.get("request", {}).get("params", {}).get("arguments", {})
