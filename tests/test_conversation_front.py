@@ -26,6 +26,31 @@ class ConversationFrontTests(unittest.TestCase):
         out = front("change_picture", "make this warmer", {}, questions_asked=True, attachments=[])
         assert out["stage"] == "missing_file" and not out["ready"]
 
+    def test_own_sound_route_requires_recording_regardless_of_prompt_wording(self):
+        for choice, media in (("video", "video"), ("photo", "image"), ("your_call", "video")):
+            with self.subTest(choice=choice):
+                request = "Use my replacement recording to re-time the mouth in this clip."
+                presenter = "photo" if media == "image" else "video with a presenter"
+                answers = {"presenter": presenter, "own_sound": choice, "length": "6 s", "shape": "16:9"}
+                attachments = [{"name": "source", "kind": media}]
+
+                first = front("talking", request, answers, attachments=attachments)
+                assert first["stage"] == "ask_the_user" and not first["ready"]
+                assert [q["id"] for q in first["questions"]] == ["file"]
+
+                still_missing = front("talking", request, answers, True, attachments)
+                assert still_missing["stage"] == "missing_file" and not still_missing["ready"]
+
+                ready = front("talking", request, answers, True,
+                              [*attachments, {"name": "recording.wav", "kind": "audio"}])
+                assert ready["ready"] and not ready["files"]["missing"]
+
+    def test_scripted_talking_clip_does_not_need_a_recording(self):
+        out = front("talking", 'Make this person say "Hello there".',
+                    {"presenter": "video with a presenter", "line": "Hello there", "length": "2 s", "shape": "16:9"},
+                    attachments=[{"name": "source.mp4", "kind": "video"}])
+        assert out["ready"] and not out["files"]["missing"]
+
     def test_new_video_sound_default_is_on(self):
         out = front("new_video", "a 10 second clip: a ufo flies through a starfield", {"from_picture": "words", "length": "10", "shape": "16:9"})
         sound = next(d for d in out["decisions"] if d["id"] == "sound")

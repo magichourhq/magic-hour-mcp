@@ -156,8 +156,16 @@ def _words_only(answers: dict[str, str] | None, attachments: list[dict]) -> bool
 
 
 def _files(family: str, attachments: list[dict], request: str = "", answers: dict[str, str] | None = None) -> dict:
-    need = [{"what": w, "kinds": list(k), "when": ("always" if when == "always" or re.search(NEEDED_WHEN.get(when, r"(?!)"), request, re.I) else when)}
-            for w, k, when in FILES.get(family, [])]
+    own_sound = (answers or {}).get("own_sound", "").strip().lower()
+    uses_recording = family == "talking" and own_sound in ("video", "photo", YOUR_CALL)
+    need = []
+    for what, kinds, when in FILES.get(family, []):
+        required = (
+            when == "always"
+            or (uses_recording and "audio" in kinds)
+            or re.search(NEEDED_WHEN.get(when, r"(?!)"), request, re.I)
+        )
+        need.append({"what": what, "kinds": list(kinds), "when": "always" if required else when})
     if family == "faces" and (re.search(r"headshot", request, re.I) or _words_only(answers, attachments)):
         need = need[:1]
     given = [{"name": a["name"], "kind": a["kind"]} for a in attachments]
