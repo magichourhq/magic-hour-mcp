@@ -1,4 +1,4 @@
-"""plan_conversation: the conversation front. One call for every request to make or change media.
+"""plan_conversation: plan ambiguous or multi-step media requests.
 
 Flow: guess the intent, pick the family, fill the family's sheet from the user's words and files,
 apply the implied defaults, ask what is still open in ONE batch, then hand back the refined plan.
@@ -414,10 +414,11 @@ def register_conversation_front(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="plan_conversation",
-        title="Plan the request (first call)",
+        title="Plan a media request",
         description=(
-            "Call this FIRST for every request to make or change a picture, a video or a sound, before any create or edit "
-            "call. Guess what the user wants and pick ONE family. Families: " + families + "; film: several clips, a story, "
+            "Use for ambiguous or multi-step media requests. With complete inputs, call the tool directly. "
+            "Use trim_media for exact trims and edit_video for targeted edits, including what to preserve. "
+            "For planning, choose one family. Families: " + families + "; film: several clips, a story, "
             "an ad, a reel, an explainer, an interview, a video with a purpose. " + ROUTING_RULE + " "
             # The row index (about 2,000 bytes) left the description: Claude Code keeps only the first
             # 2,048 bytes of a tool description (upstream test_metadata_fits_claude_code_utf8_budget). The first call

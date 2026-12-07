@@ -497,14 +497,16 @@
         {
           "id": "keep_or_remake",
           "kind": "deciding",
-          "ask": "Should I keep your footage exactly and only cut it, reshape it or add text, or re-make the whole video in a new look?",
+          "ask": "Should I cut or reshape your footage, change one thing in the shot, or remake it in a new look?",
           "read_from": [
             "'Vertical', 'square', 'trim', 'cut', 'shorter', 'add a watermark', 'add subtitles' → keep.",
-            "'Make it look like anime', 'restyle', 'change the scene' → re-make."
+            "'Remove the red cup and keep the shot and original audio' → targeted edit.",
+            "'Make it look like anime', 'restyle the whole video', 'change the whole scene' → re-make."
           ],
           "answers": {
             "keep": "Video by code (reframe_media, trim_media, add_words_to_media) or add_subtitles_to_video.",
-            "re-make": "edit_video; tell the user nothing of the original is kept."
+            "targeted edit": "edit_video with the source clip. Put the requested change and the details to preserve in the prompt. Check the result before saying those details were kept.",
+            "re-make": "edit_video with the source clip and the requested new look."
           },
           "default": "Keep.",
           "why": "edit_video antitype: never the right tool in 36 runs (1.7). Test: 1 → 4, 1 → 4, 2.5 → 5 with the code tools."
