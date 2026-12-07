@@ -210,15 +210,17 @@ class AgentWorkflowTests(unittest.IsolatedAsyncioTestCase):
                 await self.caller.call_tool(name, arguments)
         self.assertEqual(self.jobs, {})
 
-    async def test_polling_error_can_resume_the_original_job(self):
+    async def test_transient_polling_error_retries_the_original_job(self):
         image, = await self.upload("image")
         result = data(await self.caller.call_tool("create_video_from_image", {
             "assets": {"image_file_path": image}, "end_seconds": 5,
         }))
         self.poll_error_once = True
-        with self.assertRaises(ToolError):
-            await self.caller.call_tool("wait_for_video_project", {"id": result["id"]})
-        await self.finish(result["id"])
+        waited = data(await self.caller.call_tool("wait_for_video_project", {
+            "id": result["id"], "poll_interval_seconds": 0.1, "timeout_seconds": 5,
+        }))
+        self.assertEqual(waited["status"], "complete")
+        self.assertEqual(waited["id"], result["id"])
         self.assertEqual(len(self.jobs), 1)
 
     async def test_error_and_canceled_jobs_stop_without_a_download(self):

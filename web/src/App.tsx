@@ -536,6 +536,22 @@ export default function App() {
   const apiError = record(project.error);
   if (apiError.code === "insufficient_credits") {
     const shortfall = typeof apiError.credit_shortfall === "number" ? apiError.credit_shortfall : null;
+    const checkOnly = Boolean(chatGpt || apiError.check_balance_only === true);
+    const checkBalance = async () => {
+      if (openingDraft) return;
+      setOpeningDraft(true);
+      const account = await app?.callServerTool({ name: "get_account_info", arguments: {}, _meta: { [UI_READ_ORIGIN]: readOrigin } }).catch(() => null);
+      setOpeningDraft(false);
+      const available = record(account?.structuredContent).credits;
+      if (account?.isError || typeof available !== "number") {
+        setDraftFeedback("Could not check the balance. Reconnect your Magic Hour account and try again.");
+        return;
+      }
+      const required = apiError.credits_required;
+      setDraftFeedback(typeof required === "number" && available < required
+        ? `The connected account still needs ${required - available} more credits for this request.`
+        : `The connected account has ${available} credits. Ask in chat to check whether the original request can run.`);
+    };
     const addCredits = async () => {
       if (openingDraft) return;
       setOpeningDraft(true);
@@ -553,17 +569,23 @@ export default function App() {
       }
     };
     const resume = async () => {
-      const sent = await app?.sendMessage({ role: "user", content: [{ type: "text", text: "I added credits. Continue with the same request and the same settings." }] }).catch(() => null);
+      const sent = await app?.sendMessage({ role: "user", content: [{ type: "text", text: "Check the connected account's balance and eligibility for the same request. Keep the same inputs and settings." }] }).catch(() => null);
       setDraftFeedback(sent && !sent.isError ? null : "Could not continue. Ask ChatGPT to continue with the same request.");
     };
     return (
       <main className="card" aria-live="polite">
         <section className="content">
-          <h1>Add credits to continue</h1>
+          <h1>{checkOnly ? "This request needs more credits" : "Add credits to continue"}</h1>
           <p className="draft-feedback">{shortfall ? `This request needs ${shortfall} more credits.` : "This request needs more credits."} Nothing was generated or charged.</p>
           <div className="media-actions">
-            <button className="action" type="button" disabled={openingDraft} onClick={addCredits}>{openingDraft ? "Opening checkout…" : "Add credits"}</button>
-            <button className="action action-secondary" type="button" onClick={resume}>Continue</button>
+            {checkOnly ? (
+              <button className="action" type="button" disabled={openingDraft} onClick={checkBalance}>{openingDraft ? "Checking…" : "Check balance"}</button>
+            ) : (
+              <>
+                <button className="action" type="button" disabled={openingDraft} onClick={addCredits}>{openingDraft ? "Opening checkout…" : "Add credits"}</button>
+                <button className="action action-secondary" type="button" onClick={resume}>Check eligibility</button>
+              </>
+            )}
           </div>
           {draftFeedback && <p className="draft-feedback" role="status">{draftFeedback}</p>}
         </section>
