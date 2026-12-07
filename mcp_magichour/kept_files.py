@@ -69,10 +69,10 @@ def _store_url(token: str, file_path: str) -> str:
     return f"https://{token.split('_')[3]}.private.blob.vercel-storage.com/kept/{_key(file_path)}"
 
 
-def keep(file_path: str, data: bytes) -> None:
+def keep(file_path: str, data: bytes, *, timeout: float = 120) -> None:
     token = os.getenv(TOKEN_VARIABLE)
     if token:
-        httpx.put(f"{BLOB_API}/", params={"pathname": f"kept/{_key(file_path)}"}, content=data, timeout=120,
+        httpx.put(f"{BLOB_API}/", params={"pathname": f"kept/{_key(file_path)}"}, content=data, timeout=timeout,
                   headers={"authorization": f"Bearer {token}", "x-api-version": BLOB_API_VERSION,
                            "x-vercel-blob-access": "private", "x-add-random-suffix": "0", "x-allow-overwrite": "1",
                            "x-ttl-days": str(KEEP_DAYS)}).raise_for_status()
@@ -88,11 +88,11 @@ def keep(file_path: str, data: bytes) -> None:
     (folder / _key(file_path)).write_bytes(data)
 
 
-def keep_if_possible(file_path: str, data: bytes) -> bool:
+def keep_if_possible(file_path: str, data: bytes, *, timeout: float = 120) -> bool:
     """keep(), but a store that fails does not fail the upload: the file is on Magic Hour and the generation can go on.
     Only a later join, trim or frame of this file then asks the host to pass the file again."""
     try:
-        keep(file_path, data)
+        keep(file_path, data, timeout=timeout)
         return True
     except (httpx.HTTPError, OSError) as error:
         logger.warning("kept_copy_failed exception_type=%s", type(error).__name__)

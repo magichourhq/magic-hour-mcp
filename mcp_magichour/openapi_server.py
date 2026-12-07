@@ -495,7 +495,10 @@ def _register_media_fetch_tool(mcp: FastMCP, media_type: ProjectType) -> None:
 
 
 async def _upload_chatgpt_file(file: ChatGPTFile, media_type: ProjectType) -> dict[str, str]:
-    async def transfer() -> dict[str, str]:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + 60.0
+
+    async def transfer() -> tuple[str, bytes]:
         _require_file_host(
             file.download_url, "oaiusercontent.com",
             purpose=f"ChatGPT {media_type} source", allow_subdomains=True,
@@ -560,13 +563,13 @@ async def _upload_chatgpt_file(file: ChatGPTFile, media_type: ProjectType) -> di
                 item["upload_url"], urlparse(MCP_APP_MEDIA_ORIGIN).hostname,
                 purpose="Magic Hour upload destination",
             )
-            uploaded = await files.put(item["upload_url"], content=bytes(media))
+            contents = bytes(media)
+            uploaded = await files.put(item["upload_url"], content=contents)
             uploaded.raise_for_status()
-            await asyncio.to_thread(kept_files.keep_if_possible, item["file_path"], bytes(media))   # read again by join / last frame
-            return {"file_path": item["file_path"]}
+            return item["file_path"], contents
 
     try:
-        return await asyncio.wait_for(transfer(), timeout=60.0)
+        file_path, contents = await asyncio.wait_for(transfer(), timeout=60.0)
     except httpx.HTTPStatusError as error:
         raise ToolError(
             f"{media_type.title()} transfer failed (HTTP {error.response.status_code}). "
@@ -574,6 +577,18 @@ async def _upload_chatgpt_file(file: ChatGPTFile, media_type: ProjectType) -> di
         ) from None
     except (httpx.RequestError, asyncio.TimeoutError):
         raise ToolError(f"{media_type.title()} transfer failed. Reattach the {media_type} and retry the upload.") from None
+
+    # Retention is optional and shares the original request budget.
+    copy_timeout = deadline - loop.time()
+    if copy_timeout > 0:
+        try:
+            await asyncio.wait_for(
+                asyncio.to_thread(kept_files.keep_if_possible, file_path, contents, timeout=copy_timeout),
+                timeout=copy_timeout,
+            )
+        except asyncio.TimeoutError:
+            pass
+    return {"file_path": file_path}
 
 
 async def _wait_for_project(
