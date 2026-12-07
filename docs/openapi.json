@@ -700,7 +700,10 @@
                 "ai-video-upscaler",
                 "face-swap",
                 "auto-subtitle-generator",
-                "lip-sync"
+                "lip-sync",
+                "ai-talking-photo",
+                "video-to-video",
+                "animation"
               ],
               "example": "image-to-video"
             }
@@ -760,14 +763,17 @@
           {
             "name": "generation_mode",
             "in": "query",
-            "description": "The `style.generation_mode` of the create request. Used by `lip-sync`. Defaults to `lite`.",
+            "description": "The `style.generation_mode` of the create request. Used by `lip-sync`, `ai-talking-photo`. Defaults to `lite` for Lip Sync and `realistic` for Talking Photo.",
             "schema": {
-              "default": "lite",
               "type": "string",
               "enum": [
                 "lite",
                 "standard",
-                "pro"
+                "pro",
+                "realistic",
+                "prompted",
+                "stable",
+                "expressive"
               ]
             }
           },
@@ -779,6 +785,49 @@
               "type": "number",
               "minimum": 1,
               "example": 12
+            }
+          },
+          {
+            "name": "fps",
+            "in": "query",
+            "description": "The `fps` of the create request. Used by `animation`, `video-to-video`. Required for animation. Video-to-video defaults to 30 fps.",
+            "schema": {
+              "type": "number",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "fps_resolution",
+            "in": "query",
+            "description": "The `fps_resolution` of the create request. Used by `video-to-video`. Defaults to `HALF`.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "FULL",
+                "HALF"
+              ]
+            }
+          },
+          {
+            "name": "art_style",
+            "in": "query",
+            "description": "The `style.art_style` of the create request. Used by `video-to-video`. Copy the exact art style from the create request. Required for video-to-video.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "description": "The `style.version` of the create request. Used by `video-to-video`. Defaults to the selected art style's version.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "v1",
+                "v2",
+                "v3",
+                "default"
+              ]
             }
           }
         ],
