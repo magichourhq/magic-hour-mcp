@@ -65,9 +65,10 @@
     },
     "edit_video": {
       "family": "video edit (re-generates)",
-      "does": "Re-generates the whole video from the user's video and a prompt.",
+      "does": "Applies a prompt-based edit to the source video and returns a rendered clip.",
       "type": [
-        "Change how the whole video looks, when the user accepts that it is re-made. Not shown in the bench: it was never the right tool in 36 runs."
+        "Change one thing in the shot. Include what the user asked to preserve and verify it in the output.",
+        "Restyle the whole video when the user asks for a new look."
       ],
       "antitype": [
         {
@@ -89,8 +90,8 @@
       "limits": [
         "Output shape is its own (about 832x512), not the input's."
       ],
-      "deciding_question": "Should the video be re-made, or kept and only cut, reshaped or written on?",
-      "bench": "Wrong tool: 36 runs, average 1.7."
+      "deciding_question": "Does the user want a cut or reshape, a targeted edit, or a new look for the whole clip?",
+      "bench": "Earlier benchmark: 36 mismatched tasks, average 1.7. Targeted preservation remains unverified."
     },
     "generate_music": {
       "family": "sound",
