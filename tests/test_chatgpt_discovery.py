@@ -32,14 +32,14 @@ from mcp_magichour.openapi_server import (
 
 EXPECTED_MCP_SERVER_INSTRUCTIONS = """
 Create and edit images and video, generate music and speech, clone voices, and retrieve existing audio projects.
-Tool calls require authentication.
+Sign in for tool calls.
 Quote with tool and accepted pricing fields; quotes don't check balance or model eligibility. For a complete request, default to one eligible result without a budget question. Respect explicit settings and limits; never invent a quote. Estimates never authorize spending.
 get_workflow_guide gives static inputs/docs/review, not account eligibility.
 After creation, use matching wait_for_*_project unless a video card shows.
 For *_file_path, never send sandbox paths (/mnt/data/...). Upload native attachments with upload_chatgpt_image or upload_chatgpt_media; use returned file_path. PUT other local bytes via get_upload_urls. Public URLs must fetch raw bytes. Preserve signed URLs and query parameters; never append expiry metadata.
 Omit unrequested options only when defaults are eligible. Image Editor defaults fit the plan; omit model, resolution and count unless the user chose them.
 Balance does not unlock restricted settings.
-If only credits are short, still submit: refusal is free.
+If credits are short, keep inputs and recheck after refill.
 On tier restrictions, explain the block; never retry unchanged or blindly remove fields.
 
 Choose video from inputs:
@@ -73,6 +73,25 @@ class ChatGPTDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             headers={"Accept": "application/json, text/event-stream"},
         ) as client:
             await self.assert_discovery_and_auth(client)
+
+    async def test_chatgpt_discovery_keeps_attachment_tools_and_hides_direct_upload(self):
+        async with app.router.lifespan_context(app), httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="https://mcp.example",
+            headers={"Accept": "application/json, text/event-stream"},
+        ) as client:
+            async def names(params):
+                response = await client.post("/", json={
+                    "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": params,
+                })
+                return {tool["name"] for tool in self.result(response)["tools"]}
+
+            chatgpt = await names({"_meta": {"openai/session": "chatgpt-test"}})
+            generic = await names({})
+            self.assertNotIn("get_upload_urls", chatgpt)
+            self.assertNotIn("create_credit_checkout", chatgpt)
+            self.assertTrue({"upload_chatgpt_image", "upload_chatgpt_media"} <= chatgpt)
+            self.assertIn("get_upload_urls", generic)
 
     async def test_initialize_reports_audio_tools_and_quotes(self):
         async with app.router.lifespan_context(app), httpx.AsyncClient(

@@ -10,7 +10,7 @@ from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools.base import ToolResult
 from mcp.shared.exceptions import McpError
 
-from .chatgpt_media import attachment_fields
+from .chatgpt_media import attachment_fields, is_chatgpt_request
 from .openapi_policies import IMAGE_DEFAULT_MODELS, sorted_resolutions
 
 
@@ -89,6 +89,18 @@ class APIErrorRecoveryMiddleware(Middleware):
                             # Keep only the API's public error contract, not raw validation
                             # objects, request arguments or response headers.
                             next_action = recovery[1]
+                            in_chatgpt = is_chatgpt_request(context)
+                            if in_chatgpt and code == "insufficient_credits":
+                                next_action = (
+                                    "Nothing was generated or charged. Keep the media and original settings. "
+                                    "Check the balance and eligibility of the same request before offering to continue. "
+                                    "Do not open checkout or submit another generation automatically."
+                                )
+                            elif in_chatgpt and code in {"subscription_required", "plan_upgrade_required"}:
+                                next_action = (
+                                    "Explain the specific plan limit from the API. Preserve the request and offer "
+                                    "a verified option on the connected plan. Ask before changing explicit settings."
+                                )
                             if code == "unprocessable_entity" and _has_local_asset_path(context.message.arguments):
                                 next_action += (
                                     " Local sandbox paths such as /mnt/data/... are not uploaded API assets; "
@@ -116,6 +128,12 @@ class APIErrorRecoveryMiddleware(Middleware):
                                 and not isinstance(shortfall, bool)
                             ):
                                 payload["error"]["credit_shortfall"] = shortfall
+                            if code == "insufficient_credits":
+                                if in_chatgpt:
+                                    payload["error"]["check_balance_only"] = True
+                                required = body.get("credits_required")
+                                if isinstance(required, int) and not isinstance(required, bool) and required > 0:
+                                    payload["error"]["credits_required"] = required
                             return ToolResult(
                                 content=json.dumps(payload), structured_content=payload,
                                 # ChatGPT shows no card for an error result.

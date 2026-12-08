@@ -5,10 +5,12 @@ from copy import deepcopy
 from typing import Any, Literal
 
 from fastmcp.exceptions import ToolError
+from fastmcp.server.middleware import MiddlewareContext
 from fastmcp.tools.base import Tool
 from pydantic import BaseModel, Field
 
 ProjectType = Literal["video", "image", "audio"]
+CHATGPT_CHECKOUT_TOOLS = frozenset({"checkout_create", "create_credit_checkout"})
 
 # Each native attachment fills the corresponding field in the existing API request.
 IMAGE_ASSET_FIELDS = {
@@ -73,10 +75,16 @@ REFERENCE_GROUPS: dict[str, tuple[tuple[str, ...], str, dict[ProjectType, tuple[
 
 
 class ChatGPTFile(BaseModel):
-    download_url: str = Field(description="Exact HTTPS download URL supplied for the native ChatGPT attachment, including its signed query.")
-    file_id: str = Field(description="Native ChatGPT file identifier paired with download_url; not a local filesystem path.")
+    download_url: str = Field(min_length=1, description="Exact HTTPS download URL supplied for the native ChatGPT attachment, including its signed query.")
+    file_id: str = Field(min_length=1, description="Native ChatGPT file identifier paired with download_url; not a local filesystem path.")
     mime_type: str = Field(default="", description="Attachment MIME type, when supplied by ChatGPT.")
     file_name: str = Field(default="", description="Original attachment filename, when supplied by ChatGPT.")
+
+
+def is_chatgpt_request(context: MiddlewareContext[Any]) -> bool:
+    request = context.fastmcp_context.request_context if context.fastmcp_context else None
+    meta = request.meta.model_dump() if request and request.meta else {}
+    return isinstance(meta.get("openai/session"), str) and bool(meta["openai/session"])
 
 
 def attachment_fields(tool_name: str) -> list[str]:

@@ -7,7 +7,7 @@ import mimetypes
 import os
 import re
 from base64 import b64encode
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any
@@ -40,7 +40,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from .app_events import app_events
-from .chatgpt_media import ChatGPTFile, ProjectType, add_chatgpt_media_inputs, prepare_chatgpt_media
+from .chatgpt_media import CHATGPT_CHECKOUT_TOOLS, ChatGPTFile, ProjectType, add_chatgpt_media_inputs, is_chatgpt_request, prepare_chatgpt_media
 from .helper_schemas import PROJECT_WAIT_OUTPUT_SCHEMA
 from .openapi_auth import BearerPassthroughAuth, BearerPassthroughMiddleware, current_authorization_header
 from .mcp_errors import APIErrorRecoveryMiddleware, UnsupportedResolutionMiddleware, install_structured_tool_errors
@@ -111,14 +111,14 @@ MCP_SERVER_VERSION = "0.1.0"
 MCP_USER_AGENT = f"magic-hour-mcp/{MCP_SERVER_VERSION}"
 MCP_SERVER_INSTRUCTIONS = """
 Create and edit images and video, generate music and speech, clone voices, and retrieve existing audio projects.
-Tool calls require authentication.
+Sign in for tool calls.
 Quote with tool and accepted pricing fields; quotes don't check balance or model eligibility. For a complete request, default to one eligible result without a budget question. Respect explicit settings and limits; never invent a quote. Estimates never authorize spending.
 get_workflow_guide gives static inputs/docs/review, not account eligibility.
 After creation, use matching wait_for_*_project unless a video card shows.
 For *_file_path, never send sandbox paths (/mnt/data/...). Upload native attachments with upload_chatgpt_image or upload_chatgpt_media; use returned file_path. PUT other local bytes via get_upload_urls. Public URLs must fetch raw bytes. Preserve signed URLs and query parameters; never append expiry metadata.
 Omit unrequested options only when defaults are eligible. Image Editor defaults fit the plan; omit model, resolution and count unless the user chose them.
 Balance does not unlock restricted settings.
-If only credits are short, still submit: refusal is free.
+If credits are short, keep inputs and recheck after refill.
 On tier restrictions, explain the block; never retry unchanged or blindly remove fields.
 
 Choose video from inputs:
@@ -160,15 +160,23 @@ def _customize_openapi_tool(route: Any, component: Any) -> None:
 
 
 class _ChatGPTMediaMiddleware(ToolMiddleware):
+    async def on_list_tools(
+        self, context: MiddlewareContext[mt.ListToolsRequest],
+        call_next: CallNext[mt.ListToolsRequest, Sequence[Tool]],
+    ) -> Sequence[Tool]:
+        tools = await call_next(context)
+        if is_chatgpt_request(context):
+            return [tool for tool in tools if tool.name not in CHATGPT_CHECKOUT_TOOLS | {"get_upload_urls"}]
+        return tools
+
     async def on_call_tool(
         self,
         context: MiddlewareContext[CallToolRequestParams],
         call_next: CallNext[CallToolRequestParams, ToolResult],
     ) -> ToolResult:
-        request = context.fastmcp_context.request_context if context.fastmcp_context else None
-        meta = request.meta.model_dump() if request and request.meta else {}
-        session = meta.get("openai/session")
-        in_chatgpt = isinstance(session, str) and bool(session)
+        in_chatgpt = is_chatgpt_request(context)
+        if in_chatgpt and context.message.name in CHATGPT_CHECKOUT_TOOLS:
+            raise ToolError("Check the connected account's balance and keep the original request for later.")
         if in_chatgpt and context.message.name == "get_upload_urls":
             raise ToolError(
                 "For ChatGPT attachments, pass the file in the creation tool's attachment "
@@ -496,6 +504,8 @@ def _register_media_fetch_tool(mcp: FastMCP, media_type: ProjectType) -> None:
     content_kind = f"inline MCP {media_type} content" if media_type != "video" else "an embedded MCP binary resource"
     description = (
         f"Fetch a completed project's {media_type} as {content_kind} for compatible clients. "
+        "Use project_id to obtain a fresh link for an existing result. Supply the old URL as well "
+        "to preserve the selected output if the list changed order. "
         "Use the exact signed download URL, including query parameters. Requires HTTPS at the "
         "configured Magic Hour media host. Read-only; inline content is limited to 8 MiB, or a smaller requested "
         "max_bytes. Returns the original-file download link when the media exceeds this limit."
@@ -515,9 +525,33 @@ def _register_media_fetch_tool(mcp: FastMCP, media_type: ProjectType) -> None:
         annotations=ToolAnnotations(title=title, readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False),
     )
     async def fetch_download(
-        download_url: Annotated[str, Field(description="Exact HTTPS URL from a completed project’s downloads or exact_download_urls. Preserve all query parameters; must use the configured Magic Hour media host.")],
+        download_url: Annotated[str | None, Field(description="Exact signed HTTPS URL from a completed project, including all query parameters. Optional when using project_id.")] = None,
         max_bytes: Annotated[int, Field(description="Positive maximum inline download bytes, capped at 8388608 bytes (8 MiB). Larger files return an original-file download link.")] = DEFAULT_MEDIA_FETCH_MAX_BYTES,
+        project_id: Annotated[str | None, Field(description="Existing completed project ID. Use it to refresh a signed URL with the connected account, including after it expires.")] = None,
+        output_index: Annotated[int | None, Field(ge=1, description="One-based output position when starting with a project ID. Defaults to the first output when no earlier URL identifies an output.")] = None,
     ):
+        if project_id:
+            async with build_api_client() as client:
+                project = await _read_project(client, media_type, project_id)
+            urls = _project_download_urls(project) if project.get("status") == "complete" else []
+            if not urls:
+                raise ToolError("This project has no completed download. Check the same project for updates.")
+            if download_url is not None:
+                _require_file_host(download_url, urlparse(MCP_APP_MEDIA_ORIGIN).hostname or "", purpose="Download")
+                matches = [url for url in urls if urlparse(url).path == urlparse(download_url).path]
+                if len(matches) != 1 or (output_index is not None and (
+                    output_index > len(urls) or urls[output_index - 1] != matches[0]
+                )):
+                    raise ToolError("The selected output does not match this project. Open the same project to choose an output.")
+                download_url = matches[0]
+            elif (output_index or 1) <= len(urls):
+                download_url = urls[(output_index or 1) - 1]
+            else:
+                raise ToolError("That output is unavailable. Open the same project to see its available downloads.")
+        elif output_index is not None:
+            raise ToolError("output_index requires a project_id.")
+        if download_url is None:
+            raise ToolError("Supply a project_id or an exact signed download URL.")
         try:
             data, mime_type = await _fetch_media_bytes(download_url, expected_prefix=f"{media_type}/", max_bytes=max_bytes)
         except InlineMediaTooLargeError:
@@ -555,6 +589,11 @@ async def _upload_chatgpt_file(file: ChatGPTFile, media_type: ProjectType) -> di
             account.raise_for_status()
             media = bytearray()
             async with files.stream("GET", file.download_url) as source:
+                if source.status_code in {401, 403, 404, 410}:
+                    raise ToolError(
+                        f"The attached {media_type} can no longer be read. Ask the user to attach it "
+                        "again through the file picker, then use the new attachment with the original settings."
+                    )
                 source.raise_for_status()
                 async for chunk in source.aiter_bytes():
                     if len(media) + len(chunk) > 20 * 1024 * 1024:
@@ -631,24 +670,22 @@ async def _wait_for_project(
         raise ValueError("timeout_seconds must be finite and greater than 0.")
     if not math.isfinite(poll_interval_seconds) or poll_interval_seconds < 0:
         raise ValueError("poll_interval_seconds must be finite and nonnegative.")
-    # Match FastMCP path-param encoding so the id cannot add path segments or dot segments.
-    path = f"/v1/{project_type}-projects/{quote(project_id, safe='').replace('.', '%2E')}"
     last_project: dict[str, Any] | None = None
 
     async def poll() -> dict[str, Any]:
         nonlocal last_project
         async with build_api_client() as client:
             while True:
-                response = await client.get(path, headers={"Authorization": current_authorization_header()})
-                if response.status_code == 404:
-                    raise ToolError(
-                        f"Could not find {project_type} project {project_id} for the connected Magic Hour account. "
-                        "Check the project ID and account connection; the project may have been deleted."
-                    )
-                response.raise_for_status()
-                last_project = response.json()
-                if last_project.get("status") in TERMINAL_PROJECT_STATUSES:
-                    return last_project
+                try:
+                    last_project = await _read_project(client, project_type, project_id)
+                except httpx.HTTPStatusError as error:
+                    if error.response.status_code not in {500, 502, 503, 504}:
+                        raise
+                except (httpx.NetworkError, httpx.TimeoutException, httpx.RemoteProtocolError):
+                    pass
+                else:
+                    if last_project.get("status") in TERMINAL_PROJECT_STATUSES:
+                        return last_project
 
                 await asyncio.sleep(max(poll_interval_seconds, 0.5))
 
@@ -666,6 +703,19 @@ async def _wait_for_project(
         if last_project is not None:
             result["last_project"] = last_project
         return result
+
+
+async def _read_project(client: httpx.AsyncClient, project_type: ProjectType, project_id: str) -> dict[str, Any]:
+    # Match FastMCP path-param encoding so the id cannot add path segments or dot segments.
+    path = f"/v1/{project_type}-projects/{quote(project_id, safe='').replace('.', '%2E')}"
+    response = await client.get(path, headers={"Authorization": current_authorization_header()})
+    if response.status_code == 404:
+        raise ToolError(
+            f"Could not find {project_type} project {project_id} for the connected Magic Hour account. "
+            "Check the project ID and account connection; the project may have been deleted."
+        )
+    response.raise_for_status()
+    return response.json()
 
 
 async def _wait_for_project_result(

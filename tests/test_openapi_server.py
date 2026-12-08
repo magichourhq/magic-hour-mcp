@@ -238,6 +238,25 @@ class OpenApiServerTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "download_url must use https://videos.magichour.ai"):
             await _fetch_media_bytes("https://example.test/output.mp4", "video/", 1024)
 
+    async def test_fetch_refreshes_only_the_same_output_of_the_existing_project(self):
+        old = "https://videos.magichour.ai/p/second.png?sig=old"
+        fresh = "https://videos.magichour.ai/p/second.png?sig=fresh"
+        lookup = AsyncMock(return_value={"status": "complete", "downloads": [
+            {"url": fresh}, {"url": "https://videos.magichour.ai/p/first.png?sig=new"},
+        ]})
+        fetch = AsyncMock(return_value=(b"image-bytes", "image/png"))
+        tool = await mcp.get_tool("fetch_image_download")
+        with patch("mcp_magichour.openapi_server._read_project", lookup), patch(
+            "mcp_magichour.openapi_server._fetch_media_bytes", fetch,
+        ):
+            await tool.run({"project_id": "project-1", "download_url": old})
+            with self.assertRaisesRegex(Exception, "selected output does not match"):
+                await tool.run({"project_id": "project-1", "download_url": old, "output_index": 2})
+
+        self.assertEqual(lookup.await_args.args[1:], ("image", "project-1"))
+        self.assertEqual(fetch.await_count, 1)
+        self.assertEqual(fetch.await_args.args, (fresh,))
+
     async def test_video_wait_accepts_shared_inline_options(self):
         tool = next(tool for tool in await mcp.list_tools() if tool.name == "wait_for_video_project")
         properties = tool.parameters["properties"]
