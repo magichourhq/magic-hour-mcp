@@ -78,12 +78,21 @@ API_TOOL_METADATA = {
         "detected faces with get_face_detection_results. Current API documentation describes "
         "detection as free; pricing may change.",
     ),
+    ("GET", "/v1/video-projects"): (
+        "list_video_projects",
+        "List video projects",
+        "Finds the account's existing videos, newest first, when the user has no project ID. "
+        "For their latest or most recent finished video, pass status=complete and limit=1, then "
+        "open it with get_video_project. Show a short list (limit=5) only when the user asks to "
+        "choose. If items is empty, say there are no matching videos yet. Read-only; starts no "
+        "render and spends no credits.",
+    ),
     ("GET", "/v1/video-projects/{id}"): (
         "get_video_project",
         "Get video project",
         "Open a saved video in Magic Hour’s result card with Play and Download in ChatGPT. "
         "Use when someone asks to see, play, download or reopen an existing video. "
-        "Pass the existing project ID. Read-only.",
+        "Pass the existing project ID; without one, find it with list_video_projects. Read-only.",
     ),
     ("DELETE", "/v1/video-projects/{id}"): (
         "delete_video_project",
