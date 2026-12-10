@@ -81,11 +81,11 @@ API_TOOL_METADATA = {
     ("GET", "/v1/video-projects"): (
         "list_video_projects",
         "List video projects",
-        "Finds the account's existing videos, newest first, when the user has no project ID. "
-        "For their latest or most recent finished video, pass status=complete and limit=1, then "
-        "open it with get_video_project. Show a short list (limit=5) only when the user asks to "
-        "choose. If items is empty, say there are no matching videos yet. Read-only; starts no "
-        "render and spends no credits.",
+        "Finds the account's existing videos in creation order, newest first, when the user has no project ID. "
+        "For the most recently created video that has finished, pass status=complete and limit=1. "
+        "Open the returned project with get_video_project. Show a short list (limit=5) only when the user "
+        "asks to choose. If items is empty, say there are no matching videos yet. "
+        "Read-only. Starts no render and spends no credits.",
     ),
     ("GET", "/v1/video-projects/{id}"): (
         "get_video_project",
