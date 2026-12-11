@@ -6,6 +6,7 @@ import math
 import mimetypes
 import os
 import re
+import tempfile
 from base64 import b64encode
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
@@ -39,6 +40,7 @@ from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainT
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
+from . import media_tools
 from .app_events import app_events
 from .chatgpt_media import CHATGPT_CHECKOUT_TOOLS, ChatGPTFile, ProjectType, add_chatgpt_media_inputs, is_chatgpt_request, prepare_chatgpt_media
 from .helper_schemas import PROJECT_WAIT_OUTPUT_SCHEMA
@@ -82,6 +84,7 @@ API_LIMITS = httpx.Limits(max_connections=20, max_keepalive_connections=10)
 API_RETRIES = 2
 # Leave room for base64 expansion and metadata below client response limits.
 DEFAULT_MEDIA_FETCH_MAX_BYTES = 8 * 1024 * 1024
+FRAME_SOURCE_MAX_BYTES = 200 * 1024 * 1024
 # Exact observed accounts verified against the Entra tenant for openai.com.
 CHATGPT_STORAGE_HOSTS = frozenset({
     "oaisdmntpraustraliaeast.blob.core.windows.net",
@@ -323,6 +326,24 @@ def register_custom_tools(mcp: FastMCP) -> None:
         media_type: Annotated[ProjectType, Field(description="Actual input attachment kind: image, video or audio, not the desired output kind.")],
     ) -> dict[str, str]:
         return await _upload_chatgpt_file(file, media_type)
+
+    @mcp.tool(
+        name="get_last_frame",
+        title="Get last frame of video",
+        description=(
+            "Takes the last frame of a completed Magic Hour video project and uploads it as an image to the "
+            "connected account. Returns file_path, usable as the start image of create_video_from_image to "
+            "continue the video from where it ends. Does not generate media or spend credits."
+        ),
+        annotations=ToolAnnotations(
+            title="Get last frame of video", readOnlyHint=False,
+            destructiveHint=False, idempotentHint=False, openWorldHint=False,
+        ),
+    )
+    async def get_last_frame(
+        id: Annotated[str, Field(description="ID of a completed video project on the connected account.")],
+    ) -> dict[str, str]:
+        return await _last_frame_file_path(id)
 
     @mcp.resource(
         MCP_APP_VIEW_URI,
@@ -635,19 +656,7 @@ async def _upload_chatgpt_file(file: ChatGPTFile, media_type: ProjectType) -> di
                     "audio": "Attach MP3, WAV, M4A, FLAC, Ogg or WebM audio matching media_type=audio.",
                 }[media_type])
 
-            response = await api.post(
-                "/v1/files/upload-urls",
-                json={"items": [{"type": media_type, "extension": extension}]},
-            )
-            response.raise_for_status()
-            item = response.json()["items"][0]
-            _require_file_host(
-                item["upload_url"], urlparse(MCP_APP_MEDIA_ORIGIN).hostname,
-                purpose="Magic Hour upload destination",
-            )
-            uploaded = await files.put(item["upload_url"], content=bytes(media))
-            uploaded.raise_for_status()
-            return {"file_path": item["file_path"]}
+            return {"file_path": await _upload_file(api, files, media_type, extension, bytes(media))}
 
     try:
         return await asyncio.wait_for(transfer(), timeout=60.0)
@@ -658,6 +667,45 @@ async def _upload_chatgpt_file(file: ChatGPTFile, media_type: ProjectType) -> di
         ) from None
     except (httpx.RequestError, asyncio.TimeoutError):
         raise ToolError(f"{media_type.title()} transfer failed. Reattach the {media_type} and retry the upload.") from None
+
+
+async def _upload_file(api: httpx.AsyncClient, files: httpx.AsyncClient, media_type: ProjectType, extension: str, data: bytes) -> str:
+    response = await api.post("/v1/files/upload-urls", json={"items": [{"type": media_type, "extension": extension}]})
+    response.raise_for_status()
+    item = response.json()["items"][0]
+    _require_file_host(
+        item["upload_url"], urlparse(MCP_APP_MEDIA_ORIGIN).hostname,
+        purpose="Magic Hour upload destination",
+    )
+    uploaded = await files.put(item["upload_url"], content=data)
+    uploaded.raise_for_status()
+    return item["file_path"]
+
+
+async def _last_frame_file_path(project_id: str) -> dict[str, str]:
+    async with build_api_client() as api, httpx.AsyncClient(timeout=API_TIMEOUT, follow_redirects=False) as files:
+        project = await _read_project(api, "video", project_id)
+        urls = _project_download_urls(project)
+        if project.get("status") != "complete" or not urls:
+            raise ToolError(f"Video project {project_id} is {project.get('status')}. Wait for it to complete, then retry.")
+        _require_file_host(urls[0], urlparse(MCP_APP_MEDIA_ORIGIN).hostname, purpose="Magic Hour video download")
+        with tempfile.TemporaryDirectory() as folder:
+            video, frame = Path(folder) / "video.mp4", Path(folder) / "last.jpg"
+            async with files.stream("GET", urls[0]) as source:
+                source.raise_for_status()
+                size = 0
+                with video.open("wb") as file:
+                    async for chunk in source.aiter_bytes():
+                        size += len(chunk)
+                        if size > FRAME_SOURCE_MAX_BYTES:
+                            raise ToolError("The video exceeds the 200 MiB limit for taking a frame.")
+                        file.write(chunk)
+            try:
+                await asyncio.to_thread(media_tools.last_frame, video, frame)
+            except RuntimeError:
+                raise ToolError(f"Could not read a frame from video project {project_id}.") from None
+            data = frame.read_bytes()
+        return {"file_path": await _upload_file(api, files, "image", "jpg", data)}
 
 
 async def _wait_for_project(
