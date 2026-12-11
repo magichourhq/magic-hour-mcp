@@ -175,13 +175,12 @@ def reframe(source: Path, aspect: str, out: Path, how: str = "auto", focus: floa
     return {"width": target[0], "height": target[1], "way": way, "lost": round(crop_share(info["width"], info["height"], *target), 2) if way == "crop" else 0}
 
 
-def join_audio(files: list[Path], out: Path, gap: float = 0.0) -> Path:
-    """Sound files end to end into one file (.m4a, .mp3 or .wav by the suffix of `out`). gap: seconds of silence between."""
+def join_audio(files: list[Path], out: Path) -> Path:
+    """Sound files end to end into one file (.m4a, .mp3 or .wav by the suffix of `out`)."""
     inputs, chain = [], []
     for i, file in enumerate(files):
         inputs += ["-i", str(file)]
-        pad = f",apad=pad_dur={gap:.2f}" if gap and i < len(files) - 1 else ""
-        chain.append(f"[{i}:a]aresample=48000,aformat=channel_layouts=stereo{pad}[a{i}]")
+        chain.append(f"[{i}:a]aresample=48000,aformat=channel_layouts=stereo[a{i}]")
     chain.append("".join(f"[a{i}]" for i in range(len(files))) + f"concat=n={len(files)}:v=0:a=1[a]")
     codec = {".wav": ["-c:a", "pcm_s16le"], ".mp3": ["-c:a", "libmp3lame", "-q:a", "2"]}.get(out.suffix.lower(), ["-c:a", "aac", "-b:a", "192k"])
     _ffmpeg([*inputs, "-filter_complex", ";".join(chain), "-map", "[a]", "-vn", *codec, str(out)])
@@ -209,8 +208,10 @@ def mix_audio(tracks: list[dict], out: Path, seconds: float | None = None, fade_
     if total > MIX_MAX_SECONDS:
         raise ValueError(f"The mix would be {total:.0f} s long; the most is {MIX_MAX_SECONDS} s.")
     end = f",afade=t=out:st={max(0, total - fade_out):.2f}:d={fade_out:.2f}" if fade_out else ""
+    # alimiter: full-level tracks summed would clip; level=0 leaves a quieter mix as it is
     # apad: a `seconds` longer than the tracks ends in silence (a line padded to the video's length)
-    chain.append("".join(f"[t{i}]" for i in range(len(tracks))) + f"amix=inputs={len(tracks)}:duration=longest:normalize=0,apad,atrim=0:{total:.2f}{end}[a]")
+    chain.append("".join(f"[t{i}]" for i in range(len(tracks)))
+                 + f"amix=inputs={len(tracks)}:duration=longest:normalize=0,alimiter=limit=0.89:level=0,apad,atrim=0:{total:.2f}{end}[a]")
     codec = {".wav": ["-c:a", "pcm_s16le"], ".mp3": ["-c:a", "libmp3lame", "-q:a", "2"]}.get(out.suffix.lower(), ["-c:a", "aac", "-b:a", "192k"])
     _ffmpeg([*inputs, "-filter_complex", ";".join(chain), "-map", "[a]", "-vn", *codec, "-t", f"{total:.2f}", str(out)])
     return out
