@@ -44,8 +44,10 @@ def _ffmpeg(args: list[str], capture: bool = False) -> str:
     if exe is None:
         raise RuntimeError("ffmpeg is not available")
     if capture:
-        return _run([exe, "-hide_banner", *args], capture_output=True, text=True).stderr
-    _run([exe, "-v", "error", "-y", *args], check=True)
+        return _run([exe, "-hide_banner", *args], capture_output=True, text=True, errors="replace").stderr
+    done = _run([exe, "-v", "error", "-y", *args], capture_output=True, text=True, errors="replace")
+    if done.returncode:
+        raise RuntimeError(f"ffmpeg failed: {(done.stderr.strip() or str(done.returncode)).splitlines()[0]}")
     return ""
 
 
@@ -69,8 +71,8 @@ def probe(file: Path) -> dict:
 
 
 def last_frame(video: Path, out: Path) -> Path:
-    _ffmpeg(["-sseof", "-0.15", "-i", str(video), "-frames:v", "1", "-update", "1",
-                           "-q:v", "2", str(out)])
+    # no -frames:v 1: each frame of the last second overwrites `out`, so the true last frame is the one kept
+    _ffmpeg(["-sseof", "-1", "-i", str(video), "-update", "1", "-q:v", "2", str(out)])
     return out
 
 
@@ -91,5 +93,5 @@ def trim(source: Path, out: Path, start: float = 0.0, end: float | None = None) 
         _ffmpeg(["-ss", f"{start:.3f}", "-i", str(source), "-t", f"{end - start:.3f}", "-vn", *codec, str(out)])
     else:
         _ffmpeg(["-ss", f"{start:.3f}", "-i", str(source), "-t", f"{end - start:.3f}", "-c:v", "libx264", "-crf", "18",
-                 "-pix_fmt", "yuv420p", "-c:a", "aac", str(out)])
+                 "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-pix_fmt", "yuv420p", "-c:a", "aac", str(out)])   # x264 needs even sides
     return out
