@@ -1,4 +1,4 @@
-"""The file work this server does itself with ffmpeg: probe, frames and trim.
+"""The file work this server does itself with ffmpeg: probe, frames, trim, reframe and the join.
 
 ffmpeg comes from the PATH, else from the imageio-ffmpeg package (a server with no ffmpeg installed).
 """
@@ -9,6 +9,7 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 
@@ -52,13 +53,16 @@ def _ffmpeg(args: list[str], capture: bool = False) -> str:
 
 
 def probe(file: Path) -> dict:
-    """Length, size and whether there is a sound track. With ffprobe when it exists, else from ffmpeg's own report."""
+    """Length, size and whether there is a sound track. With ffprobe when it exists, else from ffmpeg's own report.
+    The size is as shown: a phone video stored sideways with a rotation flag reports its turned width and height."""
     if shutil.which("ffprobe"):
-        raw = _run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height",
+        raw = _run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height:stream_side_data=rotation",
                     "-of", "json", str(file)], check=True, stdout=subprocess.PIPE).stdout
         data = json.loads(raw)
         video = next((s for s in data["streams"] if s["codec_type"] == "video"), {})   # a voice track has no picture
-        return {"seconds": float(data["format"].get("duration") or 0), "width": video.get("width", 0), "height": video.get("height", 0),
+        turned = any(abs(d.get("rotation", 0)) % 180 == 90 for d in video.get("side_data_list", []))
+        sides = (video.get("width", 0), video.get("height", 0))[::-1 if turned else 1]
+        return {"seconds": float(data["format"].get("duration") or 0), "width": sides[0], "height": sides[1],
                 "audio": any(s["codec_type"] == "audio" for s in data["streams"])}
     report = _ffmpeg(["-i", str(file)], capture=True)
     duration = re.search(r"Duration: (\d+):(\d+):(\d+\.?\d*)", report)
@@ -66,8 +70,9 @@ def probe(file: Path) -> dict:
     if not (size or "Audio:" in report):
         raise RuntimeError(f"ffmpeg could not read {file.name}")
     h, m, sec = duration.groups() if duration else (0, 0, 0)   # a picture has no duration ("Duration: N/A"), as with ffprobe
-    return {"seconds": int(h) * 3600 + int(m) * 60 + float(sec), "width": int(size[1]) if size else 0,
-            "height": int(size[2]) if size else 0, "audio": "Audio:" in report}
+    turned = re.search(r"rotation of (-?\d+)", report)
+    sides = ((int(size[1]), int(size[2])) if size else (0, 0))[::-1 if turned and abs(int(turned[1])) % 180 == 90 else 1]
+    return {"seconds": int(h) * 3600 + int(m) * 60 + float(sec), "width": sides[0], "height": sides[1], "audio": "Audio:" in report}
 
 
 def last_frame(video: Path, out: Path) -> Path:
@@ -95,3 +100,76 @@ def trim(source: Path, out: Path, start: float = 0.0, end: float | None = None) 
         _ffmpeg(["-ss", f"{start:.3f}", "-i", str(source), "-t", f"{end - start:.3f}", "-c:v", "libx264", "-crf", "18",
                  "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-pix_fmt", "yuv420p", "-c:a", "aac", str(out)])   # x264 needs even sides
     return out
+
+
+CROP_LIMIT = 0.2   # a picture of another shape is cropped to fill the frame when this share or less is lost; else filled with a blur
+
+
+def crop_share(width: int, height: int, target_w: int, target_h: int) -> float:
+    """The share of the picture lost when it is scaled to cover the target frame and cropped."""
+    ratio, target = width / height, target_w / target_h
+    return 1 - min(ratio / target, target / ratio)
+
+
+def frame_filter(width: int, height: int, target_w: int, target_h: int, how: str = "auto", focus: float = 0.5,
+                 color: str = "black") -> tuple[str, str]:
+    """An ffmpeg -vf graph that puts a picture of one shape into a frame of another. Returns (graph, way).
+    crop: scale to cover and crop the edges. fill: the whole picture over a blurred, cropped copy of itself.
+    pad: the whole picture on bars of one colour. focus: where the crop is centred, 0 = left or top, 1 = right or
+    bottom (keep the speaker in the frame)."""
+    if not re.fullmatch(r"(#|0x)?[0-9A-Fa-f]{6,8}|[a-z]+", color):   # it goes into the filter graph as written
+        raise ValueError("color is a code like 0x1B2A4A or a name like black")
+    if how == "auto":
+        how = "crop" if crop_share(width, height, target_w, target_h) <= CROP_LIMIT else "fill"
+    focus = min(1.0, max(0.0, focus))
+    cover = (f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
+             f"crop={target_w}:{target_h}:(iw-{target_w})*{focus:.3f}:(ih-{target_h})*{focus:.3f}")
+    if how == "crop" or (width * target_h == height * target_w):
+        return cover, "crop"
+    inside = f"scale={target_w}:{target_h}:force_original_aspect_ratio=decrease"
+    if how == "pad":
+        return f"{inside},pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2:color={color}", "pad"
+    cover = f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,crop={target_w}:{target_h}"
+    return f"split[a][b];[a]{cover},boxblur=20:2[bg];[b]{inside}[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2", "fill"
+
+
+def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int] | None = None) -> Path:
+    """Hard cuts, in the order given. Every clip is fitted to `size` (default: the first clip's size) and gets a sound track.
+    A clip of another shape is cropped to fill the frame, or filled with a blur when a crop loses too much (frame_filter).
+    audio=False: every clip is made silent."""
+    infos = [probe(f) for f in files]
+    if any(not i["width"] for i in infos):
+        raise ValueError("Some files have no picture.")
+    width, height = size or (infos[0]["width"] - infos[0]["width"] % 2, infos[0]["height"] - infos[0]["height"] % 2)
+    with tempfile.TemporaryDirectory() as folder:   # the working files go even when a step fails
+        parts = []
+        for i, (file, info) in enumerate(zip(files, infos)):
+            part = Path(folder) / f"part{i}.mp4"
+            silent = ["-i", str(file), "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-map", "0:v:0", "-map", "1:a:0", "-shortest"]
+            sound = ["-i", str(file)] if audio and info["audio"] else silent
+            graph, _ = frame_filter(info["width"], info["height"], width, height)
+            _ffmpeg([*sound, "-vf", f"{graph},fps=24,format=yuv420p",
+                     "-c:v", "libx264", "-crf", "18", "-c:a", "aac", "-ar", "48000", "-ac", "2", str(part)])
+            parts.append(part)
+        listing = Path(folder) / "parts.txt"
+        listing.write_text("".join(f"file '{p}'\n" for p in parts))
+        _ffmpeg(["-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(out)])
+    return out
+
+
+def reframe(source: Path, aspect: str, out: Path, how: str = "auto", focus: float = 0.5, color: str = "black") -> dict:
+    """A picture or video of another shape put into `aspect`: crop (edges cut) or fill (whole picture over a blur).
+    auto: crop when it loses 20% or less, else fill. Keeps the sound. Returns the new size and the way used."""
+    info = probe(source)
+    ratio = {"16:9": 16 / 9, "9:16": 9 / 16, "1:1": 1.0}[aspect]
+    long_side = max(info["width"], info["height"])
+    if ratio >= 1:
+        target = (long_side - long_side % 2, round(long_side / ratio / 2) * 2)
+    else:
+        target = (round(long_side * ratio / 2) * 2, long_side - long_side % 2)
+    graph, way = frame_filter(info["width"], info["height"], *target, how, focus, color)
+    if out.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"):
+        _ffmpeg(["-i", str(source), "-vf", graph, "-frames:v", "1", str(out)])
+    else:
+        _ffmpeg(["-i", str(source), "-vf", f"{graph},format=yuv420p", "-c:v", "libx264", "-crf", "18", "-c:a", "aac", str(out)])
+    return {"width": target[0], "height": target[1], "way": way, "lost": round(crop_share(info["width"], info["height"], *target), 2) if way == "crop" else 0}
