@@ -35,11 +35,12 @@ class AgentWorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.jobs = {}
         self.statuses = ["queued", "complete"]
         self.poll_error_once = False
+        self.upload_host = "storage.example.test"
 
         def upstream(request):
             self.requests.append((request.method, str(request.url)))
-            if request.url.host == "storage.example.test":
-                self.assertEqual(request.method, "PUT")
+            if request.method == "PUT":
+                self.assertEqual(request.url.host, self.upload_host)
                 self.assertNotIn("authorization", request.headers)
                 self.uploads[request.url.path] = request.content
                 return httpx.Response(200)
@@ -57,7 +58,7 @@ class AgentWorkflowTests(unittest.IsolatedAsyncioTestCase):
             if path == "/v1/files/upload-urls":
                 items = json.loads(request.content)["items"]
                 return httpx.Response(200, json={"items": [{
-                    "upload_url": f"https://storage.example.test/{i}.{item['extension']}",
+                    "upload_url": f"https://{self.upload_host}/{i}.{item['extension']}",
                     "file_path": f"api-assets/test/{i}.{item['extension']}",
                     "expires_at": "2030-01-01T00:00:00Z",
                 } for i, item in enumerate(items)]})
@@ -131,6 +132,13 @@ class AgentWorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resource.mimeType, "video/mp4")
         self.assertEqual(str(resource.uri), DOWNLOAD)
         self.assertEqual(base64.b64decode(resource.blob), VIDEO)
+
+    async def test_last_frame_of_a_finished_video_is_uploaded_as_an_image(self):
+        self.upload_host = "videos.magichour.ai"   # the tool only uploads to Magic Hour's own media host
+        self.jobs["job-1"] = {"path": "/v1/image-to-video", "payload": {}, "polls": 1}
+        result = data(await self.caller.call_tool("get_last_frame", {"id": "job-1"}))
+        self.assertEqual(result, {"file_path": "api-assets/test/0.jpg"})
+        self.assertTrue(self.uploads["/0.jpg"].startswith(b"\xff\xd8\xff"))   # a JPEG, made from the fixture video
 
     async def test_video_create_result_opens_pending_card(self):
         result = await self.caller.call_tool("create_video_from_text", {

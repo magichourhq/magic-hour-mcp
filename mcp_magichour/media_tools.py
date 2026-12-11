@@ -77,7 +77,15 @@ def probe(file: Path) -> dict:
 
 def last_frame(video: Path, out: Path) -> Path:
     # no -frames:v 1: each frame of the last second overwrites `out`, so the true last frame is the one kept
-    _ffmpeg(["-sseof", "-1", "-i", str(video), "-update", "1", "-q:v", "2", str(out)])
+    grab = ["-i", str(video), "-update", "1", "-q:v", "2", str(out)]
+    try:
+        _ffmpeg(["-sseof", "-1", *grab])
+    except RuntimeError:
+        pass
+    if not (out.exists() and out.stat().st_size):   # sound that runs past the picture: the last second holds no frame
+        _ffmpeg(grab)
+    if not (out.exists() and out.stat().st_size):
+        raise RuntimeError("ffmpeg found no video frame")
     return out
 
 
