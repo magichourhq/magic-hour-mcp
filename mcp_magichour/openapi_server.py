@@ -687,12 +687,13 @@ async def _last_frame_file_path(project_id: str) -> dict[str, str]:
         project = await _read_project(api, "video", project_id)
         urls = _project_download_urls(project)
         if project.get("status") != "complete" or not urls:
-            raise ToolError(f"Video project {project_id} is {project.get('status')}. Wait for it to complete, then retry.")
+            raise ToolError(f"Video project {project_id} is {project.get('status')} with {len(urls)} downloads. A frame needs a completed video.")
         _require_file_host(urls[0], urlparse(MCP_APP_MEDIA_ORIGIN).hostname, purpose="Magic Hour video download")
         with tempfile.TemporaryDirectory() as folder:
             video, frame = Path(folder) / "video.mp4", Path(folder) / "last.jpg"
             async with files.stream("GET", urls[0]) as source:
-                source.raise_for_status()
+                if source.status_code >= 400:   # not raise_for_status: its text carries the signed link
+                    raise ToolError(f"Video download failed (HTTP {source.status_code}). Read the project again for a fresh link, then retry.")
                 size = 0
                 with video.open("wb") as file:
                     async for chunk in source.aiter_bytes():
@@ -705,7 +706,10 @@ async def _last_frame_file_path(project_id: str) -> dict[str, str]:
             except RuntimeError:
                 raise ToolError(f"Could not read a frame from video project {project_id}.") from None
             data = frame.read_bytes()
-        return {"file_path": await _upload_file(api, files, "image", "jpg", data)}
+        try:
+            return {"file_path": await _upload_file(api, files, "image", "jpg", data)}
+        except httpx.HTTPStatusError as error:
+            raise ToolError(f"Frame upload failed (HTTP {error.response.status_code}). Check the Magic Hour connection, then retry.") from None
 
 
 async def _wait_for_project(
