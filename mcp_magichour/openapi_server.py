@@ -8,7 +8,7 @@ import os
 import re
 import tempfile
 from base64 import b64encode
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any
@@ -343,7 +343,26 @@ def register_custom_tools(mcp: FastMCP) -> None:
     async def get_last_frame(
         id: Annotated[str, Field(description="ID of a completed video project on the connected account.")],
     ) -> dict[str, str]:
-        return await _last_frame_file_path(id)
+        return await _frame_file_path(id, media_tools.last_frame)
+
+    @mcp.tool(
+        name="get_first_frame",
+        title="Get first frame of video",
+        description=(
+            "Takes the first frame of a completed Magic Hour video project and uploads it as an image to the "
+            "connected account. Returns file_path, usable wherever a tool takes an image: for example to edit "
+            "the frame and animate the result, or as the end image of create_video_from_image so a new clip "
+            "ends where this video starts. Does not generate media or spend credits."
+        ),
+        annotations=ToolAnnotations(
+            title="Get first frame of video", readOnlyHint=False,
+            destructiveHint=False, idempotentHint=False, openWorldHint=False,
+        ),
+    )
+    async def get_first_frame(
+        id: Annotated[str, Field(description="ID of a completed video project on the connected account.")],
+    ) -> dict[str, str]:
+        return await _frame_file_path(id, media_tools.first_frame)
 
     @mcp.resource(
         MCP_APP_VIEW_URI,
@@ -682,7 +701,7 @@ async def _upload_file(api: httpx.AsyncClient, files: httpx.AsyncClient, media_t
     return item["file_path"]
 
 
-async def _last_frame_file_path(project_id: str) -> dict[str, str]:
+async def _frame_file_path(project_id: str, take: Callable[[Path, Path], Path]) -> dict[str, str]:
     async with build_api_client() as api, httpx.AsyncClient(timeout=API_TIMEOUT, follow_redirects=False) as files:
         project = await _read_project(api, "video", project_id)
         urls = _project_download_urls(project)
@@ -690,7 +709,7 @@ async def _last_frame_file_path(project_id: str) -> dict[str, str]:
             raise ToolError(f"Video project {project_id} is {project.get('status')} with {len(urls)} downloads. A frame needs a completed video.")
         _require_file_host(urls[0], urlparse(MCP_APP_MEDIA_ORIGIN).hostname, purpose="Magic Hour video download")
         with tempfile.TemporaryDirectory() as folder:
-            video, frame = Path(folder) / "video.mp4", Path(folder) / "last.jpg"
+            video, frame = Path(folder) / "video.mp4", Path(folder) / "frame.jpg"
             async with files.stream("GET", urls[0]) as source:
                 if source.status_code >= 400:   # not raise_for_status: its text carries the signed link
                     raise ToolError(f"Video download failed (HTTP {source.status_code}). Read the project again for a fresh link, then retry.")
@@ -702,7 +721,7 @@ async def _last_frame_file_path(project_id: str) -> dict[str, str]:
                             raise ToolError("The video exceeds the 200 MiB limit for taking a frame.")
                         file.write(chunk)
             try:
-                await asyncio.to_thread(media_tools.last_frame, video, frame)
+                await asyncio.to_thread(take, video, frame)
             except RuntimeError:
                 raise ToolError(f"Could not read a frame from video project {project_id}.") from None
             data = frame.read_bytes()

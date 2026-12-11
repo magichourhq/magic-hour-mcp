@@ -133,12 +133,15 @@ class AgentWorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(str(resource.uri), DOWNLOAD)
         self.assertEqual(base64.b64decode(resource.blob), VIDEO)
 
-    async def test_last_frame_of_a_finished_video_is_uploaded_as_an_image(self):
-        self.upload_host = "videos.magichour.ai"   # the tool only uploads to Magic Hour's own media host
+    async def test_a_frame_of_a_finished_video_is_uploaded_as_an_image(self):
+        self.upload_host = "videos.magichour.ai"   # the tools only upload to Magic Hour's own media host
         self.jobs["job-1"] = {"path": "/v1/image-to-video", "payload": {}, "polls": 1}
-        result = data(await self.caller.call_tool("get_last_frame", {"id": "job-1"}))
-        self.assertEqual(result, {"file_path": "api-assets/test/0.jpg"})
-        self.assertTrue(self.uploads["/0.jpg"].startswith(b"\xff\xd8\xff"))   # a JPEG, made from the fixture video
+        for tool in ("get_last_frame", "get_first_frame"):
+            with self.subTest(tool=tool):
+                self.uploads.clear()
+                result = data(await self.caller.call_tool(tool, {"id": "job-1"}))
+                self.assertEqual(result, {"file_path": "api-assets/test/0.jpg"})
+                self.assertTrue(self.uploads["/0.jpg"].startswith(b"\xff\xd8\xff"))   # a JPEG, made from the fixture video
 
     async def test_video_create_result_opens_pending_card(self):
         result = await self.caller.call_tool("create_video_from_text", {
