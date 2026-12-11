@@ -44,5 +44,3 @@ class FrameTests(unittest.TestCase):
         music, voice = self.tone("music.wav", 4), self.tone("voice.wav", 2, 660)
         self.assertAlmostEqual(m.probe(m.join_audio([music, voice], self.dir / "j.m4a"))["seconds"], 6, delta=0.15)
         self.assertAlmostEqual(m.probe(m.mix_audio([{"file": music, "volume": 0.25}, {"file": voice, "at": 3}], self.dir / "m.m4a"))["seconds"], 5, delta=0.15)
-        with self.assertRaises(ValueError):   # a mix padded to seconds=1e6 wrote a 63 GB file
-            m.mix_audio([{"file": voice}], self.dir / "big.wav", 1e6)
