@@ -1,0 +1,30 @@
+"""The join and reframe, on real files made by ffmpeg (skipped without ffmpeg)."""
+
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from mcp_magichour import media_tools as m
+
+
+@unittest.skipUnless(m.have_ffmpeg(), "needs ffmpeg")
+class FrameTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def clip(self, name, size, seconds):
+        out = self.dir / name
+        subprocess.check_call([m.ffmpeg_exe(), "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc=s={size}:d={seconds}", str(out)])
+        return out
+
+    def test_the_join_fits_every_clip_to_the_frame(self):
+        files = [self.clip("a.mp4", "480x854", 2), self.clip("b.mp4", "480x720", 2), self.clip("c.mp4", "854x480", 2)]
+        info = m.probe(m.join(files, self.dir / "film.mp4", False, (480, 854)))
+        self.assertAlmostEqual(info["seconds"], 6.0, delta=0.15)
+        self.assertEqual((info["width"], info["height"]), (480, 854))
+
+    def test_reframe_returns_the_new_size(self):
+        got = m.reframe(self.clip("w.mp4", "854x480", 1), "9:16", self.dir / "r.mp4")
+        self.assertEqual((got["width"], got["height"], got["way"]), (480, 854, "fill"))
+        self.assertEqual((m.probe(self.dir / "r.mp4")["width"], m.probe(self.dir / "r.mp4")["height"]), (480, 854))
