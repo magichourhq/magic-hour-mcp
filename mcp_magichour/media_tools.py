@@ -1,4 +1,4 @@
-"""The file work this server does itself with ffmpeg: probe, frames, trim, reframe and the join.
+"""The file work this server does itself with ffmpeg: probe, frames, trim, reframe, the join and the sound mix.
 
 ffmpeg comes from the PATH, else from the imageio-ffmpeg package (a server with no ffmpeg installed).
 """
@@ -173,3 +173,44 @@ def reframe(source: Path, aspect: str, out: Path, how: str = "auto", focus: floa
     else:
         _ffmpeg(["-i", str(source), "-vf", f"{graph},format=yuv420p", "-c:v", "libx264", "-crf", "18", "-c:a", "aac", str(out)])
     return {"width": target[0], "height": target[1], "way": way, "lost": round(crop_share(info["width"], info["height"], *target), 2) if way == "crop" else 0}
+
+
+def join_audio(files: list[Path], out: Path, gap: float = 0.0) -> Path:
+    """Sound files end to end into one file (.m4a, .mp3 or .wav by the suffix of `out`). gap: seconds of silence between."""
+    inputs, chain = [], []
+    for i, file in enumerate(files):
+        inputs += ["-i", str(file)]
+        pad = f",apad=pad_dur={gap:.2f}" if gap and i < len(files) - 1 else ""
+        chain.append(f"[{i}:a]aresample=48000,aformat=channel_layouts=stereo{pad}[a{i}]")
+    chain.append("".join(f"[a{i}]" for i in range(len(files))) + f"concat=n={len(files)}:v=0:a=1[a]")
+    codec = {".wav": ["-c:a", "pcm_s16le"], ".mp3": ["-c:a", "libmp3lame", "-q:a", "2"]}.get(out.suffix.lower(), ["-c:a", "aac", "-b:a", "192k"])
+    _ffmpeg([*inputs, "-filter_complex", ";".join(chain), "-map", "[a]", "-vn", *codec, str(out)])
+    return out
+
+
+MIX_MAX_SECONDS = 600   # the longest mix (a mix padded to seconds=1e6 wrote a 63 GB file)
+
+
+def mix_audio(tracks: list[dict], out: Path, seconds: float | None = None, fade_out: float = 0.0) -> Path:
+    """Sound files laid over each other into one sound file (a voice over music, no picture).
+    tracks: [{file, at (seconds into the mix), volume (1 = as it is), fade_in (seconds)}]. seconds: the mix length
+    (default: to the end of the longest track), at most MIX_MAX_SECONDS. fade_out: seconds of fade at the end of the mix."""
+    if (seconds is not None and seconds <= 0) or fade_out < 0:
+        raise ValueError("seconds must be more than 0, and fade_out 0 or more")
+    inputs, chain = [], []
+    for i, t in enumerate(tracks):
+        inputs += ["-i", str(t["file"])]
+        steps = [f"aresample=48000,aformat=channel_layouts=stereo,volume={float(t.get('volume', 1)):.3f}"]
+        if t.get("fade_in"):
+            steps.append(f"afade=t=in:d={float(t['fade_in']):.2f}")
+        steps.append(f"adelay={int(float(t.get('at', 0)) * 1000)}:all=1")
+        chain.append(f"[{i}:a]{','.join(steps)}[t{i}]")
+    total = seconds or max(float(t.get("at", 0)) + probe(Path(t["file"]))["seconds"] for t in tracks)
+    if total > MIX_MAX_SECONDS:
+        raise ValueError(f"The mix would be {total:.0f} s long; the most is {MIX_MAX_SECONDS} s.")
+    end = f",afade=t=out:st={max(0, total - fade_out):.2f}:d={fade_out:.2f}" if fade_out else ""
+    # apad: a `seconds` longer than the tracks ends in silence (a line padded to the video's length)
+    chain.append("".join(f"[t{i}]" for i in range(len(tracks))) + f"amix=inputs={len(tracks)}:duration=longest:normalize=0,apad,atrim=0:{total:.2f}{end}[a]")
+    codec = {".wav": ["-c:a", "pcm_s16le"], ".mp3": ["-c:a", "libmp3lame", "-q:a", "2"]}.get(out.suffix.lower(), ["-c:a", "aac", "-b:a", "192k"])
+    _ffmpeg([*inputs, "-filter_complex", ";".join(chain), "-map", "[a]", "-vn", *codec, "-t", f"{total:.2f}", str(out)])
+    return out

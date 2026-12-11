@@ -1,4 +1,4 @@
-"""The join, reframe and probe, on real files made by ffmpeg (skipped without ffmpeg)."""
+"""The join, reframe, probe and sound mix, on real files made by ffmpeg (skipped without ffmpeg)."""
 
 import subprocess
 import tempfile
@@ -34,3 +34,15 @@ class FrameTests(unittest.TestCase):
         subprocess.check_call([m.ffmpeg_exe(), "-v", "error", "-y", "-display_rotation", "90", "-i", str(self.clip("l.mp4", "640x360", 1)), "-c", "copy", str(phone)])
         info = m.probe(phone)
         self.assertEqual((info["width"], info["height"]), (360, 640))
+
+    def tone(self, name, seconds, freq=440):
+        out = self.dir / name
+        subprocess.check_call([m.ffmpeg_exe(), "-v", "error", "-y", "-f", "lavfi", "-i", f"sine=f={freq}:d={seconds}", str(out)])
+        return out
+
+    def test_sound_files_join_end_to_end_and_mix_over_each_other(self):
+        music, voice = self.tone("music.wav", 4), self.tone("voice.wav", 2, 660)
+        self.assertAlmostEqual(m.probe(m.join_audio([music, voice], self.dir / "j.m4a"))["seconds"], 6, delta=0.15)
+        self.assertAlmostEqual(m.probe(m.mix_audio([{"file": music, "volume": 0.25}, {"file": voice, "at": 3}], self.dir / "m.m4a"))["seconds"], 5, delta=0.15)
+        with self.assertRaises(ValueError):   # a mix padded to seconds=1e6 wrote a 63 GB file
+            m.mix_audio([{"file": voice}], self.dir / "big.wav", 1e6)
