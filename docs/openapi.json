@@ -11649,6 +11649,30 @@
                           "api-assets/id/1234.png",
                           "api-assets/id/1235.png"
                         ]
+                      },
+                      "saved_item_ids": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "minItems": 1,
+                        "maxItems": 5,
+                        "uniqueItems": true,
+                        "description": "IDs of saved characters, references, moodboards, or brand kits from `GET /v1/saved-items` to use in the edit. Refer to one as @name in style.prompt."
+                      },
+                      "character_photos": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "minItems": 1,
+                          "maxItems": 12
+                        },
+                        "description": "Photos to use for a saved character instead of its default, keyed by its ID. Each value lists `file_path` values from that saved item's assets."
                       }
                     },
                     "description": "Provide the assets for image edit"

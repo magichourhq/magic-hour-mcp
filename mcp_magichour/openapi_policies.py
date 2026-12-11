@@ -250,8 +250,9 @@ API_TOOL_METADATA = {
     ("POST", "/v1/ai-image-editor"): (
         "edit_image",
         "Edit image",
-        "Edits one or more supplied images using a text prompt. For prompt-only creation use "
-        "generate_image. Costs credits; returns a project id for wait_for_image_project. Model "
+        "Edits supplied images or saved items using a text prompt. For prompt-only creation use "
+        "generate_image. Pass saved item IDs from list_saved_items directly in "
+        "assets.saved_item_ids and refer to each as @name in style.prompt. Costs credits; returns a project id for wait_for_image_project. Model "
         "eligibility depends on the account plan. When the user has not chosen a model, "
         "resolution or count, omit them; the API picks eligible defaults for the plan. "
         "Preserve an explicit model, "
@@ -379,7 +380,7 @@ GENERATION_PARAMETER_DESCRIPTIONS = {
         ("style",): "Text instructions for the animation's subject, appearance and motion.",
     },
     "/v1/ai-image-editor": {
-        ("style",): "Text instructions describing the edits to make to the supplied images.",
+        ("style",): "Text instructions describing the edits to make to the supplied images or saved items.",
     },
     "/v1/ai-headshot-generator": {
         ("style",): "Optional headshot appearance instructions. Omit the prompt for the API's default style.",
@@ -659,7 +660,8 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
 
     if method == "POST" and path == "/v1/ai-image-editor":
         additions.append(
-            "Requires one or more source images in `assets.image_file_paths`. "
+            "Requires `assets.image_file_paths`, `assets.saved_item_ids`, or both. Pass saved item "
+            "IDs from `list_saved_items` directly and refer to each as @name in `style.prompt`. "
             "For prompt-only creation, use `generate_image` instead."
         )
 
