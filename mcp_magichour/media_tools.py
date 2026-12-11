@@ -9,6 +9,7 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 
@@ -116,6 +117,8 @@ def frame_filter(width: int, height: int, target_w: int, target_h: int, how: str
     crop: scale to cover and crop the edges. fill: the whole picture over a blurred, cropped copy of itself.
     pad: the whole picture on bars of one colour. focus: where the crop is centred, 0 = left or top, 1 = right or
     bottom (keep the speaker in the frame)."""
+    if not re.fullmatch(r"(#|0x)?[0-9A-Fa-f]{6,8}|[a-z]+", color):   # it goes into the filter graph as written
+        raise ValueError("color is a code like 0x1B2A4A or a name like black")
     if how == "auto":
         how = "crop" if crop_share(width, height, target_w, target_h) <= CROP_LIMIT else "fill"
     focus = min(1.0, max(0.0, focus))
@@ -138,20 +141,19 @@ def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int]
     if any(not i["width"] for i in infos):
         raise ValueError("Some files have no picture.")
     width, height = size or (infos[0]["width"] - infos[0]["width"] % 2, infos[0]["height"] - infos[0]["height"] % 2)
-    parts = []
-    for i, (file, info) in enumerate(zip(files, infos)):
-        part = out.with_name(f"{out.stem}-part{i}.mp4")
-        silent = ["-i", str(file), "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-map", "0:v:0", "-map", "1:a:0", "-shortest"]
-        sound = ["-i", str(file)] if audio and info["audio"] else silent
-        graph, _ = frame_filter(info["width"], info["height"], width, height)
-        _ffmpeg([*sound, "-vf", f"{graph},fps=24,format=yuv420p",
-                 "-c:v", "libx264", "-crf", "18", "-c:a", "aac", "-ar", "48000", "-ac", "2", str(part)])
-        parts.append(part)
-    listing = out.with_suffix(".txt")
-    listing.write_text("".join(f"file '{p.resolve()}'\n" for p in parts))
-    _ffmpeg(["-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(out)])
-    for p in [*parts, listing]:
-        p.unlink()
+    with tempfile.TemporaryDirectory() as folder:   # the working files go even when a step fails
+        parts = []
+        for i, (file, info) in enumerate(zip(files, infos)):
+            part = Path(folder) / f"part{i}.mp4"
+            silent = ["-i", str(file), "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-map", "0:v:0", "-map", "1:a:0", "-shortest"]
+            sound = ["-i", str(file)] if audio and info["audio"] else silent
+            graph, _ = frame_filter(info["width"], info["height"], width, height)
+            _ffmpeg([*sound, "-vf", f"{graph},fps=24,format=yuv420p",
+                     "-c:v", "libx264", "-crf", "18", "-c:a", "aac", "-ar", "48000", "-ac", "2", str(part)])
+            parts.append(part)
+        listing = Path(folder) / "parts.txt"
+        listing.write_text("".join(f"file '{p}'\n" for p in parts))
+        _ffmpeg(["-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(out)])
     return out
 
 
