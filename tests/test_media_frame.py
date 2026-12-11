@@ -1,4 +1,4 @@
-"""The join and reframe, on real files made by ffmpeg (skipped without ffmpeg)."""
+"""The join, reframe and probe, on real files made by ffmpeg (skipped without ffmpeg)."""
 
 import subprocess
 import tempfile
@@ -28,3 +28,9 @@ class FrameTests(unittest.TestCase):
         got = m.reframe(self.clip("w.mp4", "854x480", 1), "9:16", self.dir / "r.mp4")
         self.assertEqual((got["width"], got["height"], got["way"]), (480, 854, "fill"))
         self.assertEqual((m.probe(self.dir / "r.mp4")["width"], m.probe(self.dir / "r.mp4")["height"]), (480, 854))
+
+    def test_probe_reports_a_turned_phone_video_as_shown(self):
+        phone = self.dir / "phone.mp4"   # stored 640x360 with a rotation flag, as a phone stores a portrait video
+        subprocess.check_call([m.ffmpeg_exe(), "-v", "error", "-y", "-display_rotation", "90", "-i", str(self.clip("l.mp4", "640x360", 1)), "-c", "copy", str(phone)])
+        info = m.probe(phone)
+        self.assertEqual((info["width"], info["height"]), (360, 640))
