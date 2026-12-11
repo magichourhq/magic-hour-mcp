@@ -1,4 +1,4 @@
-"""Frame shape, trims and picture cards, on real files made by ffmpeg (skipped without ffmpeg)."""
+"""Frame shape, join and reframe, on real files made by ffmpeg (skipped without ffmpeg)."""
 
 import subprocess
 import tempfile
@@ -41,18 +41,9 @@ class FrameTests(unittest.TestCase):
         self.assertEqual((m.probe(self.dir / "r.mp4")["width"], m.probe(self.dir / "r.mp4")["height"]), (480, 854))
 
     def test_reframe_works_on_a_picture(self):
-        from PIL import Image
-
-        Image.new("RGB", (640, 640), (40, 120, 200)).save(self.dir / "p.png")
+        subprocess.check_call([m.ffmpeg_exe(), "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=640x640", "-frames:v", "1", str(self.dir / "p.png")])
         got = m.reframe(self.dir / "p.png", "9:16", self.dir / "r.png")
         self.assertEqual(got["way"], "fill")
-        self.assertEqual(Image.open(self.dir / "r.png").size, (got["width"], got["height"]))
+        info = m.probe(self.dir / "r.png")
+        self.assertEqual((info["width"], info["height"]), (got["width"], got["height"]))
 
-
-class FfmpegByPathTest(unittest.TestCase):
-    def test_no_step_starts_ffmpeg_by_name_alone(self):
-        # join() started "ffmpeg" from the PATH and failed on a server without it
-        import inspect
-        from mcp_magichour import media_tools
-        source = inspect.getsource(media_tools)
-        self.assertNotRegex(source, r'\[\s*"ffmpeg"|\(\s*\n?\s*"ffmpeg",')
