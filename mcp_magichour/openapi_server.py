@@ -972,7 +972,6 @@ async def _project_to_tool_result(
     error = project.get("error")
     if status == "error" and isinstance(error, dict) and error.get("code") == "nsfw":
         content.append(TextContent(type="text", text=PROJECT_CONTENT_BLOCK_GUIDANCE))
-        structured_content["message"] = PROJECT_CONTENT_BLOCK_GUIDANCE
     return ToolResult(content=content, structured_content=structured_content)
 
 
