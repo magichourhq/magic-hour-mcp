@@ -53,8 +53,10 @@ WORKFLOWS = {
         "api_docs_url": f"{DOCS}/api-reference/image-projects/ai-image-editor",
         "creation_tool": "edit_image",
         "steps": [
-            "Pass ChatGPT attachments in images, in the user's order. For existing uploads, use assets.image_file_paths. "
             "Use generate_image for a new image from text. If an edit is missing its source, ask for it.",
+            "For ChatGPT attachments alone, pass them in images in the requested order. "
+            "If mixing attachments with Magic Hour paths or direct image URLs, use upload_chatgpt_image for each new attachment. "
+            "Send the ordered paths and URLs in assets.image_file_paths instead of images.",
             "State what changes and what stays fixed: identity, pose, clothing, background, lighting and aspect ratio.",
             "Call edit_image with supported account settings, then wait_for_image_project. Review the still before using it as a video reference.",
         ],
@@ -200,10 +202,10 @@ def workflow_guide(workflow: str) -> dict:
             "Compare subscription and credit-pack terms at https://docs.magichour.ai/billing/overview.md; Auto Reload can top up credit packs automatically. "
             "Match the model, resolution, audio, duration and reference inputs.",
             "An effective annual allocation assumes use of all included credits; it is not a standalone per-output purchase. This static guide is not an account-specific price or eligibility quote.",
-            "In ChatGPT, pass attachments directly to the creation tool. If it only accepts a path, use upload_chatgpt_image or upload_chatgpt_media. "
+            "In ChatGPT, prefer the matching attachment fields. When a path is needed, use upload_chatgpt_image or upload_chatgpt_media. "
             "Only clients outside ChatGPT that can upload file bytes should use get_upload_urls.",
-            "Creation is asynchronous. Save the project ID, use the matching wait_for_*_project tool and preserve signed download URLs exactly. "
-            "In ChatGPT, skip the wait_for_video_project steps when a video card is tracking the render unless the user asks to wait.",
+            "Save the project ID and preserve signed download URLs exactly. Use the matching wait_for_*_project tool to track progress. "
+            "If a ChatGPT video card is tracking the render, call wait_for_video_project only when the user asks to wait.",
             "Record the initial credits_charged with the project ID. Reconcile that entry with "
             "the terminal project response's credits_charged when available.",
             "A timeout or failed inline download is not permission to create a replacement job. Resume the same project id; after completion, retrieve its existing download URLs.",
