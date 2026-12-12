@@ -48,12 +48,13 @@ WORKFLOWS = {
     },
     "image-editor": {
         "title": "Edit a portrait, scene or reference image",
-        "input": "Source images and a description of the requested edit.",
+        "input": "Source images, saved library items or both, plus a description of the edit.",
         "product_url": f"{SITE}/products/ai-image-editor",
         "api_docs_url": f"{DOCS}/api-reference/image-projects/ai-image-editor",
         "creation_tool": "edit_image",
         "steps": [
-            "Use the supplied reference images. With no source image, use generate_image instead of inventing image file paths.",
+            "Look up named library items with list_saved_items. Pass each item's id in assets.image_file_paths. Use generate_image for a prompt alone.",
+            "To combine a ChatGPT attachment with a saved item, call upload_chatgpt_image for the attachment and include its file_path alongside the saved ID.",
             "State what changes and what stays fixed: identity, pose, clothing, background, lighting and aspect ratio.",
             "Call edit_image with supported account settings, then wait_for_image_project. Review the still before using it as a video reference.",
         ],

@@ -51,9 +51,9 @@ API_TOOL_METADATA = {
         "list_saved_items",
         "List saved items",
         "Lists the account's active saved characters, references, voice recordings, moodboards and "
-        "brand kits, newest first. Reusable paths are in each item's assets[].file_path; temporary "
-        "signed URLs support preview/download. Read-only; pass next_cursor as cursor for the next "
-        "page.",
+        "brand kits, newest first. In edit_image, use the item's id for the whole reference or "
+        "assets[].file_path for one image. Reuse file paths in other compatible tools. Signed URLs "
+        "are for preview/download. Read-only. Pass next_cursor as cursor for the next page.",
     ),
     ("POST", "/v1/files/upload-urls"): (
         "get_upload_urls",
@@ -250,9 +250,10 @@ API_TOOL_METADATA = {
     ("POST", "/v1/ai-image-editor"): (
         "edit_image",
         "Edit image",
-        "Edits supplied images or saved items using a text prompt. For prompt-only creation use "
-        "generate_image. Pass saved item IDs from list_saved_items directly in "
-        "assets.saved_item_ids and refer to each as @name in style.prompt. Costs credits; returns a project id for wait_for_image_project. Model "
+        "Edits images using a text prompt. For a saved character, image reference, moodboard or "
+        "brand kit, find it with list_saved_items. Pass its id in assets.image_file_paths and "
+        "refer to it as @name in style.prompt. For prompt-only creation use generate_image. "
+        "Costs credits. Returns a project id for wait_for_image_project. Model "
         "eligibility depends on the account plan. When the user has not chosen a model, "
         "resolution or count, omit them; the API picks eligible defaults for the plan. "
         "Preserve an explicit model, "
@@ -380,7 +381,7 @@ GENERATION_PARAMETER_DESCRIPTIONS = {
         ("style",): "Text instructions for the animation's subject, appearance and motion.",
     },
     "/v1/ai-image-editor": {
-        ("style",): "Text instructions describing the edits to make to the supplied images or saved items.",
+        ("style",): "Describe the edit and refer to saved items as @name in the prompt.",
     },
     "/v1/ai-headshot-generator": {
         ("style",): "Optional headshot appearance instructions. Omit the prompt for the API's default style.",
@@ -656,13 +657,6 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
         additions.append(
             "This only creates presigned upload URLs. For local files, upload the raw bytes to each returned "
             "`upload_url` outside the generation call, then pass the matching `file_path` into the create tool."
-        )
-
-    if method == "POST" and path == "/v1/ai-image-editor":
-        additions.append(
-            "Requires `assets.image_file_paths`, `assets.saved_item_ids`, or both. Pass saved item "
-            "IDs from `list_saved_items` directly and refer to each as @name in `style.prompt`. "
-            "For prompt-only creation, use `generate_image` instead."
         )
 
     if method == "POST" and path == "/v1/face-detection":

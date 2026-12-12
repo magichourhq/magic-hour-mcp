@@ -753,11 +753,9 @@ AI Image Editor
 - `style` (object, required):
   - `prompt` (string, required): The prompt used to edit the image.
 - `assets` (object, required): Provide the assets for image edit
-  - `image_file_paths` (array, optional): The image(s) used in the edit, maximum of 10 images. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
+  - `image_file_paths` (array, optional): Up to 10 inputs, including up to 5 unique saved item IDs. From `GET /v1/saved-items`, use `id` for a saved item or `file_path` for one image. Use @name in style.prompt. The editor places files before saved items.
     items: type=string
-  - `saved_item_ids` (array, optional): IDs of saved characters, references, moodboards, or brand kits from `GET /v1/saved-items` to use in the edit. Refer to one as @name in style.prompt.
-    items: type=string
-  - `character_photos` (object, optional): Photos to use for a saved character instead of its default, keyed by its ID. Each value lists `file_path` values from that saved item's assets.
+  - `character_photos` (object, optional): For a character ID in `image_file_paths`, map that ID to the ordered list of `file_path` values to use instead of its default photos.
 
 **Response 200:**
 - `id` (string, required): Unique ID of the image. Use it with the [Get image Project API](https://docs.magichour.ai/api-reference/image-projects/get-image-details) to fetch status and downloads.

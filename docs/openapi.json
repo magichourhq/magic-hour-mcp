@@ -11644,22 +11644,11 @@
                           "minLength": 1
                         },
                         "maxItems": 10,
-                        "description": "The image(s) used in the edit, maximum of 10 images. This value is either\n- a direct URL to the file. The URL path must end in a supported file extension.\n- `file_path` field from the response of the [upload urls API](https://docs.magichour.ai/api-reference/files/generate-asset-upload-urls).\n\nSee the [file upload guide](https://docs.magichour.ai/api-reference/files/generate-asset-upload-urls#input-file) for details.\n",
+                        "description": "Up to 10 inputs, including up to 5 unique saved item IDs. From `GET /v1/saved-items`, use `id` for a saved item or `file_path` for one image. Use @name in style.prompt. The editor places files before saved items.\n\n**Uploads and direct URLs**\n\nThis value is either\n- a direct URL to the file. The URL path must end in a supported file extension.\n- `file_path` field from the response of the [upload urls API](https://docs.magichour.ai/api-reference/files/generate-asset-upload-urls).\n\nSee the [file upload guide](https://docs.magichour.ai/api-reference/files/generate-asset-upload-urls#input-file) for details.\n",
                         "example": [
                           "api-assets/id/1234.png",
-                          "api-assets/id/1235.png"
+                          "cuid-example"
                         ]
-                      },
-                      "saved_item_ids": {
-                        "type": "array",
-                        "items": {
-                          "type": "string",
-                          "minLength": 1
-                        },
-                        "minItems": 1,
-                        "maxItems": 5,
-                        "uniqueItems": true,
-                        "description": "IDs of saved characters, references, moodboards, or brand kits from `GET /v1/saved-items` to use in the edit. Refer to one as @name in style.prompt."
                       },
                       "character_photos": {
                         "type": "object",
@@ -11672,7 +11661,7 @@
                           "minItems": 1,
                           "maxItems": 12
                         },
-                        "description": "Photos to use for a saved character instead of its default, keyed by its ID. Each value lists `file_path` values from that saved item's assets."
+                        "description": "For a character ID in `image_file_paths`, map that ID to the ordered list of `file_path` values to use instead of its default photos."
                       }
                     },
                     "description": "Provide the assets for image edit"
