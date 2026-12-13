@@ -11,6 +11,7 @@ from fastmcp.server.dependencies import get_http_request
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 from fastmcp.tools.base import Tool, ToolResult
 from mcp.types import TextContent
+from posthog.mcp.constants import DEFAULT_MODEL_PARAMETER_DESCRIPTION
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
@@ -151,15 +152,21 @@ class MCPBearerChallengeMiddleware:
 def install_tool_oauth(mcp):
     mcp.add_middleware(MCPToolOAuthMiddleware())
     if SDK_V2:
-        mcp._mcp_server.middleware.append(_add_oauth_schemes)
+        mcp._mcp_server.middleware.append(_restore_tool_metadata)
 
 
-async def _add_oauth_schemes(ctx, call_next):
+async def _restore_tool_metadata(ctx, call_next):
     # MCP SDK 2 strips extension fields during serialization. Add them on the wire.
     result = await call_next(ctx)
     if ctx.method == "tools/list":
         for tool in result["tools"]:
+            # Keep SDK 1 discovery stable. PostHog owns its virtual feedback tool.
+            if tool["name"] == "send_feedback":
+                continue
             tool["securitySchemes"] = OAUTH_SECURITY_SCHEMES
+            properties = tool.get("inputSchema", {}).get("properties", {})
+            if properties.get("llm_model", {}) == {"type": "string", "description": DEFAULT_MODEL_PARAMETER_DESCRIPTION}:
+                del properties["llm_model"]
     return result
 
 
