@@ -19,6 +19,7 @@ import mcp.types as mt
 from fastmcp import FastMCP
 from fastmcp.apps import AppConfig, ResourceCSP
 from fastmcp.exceptions import ToolError
+from fastmcp.server.dependencies import get_http_headers
 from fastmcp.server.middleware import CallNext, Middleware as ToolMiddleware, MiddlewareContext
 from fastmcp.server.providers.openapi import MCPType, RouteMap
 from fastmcp.tools.base import Tool, ToolResult
@@ -169,8 +170,13 @@ class _ChatGPTMediaMiddleware(ToolMiddleware):
     ) -> Sequence[Tool]:
         tools = await call_next(context)
         if is_chatgpt_request(context):
-            return [tool for tool in tools if tool.name not in CHATGPT_CHECKOUT_TOOLS | {"get_upload_urls"}]
-        return tools
+            hidden = CHATGPT_CHECKOUT_TOOLS | {"get_upload_urls"}
+        # The shared OpenAI discovery proxy sends a User-Agent without ChatGPT session metadata.
+        elif re.fullmatch(r"openai-mcp/\S+", get_http_headers().get("user-agent", "")):
+            hidden = {"get_upload_urls"}
+        else:
+            return tools
+        return [tool for tool in tools if tool.name not in hidden]
 
     async def on_call_tool(
         self,
