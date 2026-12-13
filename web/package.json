@@ -8,7 +8,7 @@
     "test": "node --test 'src/**/*.test.ts'"
   },
   "dependencies": {
-    "@modelcontextprotocol/ext-apps": "1.7.5",
+    "@modelcontextprotocol/ext-apps": "2.0.4",
     "@vercel/analytics": "2.0.1",
     "@vercel/speed-insights": "2.0.0",
     "react": "19.2.8",
