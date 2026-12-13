@@ -93,6 +93,14 @@ project rather than creating and paying for another attempt. Ask for the finishe
 download and inspect it; a completed status alone does not establish that the
 result meets your brief.
 
+### When ChatGPT reports a credit shortfall
+
+Choose **Learn about credits** to read the billing guide or **Check balance** to
+refresh your available credits. Neither action starts a generation. When you have
+enough credits, ask ChatGPT to continue with the same settings.
+
+<img src="docs/chatgpt-credit-shortfall.png" width="480" alt="ChatGPT card showing a shortfall of 320 credits and both actions">
+
 ## Improve output quality with Magic Hour skills
 
 The MCP gives your agent access to Magic Hour tools. The [Magic Hour skills cookbook](https://github.com/magichourhq/skills) adds workflows and published examples for choosing and sequencing those tools, writing prompts, reviewing outputs, and recovering without duplicate paid jobs. Each example records its validation limits.

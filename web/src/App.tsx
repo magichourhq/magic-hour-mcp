@@ -591,6 +591,18 @@ export default function App() {
   if (apiError.code === "insufficient_credits") {
     const shortfall = typeof apiError.credit_shortfall === "number" ? apiError.credit_shortfall : null;
     const checkOnly = Boolean(chatGpt || apiError.check_balance_only === true);
+    const creditMessage = shortfall ? `This request needs ${shortfall} more credit${shortfall === 1 ? "" : "s"}` : "This request needs more credits";
+    const learnAboutCredits = async (event: MouseEvent<HTMLAnchorElement>) => {
+      if (!chatGpt?.openExternal && !hostCapabilities?.openLinks) return;
+      event.preventDefault();
+      const href = event.currentTarget.href;
+      try {
+        if (chatGpt?.openExternal) await chatGpt.openExternal({ href, redirectUrl: false });
+        else if ((await app?.openLink({ url: href }))?.isError) throw new Error();
+      } catch {
+        setDraftFeedback(`Could not open the credit guide. Visit ${href} in your browser.`);
+      }
+    };
     const checkBalance = async () => {
       if (openingDraft) return;
       setOpeningDraft(true);
@@ -616,8 +628,7 @@ export default function App() {
       if (!prefilled) captureUiError("checkout_fallback");
       const href = prefilled && checkoutUrl ? checkoutUrl : "https://magichour.ai/pricing#credit-pack";
       try {
-        if (chatGpt?.openExternal) await chatGpt.openExternal({ href, redirectUrl: false });
-        else await app?.openLink({ url: href });
+        await app?.openLink({ url: href });
       } finally {
         setOpeningDraft(false);
       }
@@ -629,11 +640,14 @@ export default function App() {
     return (
       <main className="card" aria-live="polite">
         <section className="content">
-          <h1>{checkOnly ? "This request needs more credits" : "Add credits to continue"}</h1>
-          <p className="draft-feedback">{shortfall ? `This request needs ${shortfall} more credits.` : "This request needs more credits."} Nothing was generated or charged.</p>
+          <h1>{checkOnly ? creditMessage : "Add credits to continue"}</h1>
+          <p className="draft-feedback">{checkOnly ? "Nothing was generated or charged. Your settings are preserved." : `${creditMessage}. Nothing was generated or charged.`}</p>
           <div className="media-actions">
             {checkOnly ? (
-              <button className="action" type="button" disabled={openingDraft} onClick={checkBalance}>{openingDraft ? "Checking…" : "Check balance"}</button>
+              <>
+                <a className="action" href="https://docs.magichour.ai/billing/overview" target="_blank" rel="noopener noreferrer" onClick={learnAboutCredits}>Learn about credits</a>
+                <button className="action action-secondary" type="button" disabled={openingDraft} onClick={checkBalance}>{openingDraft ? "Checking…" : "Check balance"}</button>
+              </>
             ) : (
               <>
                 <button className="action" type="button" disabled={openingDraft} onClick={addCredits}>{openingDraft ? "Opening checkout…" : "Add credits"}</button>
