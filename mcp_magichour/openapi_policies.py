@@ -269,7 +269,9 @@ API_TOOL_METADATA = {
         "generate_image",
         "Generate image",
         "Generates one or more images from a text prompt, with model, output size and image count "
-        "options. Costs credits; returns a project id for wait_for_image_project.",
+        "options. Omit resolution unless the user explicitly chose it. The API picks a size "
+        "for the account plan and model. Check get_account_info before requesting a specific "
+        "size and ask before changing it. Costs credits; returns a project id for wait_for_image_project.",
     ),
     ("POST", "/v1/ai-image-upscaler"): (
         "upscale_image",
@@ -642,6 +644,10 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
         if resolution_guidance not in model.get("description", ""):
             model["description"] = resolution_guidance + model.get("description", "")
         if path == "/v1/ai-image-generator":
+            resolution = properties.get("resolution", {})
+            note = "Omit unless explicitly requested. Free plans support 640px. Model support alone does not grant plan access. "
+            if not resolution.get("description", "").startswith(note):
+                resolution["description"] = note + resolution.get("description", "")
             guidance = (
                 "When the user has not requested a model, use `default` rather than selecting "
                 "a premium model. Preserve an explicit model. "
