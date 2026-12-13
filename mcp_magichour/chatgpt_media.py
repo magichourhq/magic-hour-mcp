@@ -9,6 +9,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_headers
 from fastmcp.server.middleware import MiddlewareContext
 from fastmcp.tools.base import Tool
+from mcp.types import CallToolRequestParams
 from pydantic import BaseModel, Field
 
 ProjectType = Literal["video", "image", "audio"]
@@ -83,15 +84,37 @@ class ChatGPTFile(BaseModel):
     file_name: str = Field(default="", description="Original attachment filename, when supplied by ChatGPT.")
 
 
-def is_chatgpt_request(context: MiddlewareContext[Any]) -> bool:
-    request = context.fastmcp_context.request_context if context.fastmcp_context else None
+def is_chatgpt_request(context: MiddlewareContext[Any] | CallToolRequestParams) -> bool:
+    if isinstance(context, CallToolRequestParams):
+        request = context
+    else:
+        request = context.fastmcp_context.request_context if context.fastmcp_context else None
     meta = request.meta.model_dump() if request and request.meta else {}
     return isinstance(meta.get("openai/session"), str) and bool(meta["openai/session"])
 
 
-def is_openai_request(context: MiddlewareContext[Any]) -> bool:
+def is_openai_request(context: MiddlewareContext[Any] | CallToolRequestParams) -> bool:
     # The shared OpenAI proxy can omit ChatGPT session metadata during discovery.
     return is_chatgpt_request(context) or bool(re.fullmatch(r"openai-mcp/\S+", get_http_headers().get("user-agent", "")))
+
+
+def with_curated_voices(tool: Tool, context: MiddlewareContext[Any] | CallToolRequestParams) -> Tool:
+    if tool.name != "ai_voice_generator_create_audio" or not is_openai_request(context):
+        return tool
+    # Discovery and call validation share the schema. Keep the original for other clients.
+    parameters = deepcopy(tool.parameters)
+    style = parameters["properties"]["style"]
+    voice = style["properties"]["voice_name"]
+    voice["enum"] = [name for name in voice["enum"] if name.startswith("cv-")]
+    voice["description"] = "Choose a curated voice ID from the listed cv- presets."
+    if voice["enum"]:
+        voice["example"] = voice["enum"][0]
+        if "example" in style:
+            style["example"]["voice_name"] = voice["example"]
+    else:
+        voice.pop("example", None)
+        style.pop("example", None)
+    return tool.model_copy(update={"parameters": parameters})
 
 
 def attachment_fields(tool_name: str) -> list[str]:
