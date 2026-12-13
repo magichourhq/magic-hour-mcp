@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import re
 from collections.abc import MutableMapping, MutableSequence
 from copy import deepcopy
 from typing import Any, Literal
 
 from fastmcp.exceptions import ToolError
+from fastmcp.server.dependencies import get_http_headers
 from fastmcp.server.middleware import MiddlewareContext
 from fastmcp.tools.base import Tool
 from pydantic import BaseModel, Field
@@ -85,6 +87,11 @@ def is_chatgpt_request(context: MiddlewareContext[Any]) -> bool:
     request = context.fastmcp_context.request_context if context.fastmcp_context else None
     meta = request.meta.model_dump() if request and request.meta else {}
     return isinstance(meta.get("openai/session"), str) and bool(meta["openai/session"])
+
+
+def is_openai_request(context: MiddlewareContext[Any]) -> bool:
+    # The shared OpenAI proxy can omit ChatGPT session metadata during discovery.
+    return is_chatgpt_request(context) or bool(re.fullmatch(r"openai-mcp/\S+", get_http_headers().get("user-agent", "")))
 
 
 def attachment_fields(tool_name: str) -> list[str]:

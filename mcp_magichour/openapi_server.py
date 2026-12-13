@@ -19,7 +19,6 @@ import mcp.types as mt
 from fastmcp import FastMCP
 from fastmcp.apps import AppConfig, ResourceCSP
 from fastmcp.exceptions import ToolError
-from fastmcp.server.dependencies import get_http_headers
 from fastmcp.server.middleware import CallNext, Middleware as ToolMiddleware, MiddlewareContext
 from fastmcp.server.providers.openapi import MCPType, RouteMap
 from fastmcp.tools.base import Tool, ToolResult
@@ -43,7 +42,10 @@ from starlette.staticfiles import StaticFiles
 
 from . import media_tools
 from .app_events import app_events
-from .chatgpt_media import CHATGPT_CHECKOUT_TOOLS, ChatGPTFile, ProjectType, add_chatgpt_media_inputs, is_chatgpt_request, prepare_chatgpt_media
+from .chatgpt_media import (
+    CHATGPT_CHECKOUT_TOOLS, ChatGPTFile, ProjectType, add_chatgpt_media_inputs,
+    is_chatgpt_request, is_openai_request, prepare_chatgpt_media,
+)
 from .helper_schemas import PROJECT_WAIT_OUTPUT_SCHEMA
 from .openapi_auth import BearerPassthroughAuth, BearerPassthroughMiddleware, current_authorization_header
 from .mcp_errors import APIErrorRecoveryMiddleware, UnsupportedResolutionMiddleware, install_structured_tool_errors
@@ -169,13 +171,9 @@ class _ChatGPTMediaMiddleware(ToolMiddleware):
         call_next: CallNext[mt.ListToolsRequest, Sequence[Tool]],
     ) -> Sequence[Tool]:
         tools = await call_next(context)
-        if is_chatgpt_request(context):
-            hidden = CHATGPT_CHECKOUT_TOOLS | {"get_upload_urls"}
-        # The shared OpenAI discovery proxy sends a User-Agent without ChatGPT session metadata.
-        elif re.fullmatch(r"openai-mcp/\S+", get_http_headers().get("user-agent", "")):
-            hidden = {"get_upload_urls"}
-        else:
+        if not is_openai_request(context):
             return tools
+        hidden = CHATGPT_CHECKOUT_TOOLS | {"get_upload_urls"}
         return [tool for tool in tools if tool.name not in hidden]
 
     async def on_call_tool(
@@ -183,9 +181,9 @@ class _ChatGPTMediaMiddleware(ToolMiddleware):
         context: MiddlewareContext[CallToolRequestParams],
         call_next: CallNext[CallToolRequestParams, ToolResult],
     ) -> ToolResult:
-        in_chatgpt = is_chatgpt_request(context)
-        if in_chatgpt and context.message.name in CHATGPT_CHECKOUT_TOOLS:
+        if context.message.name in CHATGPT_CHECKOUT_TOOLS and is_openai_request(context):
             raise ToolError("Check the connected account's balance and keep the original request for later.")
+        in_chatgpt = is_chatgpt_request(context)
         if in_chatgpt and context.message.name == "get_upload_urls":
             raise ToolError(
                 "For ChatGPT attachments, pass the file in the creation tool's attachment "
@@ -379,7 +377,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         mime_type=MCP_APP_MIME_TYPE,
         meta={
             "openai/widgetDomain": MCP_APP_ORIGIN,
-            "openai/widgetCSP": {"redirect_domains": [MCP_APP_MEDIA_ORIGIN, "https://magichour.ai", "https://pay.magichour.ai"]},
+            "openai/widgetCSP": {"redirect_domains": [MCP_APP_MEDIA_ORIGIN, "https://magichour.ai"]},
             "openai/widgetDescription": (
                 "Displays Magic Hour project status, generated image, video, or audio previews, "
                 "download controls, and expandable generation details, including errors or canceled projects. "
