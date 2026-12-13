@@ -158,6 +158,8 @@ def _customize_openapi_tool(route: Any, component: Any) -> None:
     customize_openapi_component(route, component)
     if isinstance(component, Tool):
         add_chatgpt_media_inputs(component)
+        if component.name == "estimate_video":
+            component.description += " For ai-video-editor, omit unselected model and resolution to use creation defaults."
         # Match the validation already applied when a client calls the tool.
         component.parameters.setdefault("additionalProperties", False)
 
@@ -214,6 +216,43 @@ class _ChatGPTMediaMiddleware(ToolMiddleware):
         return await call_next(context.copy(message=context.message.model_copy(update={"arguments": arguments})))
 
 
+class _VideoEditorEstimateMiddleware(ToolMiddleware):
+    """The quote API requires concrete values even when creation can default them."""
+
+    def __init__(self, client: httpx.AsyncClient) -> None:
+        self.client = client
+
+    async def on_call_tool(
+        self,
+        context: MiddlewareContext[CallToolRequestParams],
+        call_next: CallNext[CallToolRequestParams, ToolResult],
+    ) -> ToolResult:
+        args = context.message.arguments or {}
+        if context.message.name != "estimate_video" or args.get("tool") != "ai-video-editor":
+            return await call_next(context)
+        use_default = args.get("model", "default") == "default"
+        if not use_default and "resolution" in args:
+            return await call_next(context)
+
+        account = await self.client.get("/v1/account")
+        account.raise_for_status()
+        tier = account.json().get("tier")
+        if tier not in ("free", "creator", "pro", "business"):
+            raise ToolError("Unknown account tier. Supply the video editor model and resolution to estimate credits.")
+
+        arguments = args.copy()
+        if use_default:
+            arguments["model"] = "ltx-2.5" if tier == "free" else "gemini-omni-1.2"
+        if "resolution" not in arguments:
+            # Creation falls back to the first supported size when 480p is unavailable.
+            model = arguments["model"]
+            if tier != "free" or model == "kling-4.0":
+                arguments["resolution"] = "720p"
+            else:
+                arguments["resolution"] = "360p" if model.startswith("gemini-omni") else "480p"
+        return await call_next(context.copy(message=context.message.model_copy(update={"arguments": arguments})))
+
+
 def load_openapi_spec(path: str | os.PathLike[str] = DEFAULT_OPENAPI_PATH) -> dict[str, Any]:
     with Path(path).open("r", encoding="utf-8") as spec_file:
         return json.load(spec_file)
@@ -267,6 +306,7 @@ def create_mcp() -> FastMCP:
     mcp.add_middleware(ToolCallLoggingMiddleware())
     mcp.add_middleware(APIErrorRecoveryMiddleware(client.base_url))
     mcp.add_middleware(MCPToolOAuthMiddleware())
+    mcp.add_middleware(_VideoEditorEstimateMiddleware(client))
     mcp.add_middleware(UnsupportedResolutionMiddleware(image_model_resolutions(source_spec)))
     mcp.add_middleware(_ChatGPTMediaMiddleware())
     install_structured_tool_errors(mcp, current_tool_replacements(source_spec))
