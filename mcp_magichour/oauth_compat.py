@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
-import httpx
 from fastmcp.server.dependencies import get_http_request
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 from fastmcp.tools.base import Tool, ToolResult
@@ -17,6 +16,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.routing import BaseRoute, Mount, Route
 
+from .mcp_compat import HTTP_STATUS_ERRORS, SDK_V2
 from .openapi_auth import AuthError, current_authorization_header
 
 # The Magic Hour web app is the OAuth authorization server: users sign in and consent there, and
@@ -148,10 +148,26 @@ class MCPBearerChallengeMiddleware:
         await self.app(scope, receive, send)
 
 
+def install_tool_oauth(mcp):
+    mcp.add_middleware(MCPToolOAuthMiddleware())
+    if SDK_V2:
+        mcp._mcp_server.middleware.append(_add_oauth_schemes)
+
+
+async def _add_oauth_schemes(ctx, call_next):
+    # MCP SDK 2 strips extension fields during serialization. Add them on the wire.
+    result = await call_next(ctx)
+    if ctx.method == "tools/list":
+        for tool in result["tools"]:
+            tool["securitySchemes"] = OAUTH_SECURITY_SCHEMES
+    return result
+
+
 class _OAuthListedTool(Tool):
     def to_mcp_tool(self, **overrides: Any):
         tool = super().to_mcp_tool(**overrides)
-        tool.securitySchemes = OAUTH_SECURITY_SCHEMES
+        if not SDK_V2:
+            tool.securitySchemes = OAUTH_SECURITY_SCHEMES
         return tool
 
 
@@ -174,7 +190,7 @@ class MCPToolOAuthMiddleware(Middleware):
             cause = error
             while cause is not None:
                 if isinstance(cause, AuthError) or (
-                    isinstance(cause, httpx.HTTPStatusError)
+                    isinstance(cause, HTTP_STATUS_ERRORS)
                     and cause.response.status_code == 401
                     and authorization is not None
                     and cause.request.headers.get("Authorization") == authorization

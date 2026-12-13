@@ -9,8 +9,8 @@ from unittest.mock import patch
 import httpx
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
-from mcp.shared.exceptions import McpError
 
+from mcp_magichour.mcp_compat import MCPError
 from mcp_magichour.openapi_server import VIDEO_ACCEPTED_MESSAGE, VIDEO_NEXT_STEP, create_mcp
 
 
@@ -217,7 +217,7 @@ class AgentWorkflowTests(unittest.IsolatedAsyncioTestCase):
             ("create_lip_sync_video", {"assets": {"image_file_path": "photo.png", "audio_file_path": "speech.wav"}, "start_seconds": 0, "end_seconds": 5}),
         ]
         for name, arguments in cases:
-            with self.subTest(tool=name), self.assertRaises(McpError):
+            with self.subTest(tool=name), self.assertRaises(MCPError):
                 await self.caller.call_tool(name, arguments)
         self.assertEqual(self.jobs, {})
 

@@ -89,7 +89,7 @@ def is_chatgpt_request(context: MiddlewareContext[Any] | CallToolRequestParams) 
         request = context
     else:
         request = context.fastmcp_context.request_context if context.fastmcp_context else None
-    meta = request.meta.model_dump() if request and request.meta else {}
+    meta = dict(request.meta or {}) if request else {}
     return isinstance(meta.get("openai/session"), str) and bool(meta["openai/session"])
 
 
