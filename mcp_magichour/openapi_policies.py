@@ -51,7 +51,7 @@ API_TOOL_METADATA = {
         "list_saved_items",
         "List saved items",
         "Lists the account's active saved characters, references, voice recordings, moodboards and "
-        "brand kits, newest first. In edit_image, use the item's id for the whole reference or "
+        "brand kits, newest first. In edit_image, use the item's file_path for the whole reference or "
         "assets[].file_path for one image. Reuse file paths in other compatible tools. Signed URLs "
         "are for preview/download. Read-only. Pass next_cursor as cursor for the next page.",
     ),
@@ -127,8 +127,10 @@ API_TOOL_METADATA = {
         "translate_video",
         "Translate video",
         "Dub a supplied video segment into a supported target language while preserving the "
-        "speaker's voice and synchronizing lip movements to the translated speech. Supply the "
-        "source video, target_language and end_seconds; start_seconds selects the segment's start. "
+        "speaker's voice and synchronizing lip movements to the translated speech. "
+        "Get the speaker's permission to use their voice and likeness. Do not misrepresent what "
+        "they said. Supply the source video, target_language and end_seconds; start_seconds "
+        "selects the segment's start. "
         "Translation, voice preservation and lip sync are included in this one operation; do not "
         "add separate voice cloning or lip-sync jobs for the same dub. For an already prepared "
         "replacement recording, use create_lip_sync_video instead. Starts a background job that "
@@ -251,8 +253,9 @@ API_TOOL_METADATA = {
         "edit_image",
         "Edit image",
         "Edits images using a text prompt. For a saved character, image reference, moodboard or "
-        "brand kit, find it with list_saved_items. Pass its id in assets.image_file_paths and "
-        "refer to it as @name in style.prompt. For prompt-only creation use generate_image. "
+        "brand kit, find it with list_saved_items. Pass its file_path in assets.image_file_paths "
+        "and mention @name in style.prompt. For a plain photo edit, use assets[].file_path "
+        "without the mention. For prompt-only creation use generate_image. "
         "Costs credits. Returns a project id for wait_for_image_project. Model "
         "eligibility depends on the account plan. When the user has not chosen a model, "
         "resolution or count, omit them; the API picks eligible defaults for the plan. "
@@ -271,7 +274,9 @@ API_TOOL_METADATA = {
         "generate_image",
         "Generate image",
         "Generates one or more images from a text prompt, with model, output size and image count "
-        "options. Costs credits; returns a project id for wait_for_image_project.",
+        "options. Omit resolution unless the user explicitly chose it. The API picks a size "
+        "for the account plan and model. Check get_account_info before requesting a specific "
+        "size and ask before changing it. Costs credits; returns a project id for wait_for_image_project.",
     ),
     ("POST", "/v1/ai-image-upscaler"): (
         "upscale_image",
@@ -644,6 +649,10 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
         if resolution_guidance not in model.get("description", ""):
             model["description"] = resolution_guidance + model.get("description", "")
         if path == "/v1/ai-image-generator":
+            resolution = properties.get("resolution", {})
+            note = "Omit unless explicitly requested. Free plans support 640px. Model support alone does not grant plan access. "
+            if not resolution.get("description", "").startswith(note):
+                resolution["description"] = note + resolution.get("description", "")
             guidance = (
                 "When the user has not requested a model, use `default` rather than selecting "
                 "a premium model. Preserve an explicit model. "
@@ -724,11 +733,12 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
 
     if additions and not metadata:
         operation["description"] = _append_mcp_guidance(operation.get("description", ""), additions)
-    if method == "POST" and path == "/v1/ai-voice-cloner":
+    if method == "POST" and path in {"/v1/ai-voice-cloner", "/v1/ai-voice-generator"}:
         guidance = (
-            "Use only a recording of your own voice or a voice you have permission to clone. "
-            "Do not impersonate or deceive others."
-        )
+            "Use only a recording of your own voice or a voice you have permission to clone."
+            if path == "/v1/ai-voice-cloner"
+            else "Choose a preset you have permission to use. Identify the speech as synthetic."
+        ) + " Do not impersonate or deceive others."
         if guidance not in operation["description"]:
             operation["description"] += f" {guidance}"
     if method == "POST" and path in LIKENESS_GENERATION_PATHS:

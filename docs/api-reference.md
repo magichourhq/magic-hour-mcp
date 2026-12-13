@@ -194,6 +194,7 @@ List saved items
     - `id` (string, required): Unique ID of the saved item.
     - `type` (string, required) enum=['character', 'reference', 'voice', 'moodboard', 'brand_kit']: Saved item type.
     - `name` (string, required): User-provided name of the saved item.
+    - `file_path` (string, optional): For image items, pass this collage or single image to the Image Editor. Mention @name in style.prompt to bind a single image as a saved reference.
     - `assets` (array, required):
       items:
         - `file_path` (string, required): Durable asset path. Pass it to a compatible API asset field without uploading it again.
@@ -753,9 +754,8 @@ AI Image Editor
 - `style` (object, required):
   - `prompt` (string, required): The prompt used to edit the image.
 - `assets` (object, required): Provide the assets for image edit
-  - `image_file_paths` (array, optional): Up to 10 inputs, including up to 5 unique saved item IDs. From `GET /v1/saved-items`, use `id` for a saved item or `file_path` for one image. Use @name in style.prompt. The editor places files before saved items.
+  - `image_file_paths` (array, optional): Up to 10 images, including up to 5 saved references. From GET /v1/saved-items, pass the item's file_path and mention @name in style.prompt. A single image needs the mention to bind as a reference. To edit one photo,...
     items: type=string
-  - `character_photos` (object, optional): For a character ID in `image_file_paths`, map that ID to the ordered list of `file_path` values to use instead of its default photos.
 
 **Response 200:**
 - `id` (string, required): Unique ID of the image. Use it with the [Get image Project API](https://docs.magichour.ai/api-reference/image-projects/get-image-details) to fetch status and downloads.

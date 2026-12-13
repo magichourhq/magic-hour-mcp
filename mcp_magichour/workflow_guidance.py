@@ -33,7 +33,7 @@ WORKFLOWS = {
         "creation_tool": "swap_face_in_video",
         "steps": [
             "Reuse the approved face image and clip. In ChatGPT, pass the attached clip as video and the face as "
-            "source_face, or use replacement_faces for face mappings. For clients that can upload local file bytes "
+            "source_face, or use replacement_faces for face mappings. For clients outside ChatGPT that can upload local file bytes "
             "themselves, call get_upload_urls and send those bytes to upload_url.",
             "For one selected person in a multi-person clip, use detect_faces and get_face_detection_results, then assets.face_swap_mode=individual-faces with assets.face_mappings; do not swap every face.",
             "Call swap_face_in_video for the requested start_seconds and end_seconds, then wait_for_video_project with the returned id.",
@@ -53,8 +53,11 @@ WORKFLOWS = {
         "api_docs_url": f"{DOCS}/api-reference/image-projects/ai-image-editor",
         "creation_tool": "edit_image",
         "steps": [
-            "Look up named library items with list_saved_items. Pass each item's id in assets.image_file_paths. Use generate_image for a prompt alone.",
-            "To combine a ChatGPT attachment with a saved item, call upload_chatgpt_image for the attachment and include its file_path alongside the saved ID.",
+            "Use generate_image for a new image from text. For a named library item, check list_saved_items before asking for a source image.",
+            "Pass the item's file_path in assets.image_file_paths and mention @name in style.prompt. For a specific photo, use assets[].file_path without the mention.",
+            "For ChatGPT attachments alone, pass them in images in the requested order. "
+            "If mixing attachments with Magic Hour paths or direct image URLs, use upload_chatgpt_image for each new attachment. "
+            "Send the ordered paths and URLs in assets.image_file_paths instead of images.",
             "State what changes and what stays fixed: identity, pose, clothing, background, lighting and aspect ratio.",
             "Call edit_image with supported account settings, then wait_for_image_project. Review the still before using it as a video reference.",
         ],
@@ -69,13 +72,18 @@ WORKFLOWS = {
         "api_docs_url": f"{DOCS}/api-reference/video-projects/image-to-video",
         "creation_tool": "create_video_from_image",
         "steps": [
-            "Animate the approved supplied image directly when it already meets the brief. Use Image Editor only for a requested visual change or a source problem that prevents the shot.",
-            "Describe subject motion and one camera move; preserve identity, style, lighting and aspect ratio from the reference.",
-            "Call create_video_from_image with a supported model, resolution and duration, then wait_for_video_project with the returned id.",
+            "Use the approved photo as the first frame. In ChatGPT, pass the attachment directly in image without a separate upload. "
+            "For an existing upload or a direct image URL, use assets.image_file_path.",
+            "The photo sets the video's shape. If it differs from the requested framing, offer to reframe it with edit_image first. "
+            "Otherwise, edit only for a requested change or a problem that prevents the shot.",
+            "Describe subject and camera motion in style.prompt. Preserve identity, style and lighting. "
+            "Call create_video_from_image once with a supported model, resolution and duration in end_seconds.",
+            "Let the ChatGPT video card track the render. If there is no card or the user asks to wait, call wait_for_video_project with the returned id.",
         ],
-        "example_request": "Animate this portrait: the pilot turns toward a distant planet as the camera slowly pushes in. Keep the face and outfit consistent.",
+        "example_request": "Turn this product photo into a five-second Instagram Reel. Push in slowly and keep the label in focus.",
         "follow_up": "Keep the accepted footage for captions, lip sync or later editing. For a new shot, reuse the same reference image.",
-        "review": "Check identity, anatomy, motion and the first and last frames. Keep one clear action and camera move; add exact text in a separate editing step.",
+        "review": "Check the first and last frames and the motion between them. Look for changes to faces, anatomy, product shape, labels and lighting. "
+        "Use a separate editing step for exact text.",
     },
     "video-generator": {
         "title": "Generate a new video from a text prompt",
@@ -130,8 +138,9 @@ WORKFLOWS = {
         "creation_tool": "create_spoken_ad_video",
         "steps": [
             "Reuse an approved prepared image directly. Use Image Editor only for a requested visual change or a source problem that prevents the shot; wait for that image result before creating the video.",
-            "Pass assets.image_file_path, the approved script and end_seconds to create_spoken_ad_video using supported account settings.",
-            "Use wait_for_video_project with the returned id; review speech timing, identity and any spoken claims before reuse.",
+            "Call create_spoken_ad_video with the approved script and end_seconds. Pass a ChatGPT attachment in image "
+            "or an existing upload in assets.image_file_path.",
+            "Use wait_for_video_project with the returned id if no video card appears. Review speech timing, identity and any spoken claims before reuse.",
         ],
         "example_request": "Use this prepared presenter image and my approved script to announce the new release. Let the complete sentence finish.",
         "follow_up": "Add subtitles to the accepted clip with add_subtitles_to_video; do not regenerate the presenter to change captions.",
@@ -163,9 +172,9 @@ WORKFLOWS = {
             "https://docs.magichour.ai/api-reference/models.md. The Kling 3.0 example at "
             "https://docs.magichour.ai/billing/subscription-pricing.md#kling-30-annual-pricing-example "
             "shows the upfront payment and effective cost at full credit use.",
-            "Upload local files with client.v1.files.upload_file in the Magic Hour Python SDK "
-            "when running on the same machine as the file. Use the connected Magic Hour account "
-            "and pass the returned file_path to the creation tool.",
+            "For a ChatGPT attachment, use the creation tool's file input directly. To animate a photo, pass it in the image field of create_video_from_image.",
+            "For a local file in a Python app, use client.v1.files.upload_file with the same Magic Hour account. "
+            "The product video example at starter_recipes_url passes the returned path in assets.image_file_path to POST /v1/image-to-video.",
             "Create once, retain the project id and poll the matching endpoint until terminal.",
             "Download the accepted output using the exact signed URL; retain the project id for recovery and reuse.",
         ],
@@ -194,7 +203,10 @@ def workflow_guide(workflow: str) -> dict:
             "Compare subscription and credit-pack terms at https://docs.magichour.ai/billing/overview.md; Auto Reload can top up credit packs automatically. "
             "Match the model, resolution, audio, duration and reference inputs.",
             "An effective annual allocation assumes use of all included credits; it is not a standalone per-output purchase. This static guide is not an account-specific price or eligibility quote.",
-            "Creation is asynchronous. Save the project ID, wait with the matching wait_for_*_project tool and preserve signed download URLs exactly.",
+            "In ChatGPT, prefer the matching attachment fields. When a path is needed, use upload_chatgpt_image or upload_chatgpt_media. "
+            "Only clients outside ChatGPT that can upload file bytes should use get_upload_urls.",
+            "Save the project ID and preserve signed download URLs exactly. Use the matching wait_for_*_project tool to track progress. "
+            "If a ChatGPT video card is tracking the render, call wait_for_video_project only when the user asks to wait.",
             "Record the initial credits_charged with the project ID. Reconcile that entry with "
             "the terminal project response's credits_charged when available.",
             "A timeout or failed inline download is not permission to create a replacement job. Resume the same project id; after completion, retrieve its existing download URLs.",

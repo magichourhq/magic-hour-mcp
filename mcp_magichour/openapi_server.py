@@ -42,7 +42,10 @@ from starlette.staticfiles import StaticFiles
 
 from . import media_tools
 from .app_events import app_events
-from .chatgpt_media import CHATGPT_CHECKOUT_TOOLS, ChatGPTFile, ProjectType, add_chatgpt_media_inputs, is_chatgpt_request, prepare_chatgpt_media
+from .chatgpt_media import (
+    CHATGPT_CHECKOUT_TOOLS, ChatGPTFile, ProjectType, add_chatgpt_media_inputs,
+    is_chatgpt_request, is_openai_request, prepare_chatgpt_media, with_curated_voices,
+)
 from .helper_schemas import PROJECT_WAIT_OUTPUT_SCHEMA
 from .openapi_auth import BearerPassthroughAuth, BearerPassthroughMiddleware, current_authorization_header
 from .mcp_errors import APIErrorRecoveryMiddleware, UnsupportedResolutionMiddleware, install_structured_tool_errors
@@ -168,18 +171,19 @@ class _ChatGPTMediaMiddleware(ToolMiddleware):
         call_next: CallNext[mt.ListToolsRequest, Sequence[Tool]],
     ) -> Sequence[Tool]:
         tools = await call_next(context)
-        if is_chatgpt_request(context):
-            return [tool for tool in tools if tool.name not in CHATGPT_CHECKOUT_TOOLS | {"get_upload_urls"}]
-        return tools
+        if not is_openai_request(context):
+            return tools
+        hidden = CHATGPT_CHECKOUT_TOOLS | {"get_upload_urls"}
+        return [with_curated_voices(tool, context) for tool in tools if tool.name not in hidden]
 
     async def on_call_tool(
         self,
         context: MiddlewareContext[CallToolRequestParams],
         call_next: CallNext[CallToolRequestParams, ToolResult],
     ) -> ToolResult:
-        in_chatgpt = is_chatgpt_request(context)
-        if in_chatgpt and context.message.name in CHATGPT_CHECKOUT_TOOLS:
+        if context.message.name in CHATGPT_CHECKOUT_TOOLS and is_openai_request(context):
             raise ToolError("Check the connected account's balance and keep the original request for later.")
+        in_chatgpt = is_chatgpt_request(context)
         if in_chatgpt and context.message.name == "get_upload_urls":
             raise ToolError(
                 "For ChatGPT attachments, pass the file in the creation tool's attachment "
@@ -290,6 +294,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "generate media or spend generation credits."
         ),
         meta={"openai/fileParams": ["image"]},
+        app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
         annotations=ToolAnnotations(
             title="Upload attached image", readOnlyHint=False,
             destructiveHint=False, idempotentHint=False, openWorldHint=True,
@@ -316,6 +321,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "raw MCP file object. Does not generate media or spend generation credits."
         ),
         meta={"openai/fileParams": ["file"]},
+        app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
         annotations=ToolAnnotations(
             title="Upload attached media", readOnlyHint=False,
             destructiveHint=False, idempotentHint=False, openWorldHint=True,
@@ -371,7 +377,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         mime_type=MCP_APP_MIME_TYPE,
         meta={
             "openai/widgetDomain": MCP_APP_ORIGIN,
-            "openai/widgetCSP": {"redirect_domains": [MCP_APP_MEDIA_ORIGIN, "https://magichour.ai", "https://pay.magichour.ai"]},
+            "openai/widgetCSP": {"redirect_domains": [MCP_APP_MEDIA_ORIGIN, "https://magichour.ai"]},
             "openai/widgetDescription": (
                 "Displays Magic Hour project status, generated image, video, or audio previews, "
                 "download controls, and expandable generation details, including errors or canceled projects. "

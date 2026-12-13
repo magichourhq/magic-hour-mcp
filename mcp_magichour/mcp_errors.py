@@ -10,7 +10,7 @@ from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools.base import ToolResult
 from mcp.shared.exceptions import McpError
 
-from .chatgpt_media import attachment_fields, is_chatgpt_request
+from .chatgpt_media import attachment_fields, is_openai_request, with_curated_voices
 from .openapi_policies import IMAGE_DEFAULT_MODELS, sorted_resolutions
 
 
@@ -89,14 +89,14 @@ class APIErrorRecoveryMiddleware(Middleware):
                             # Keep only the API's public error contract, not raw validation
                             # objects, request arguments or response headers.
                             next_action = recovery[1]
-                            in_chatgpt = is_chatgpt_request(context)
-                            if in_chatgpt and code == "insufficient_credits":
+                            no_checkout = is_openai_request(context)
+                            if no_checkout and code == "insufficient_credits":
                                 next_action = (
                                     "Nothing was generated or charged. Keep the media and original settings. "
                                     "Check the balance and eligibility of the same request before offering to continue. "
                                     "Do not open checkout or submit another generation automatically."
                                 )
-                            elif in_chatgpt and code in {"subscription_required", "plan_upgrade_required"}:
+                            elif no_checkout and code in {"subscription_required", "plan_upgrade_required"}:
                                 next_action = (
                                     "Explain the specific plan limit from the API. Preserve the request and offer "
                                     "a verified option on the connected plan. Ask before changing explicit settings."
@@ -129,7 +129,7 @@ class APIErrorRecoveryMiddleware(Middleware):
                             ):
                                 payload["error"]["credit_shortfall"] = shortfall
                             if code == "insufficient_credits":
-                                if in_chatgpt:
+                                if no_checkout:
                                     payload["error"]["check_balance_only"] = True
                                 required = body.get("credits_required")
                                 if isinstance(required, int) and not isinstance(required, bool) and required > 0:
@@ -248,7 +248,7 @@ def install_structured_tool_errors(mcp: FastMCP, tool_name_replacements: dict[st
 
         # OpenAPI-generated schemas omit additionalProperties; an unknown arg on a
         # parameterless GET would otherwise be sent upstream as a request body.
-        schema = {"additionalProperties": False, **tool.parameters}
+        schema = {"additionalProperties": False, **with_curated_voices(tool, request.params).parameters}
         if request.params.arguments:
             request.params.arguments = _parse_stringified_attachments(
                 request.params.name, request.params.arguments
@@ -267,7 +267,26 @@ def install_structured_tool_errors(mcp: FastMCP, tool_name_replacements: dict[st
                 )
             detail, data = _validation_detail(detail_error)
             if request.params.name in {"upload_chatgpt_image", "upload_chatgpt_media"}:
-                field = "image" if request.params.name == "upload_chatgpt_image" else "file"
+                field = file_fields[0]
+                args = request.params.arguments or {}
+                media_type = "image" if field == "image" else args.get("media_type")
+                meta = request.params.meta.model_dump() if request.params.meta else {}
+                # A file ID cannot be downloaded server-side. Let the user select the
+                # attachment in ChatGPT, which can issue a fresh signed URL.
+                if (
+                    meta.get("openai/session")
+                    and data["field_path"] == [field, "download_url"]
+                    and error.validator == "required"
+                    and isinstance(error.instance.get("file_id"), str) and error.instance["file_id"]
+                    and media_type in ("image", "video", "audio")
+                ):
+                    return mt.ServerResult(mt.CallToolResult(
+                        content=[mt.TextContent(type="text", text=(
+                            "No file uploaded yet. Ask the user to choose the file in the card or "
+                            "reattach it in chat. Keep the requested settings and wait for a file_path."
+                        ))],
+                        structuredContent={"status": "attachment_required", "media_type": media_type},
+                    ))
                 raise _invalid_params(
                     f"Invalid attachment input for {request.params.name!r}: {detail} "
                     f"Pass the native attachment in {field!r}; direct MCP callers need a file object "
@@ -297,9 +316,6 @@ def install_structured_tool_errors(mcp: FastMCP, tool_name_replacements: dict[st
     mcp._mcp_server.request_handlers[mt.CallToolRequest] = handle
 
 
-_UPLOAD_ATTACHMENT_FIELDS = {"upload_chatgpt_image": ["image"], "upload_chatgpt_media": ["file"]}
-
-
 def _parse_stringified_attachments(tool_name: str, arguments: dict[str, object]) -> dict[str, object]:
     # Some clients send an attachment as a JSON-encoded string. Only JSON objects are
     # decoded, so plain strings such as paths or URLs are left for normal validation.
@@ -318,7 +334,7 @@ def _parse_stringified_attachments(tool_name: str, arguments: dict[str, object])
                 }
         return value
 
-    fields = _UPLOAD_ATTACHMENT_FIELDS.get(tool_name) or attachment_fields(tool_name)
+    fields = attachment_fields(tool_name)
     result = arguments
     for field in fields:
         value = arguments.get(field)

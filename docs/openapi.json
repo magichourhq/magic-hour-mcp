@@ -1219,6 +1219,11 @@
                             "description": "User-provided name of the saved item.",
                             "example": "Alex"
                           },
+                          "file_path": {
+                            "type": "string",
+                            "description": "For image items, pass this collage or single image to the Image Editor. Mention @name in style.prompt to bind a single image as a saved reference.",
+                            "example": "saved-items/user-id/item-id/collage-example.jpg"
+                          },
                           "assets": {
                             "type": "array",
                             "items": {
@@ -11644,24 +11649,11 @@
                           "minLength": 1
                         },
                         "maxItems": 10,
-                        "description": "Up to 10 inputs, including up to 5 unique saved item IDs. From `GET /v1/saved-items`, use `id` for a saved item or `file_path` for one image. Use @name in style.prompt. The editor places files before saved items.\n\n**Uploads and direct URLs**\n\nThis value is either\n- a direct URL to the file. The URL path must end in a supported file extension.\n- `file_path` field from the response of the [upload urls API](https://docs.magichour.ai/api-reference/files/generate-asset-upload-urls).\n\nSee the [file upload guide](https://docs.magichour.ai/api-reference/files/generate-asset-upload-urls#input-file) for details.\n",
+                        "description": "Up to 10 images, including up to 5 saved references. From GET /v1/saved-items, pass the item's file_path and mention @name in style.prompt. A single image needs the mention to bind as a reference. To edit one photo, pass assets[].file_path without the mention. The editor places ordinary images before references.\n\n**Uploads and direct URLs**\n\nThis value is either\n- a direct URL to the file. The URL path must end in a supported file extension.\n- `file_path` field from the response of the [upload urls API](https://docs.magichour.ai/api-reference/files/generate-asset-upload-urls).\n\nSee the [file upload guide](https://docs.magichour.ai/api-reference/files/generate-asset-upload-urls#input-file) for details.\n",
                         "example": [
                           "api-assets/id/1234.png",
-                          "57a77898-2427-4dfe-b78b-b044067ecd0d"
+                          "saved-items/user-id/item-id/collage-example.jpg"
                         ]
-                      },
-                      "character_photos": {
-                        "type": "object",
-                        "additionalProperties": {
-                          "type": "array",
-                          "items": {
-                            "type": "string",
-                            "minLength": 1
-                          },
-                          "minItems": 1,
-                          "maxItems": 12
-                        },
-                        "description": "For a character ID in `image_file_paths`, map that ID to the ordered list of `file_path` values to use instead of its default photos."
                       }
                     },
                     "description": "Provide the assets for image edit"
