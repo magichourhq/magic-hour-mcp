@@ -127,8 +127,10 @@ API_TOOL_METADATA = {
         "translate_video",
         "Translate video",
         "Dub a supplied video segment into a supported target language while preserving the "
-        "speaker's voice and synchronizing lip movements to the translated speech. Supply the "
-        "source video, target_language and end_seconds; start_seconds selects the segment's start. "
+        "speaker's voice and synchronizing lip movements to the translated speech. "
+        "Get the speaker's permission to use their voice and likeness. Do not misrepresent what "
+        "they said. Supply the source video, target_language and end_seconds; start_seconds "
+        "selects the segment's start. "
         "Translation, voice preservation and lip sync are included in this one operation; do not "
         "add separate voice cloning or lip-sync jobs for the same dub. For an already prepared "
         "replacement recording, use create_lip_sync_video instead. Starts a background job that "
@@ -734,11 +736,12 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
 
     if additions and not metadata:
         operation["description"] = _append_mcp_guidance(operation.get("description", ""), additions)
-    if method == "POST" and path == "/v1/ai-voice-cloner":
+    if method == "POST" and path in {"/v1/ai-voice-cloner", "/v1/ai-voice-generator"}:
         guidance = (
-            "Use only a recording of your own voice or a voice you have permission to clone. "
-            "Do not impersonate or deceive others."
-        )
+            "Use only a recording of your own voice or a voice you have permission to clone."
+            if path == "/v1/ai-voice-cloner"
+            else "Choose a preset you have permission to use. Identify the speech as synthetic."
+        ) + " Do not impersonate or deceive others."
         if guidance not in operation["description"]:
             operation["description"] += f" {guidance}"
     if method == "POST" and path in LIKENESS_GENERATION_PATHS:
