@@ -1,6 +1,6 @@
 import { useApp } from "@modelcontextprotocol/ext-apps/react";
 import { useEffect, useEffectEvent, useRef, useState, type MouseEvent, type SyntheticEvent } from "react";
-import { captureUiError, captureUiResult } from "./analytics";
+import { captureInteraction, captureUiError, captureUiResult } from "./analytics";
 import { compareWith, followCompared, startComparing, type ComparedOutputs } from "./features/compare/compare";
 import { ComparePane, CompareView } from "./features/compare/compare-view";
 import { draftReadyMessage, followUpsFor, sourceInstructionsFor, type FollowUp } from "./features/follow-ups/follow-ups";
@@ -232,7 +232,7 @@ function Preview({ projectId, type, url, name, status, message, revision, canRec
     return <Placeholder icon={failed ? "!" : "…"} heading={heading} message={message} />;
   }
   if (loadFailed) return <Placeholder icon={recovering ? "…" : "!"} heading={recovering ? "Loading your result" : "Preview unavailable"} message={recovering ? "Recovering your existing result." : canRecover ? "Try again, or use Download to get your result." : "Use Download to get your result."}
-    onRetry={!recovering && canRecover && !hasFeedback && automaticRecovery.current ? () => { void onRecover(); } : undefined} />;
+    onRetry={!recovering && canRecover && !hasFeedback && automaticRecovery.current ? () => { captureInteraction("retry_clicked", type); void onRecover(); } : undefined} />;
   if (type === "image") return <img key={mediaRevision} src={url} alt={name} onLoad={loaded} onError={failed} />;
   if (type === "video") return <video key={mediaRevision} src={url} controls playsInline preload="metadata" aria-label={name} onLoadedData={loaded} onPlaying={playing} onError={failed} />;
   if (type === "audio") {
@@ -311,6 +311,12 @@ export default function App() {
   const inaccessible = !projectId && project.error != null;
   const status = inaccessible ? "error" : text(project.status, "waiting").toLowerCase();
   const type = projectType(project, downloadUrl);
+  const cardLoaded = useRef(false);
+  useEffect(() => {
+    if (toolOutput === undefined || cardLoaded.current) return;
+    cardLoaded.current = true;
+    captureInteraction("card_loaded", type);
+  }, [toolOutput, type]);
   const hostCapabilities = app?.getHostCapabilities();
   const chatGpt = (window as Window & { openai?: {
     openExternal?: (options: { href: string; redirectUrl: false }) => void | Promise<void>;
@@ -336,6 +342,7 @@ export default function App() {
   const message = cardMessage({ project, status, tone, showVideoHint: type === "video" && waitingForResult && canReadProject });
 
   const openDownload = async (event: MouseEvent<HTMLAnchorElement>) => {
+    captureInteraction("download_clicked", type);
     if (projectId && downloadUrl && type !== "media") void captureUiResult("download_requested", projectId, type, downloadUrl);
     if (!app || !downloadUrl) return;
     const capabilities = app.getHostCapabilities();
@@ -473,17 +480,20 @@ export default function App() {
 
   const selectOutput = (index: number) => {
     activeRead.current = null;
+    if (index !== selectedOutput) captureInteraction("output_selected", type);
     setResult((current) => ({ ...current, selectedOutput: index, pendingRead: null, feedback: null }));
     setDraftFeedback(null);
   };
 
   const setComparedOutputs = (outputs: ComparedOutputs | null) => {
+    captureInteraction(!outputs ? "comparison_closed" : comparedOutputs ? "comparison_changed" : "comparison_started", type);
     setResult((current) => ({ ...current, comparedOutputs: outputs }));
   };
 
   const requestFullscreen = async () => {
     if (!app) return;
     try {
+      captureInteraction("fullscreen_requested", type);
       const result = await app.requestDisplayMode({ mode: "fullscreen" });
       if (result.mode !== "fullscreen") captureUiError("fullscreen_rejected");
     } catch {
@@ -498,6 +508,7 @@ export default function App() {
    */
   const openDraft = async (action: FollowUp) => {
     if (!app || !canOpenDraft || !projectId || !downloadUrl || openingDraft) return;
+    captureInteraction("follow_up_selected", type, action.id);
     const outputNumber = rawUrls.findIndex((value) => safeMediaUrl(value) === downloadUrl) + 1;
     const sourceInstructions = sourceInstructionsFor(type);
     const draft = {
@@ -516,8 +527,10 @@ export default function App() {
     setDraftFeedback(null);
     try {
       const result = await app.sendMessage(draft);
+      captureInteraction(result.isError ? "draft_failed" : "draft_opened", type, action.id);
       setDraftFeedback(result.isError ? "Could not open the draft. Try again." : draftReadyMessage(name, type, outputNumber, action));
     } catch {
+      captureInteraction("draft_failed", type, action.id);
       setDraftFeedback("Could not open the draft. Try again.");
     } finally {
       setOpeningDraft(false);
@@ -537,6 +550,7 @@ export default function App() {
 
   if (status === "attachment_required" || (!projectId && project.file_path)) {
     const kind = text(project.media_type);
+    const uploadType = kind === "image" || kind === "video" || kind === "audio" ? kind : "media";
     const uploaded = optionalText(project.file_path);
     const canChoose = app && chatGpt?.selectFiles && chatGpt.getFileDownloadUrl;
     const chooseFile = async () => {
@@ -544,6 +558,7 @@ export default function App() {
       setOpeningDraft(true);
       setDraftFeedback(null);
       try {
+        captureInteraction("file_picker_opened", uploadType);
         const files = await chatGpt.selectFiles();
         if (!files.length) return;
         if (files.length !== 1 || (files[0].mimeType && !files[0].mimeType.startsWith(`${kind}/`))) {
@@ -562,11 +577,13 @@ export default function App() {
         });
         const filePath = optionalText(record(response.structuredContent).file_path);
         if (response.isError || !filePath) throw new Error("Upload failed");
+        captureInteraction("upload_completed", uploadType);
         await app.updateModelContext({ content: [{ type: "text", text: `Uploaded ${kind} file_path: ${filePath}` }] })
           .catch(() => setDraftFeedback(`Use this file path in chat: ${filePath}`));
         setResult(current => current.contextRevision === result.contextRevision
           ? { ...current, toolOutput: { file_path: filePath } } : current);
       } catch {
+        captureInteraction("upload_failed", uploadType);
         setDraftFeedback("Could not upload this file. Attach it again in chat.");
       } finally {
         setOpeningDraft(false);
@@ -593,6 +610,7 @@ export default function App() {
     const checkOnly = Boolean(chatGpt || apiError.check_balance_only === true);
     const creditMessage = shortfall ? `This request needs ${shortfall} more credit${shortfall === 1 ? "" : "s"}` : "This request needs more credits";
     const viewPlans = async (event: MouseEvent<HTMLAnchorElement>) => {
+      captureInteraction("plans_clicked", type);
       if (!chatGpt?.openExternal && !hostCapabilities?.openLinks) return;
       event.preventDefault();
       const href = event.currentTarget.href;
@@ -606,6 +624,7 @@ export default function App() {
     const checkBalance = async () => {
       if (openingDraft) return;
       setOpeningDraft(true);
+      captureInteraction("balance_checked", type);
       const account = await app?.callServerTool({ name: "get_account_info", arguments: {}, _meta: { [UI_READ_ORIGIN]: readOrigin } }).catch(() => null);
       setOpeningDraft(false);
       const available = record(account?.structuredContent).credits;
@@ -621,6 +640,7 @@ export default function App() {
     const addCredits = async () => {
       if (openingDraft) return;
       setOpeningDraft(true);
+      captureInteraction("add_credits_clicked", type);
       // Stamped like the wait reads so a host echo of this result cannot replace the card.
       const checkout = await app?.callServerTool({ name: "create_credit_checkout", arguments: shortfall ? { credit_shortfall: shortfall } : {}, _meta: { [UI_READ_ORIGIN]: readOrigin } }).catch(() => null);
       const checkoutUrl = checkout?.isError ? null : optionalText(record(checkout?.structuredContent).checkout_url);
@@ -634,6 +654,7 @@ export default function App() {
       }
     };
     const resume = async () => {
+      captureInteraction("eligibility_checked", type);
       const sent = await app?.sendMessage({ role: "user", content: [{ type: "text", text: "Check the connected account's balance and eligibility for the same request. Keep the same inputs and settings." }] }).catch(() => null);
       setDraftFeedback(sent && !sent.isError ? null : "Could not continue. Ask ChatGPT to continue with the same request.");
     };
@@ -694,13 +715,20 @@ export default function App() {
       <section className="content">
         {status !== "complete" && <span className="badge" data-tone={tone}>{statusLabel(liveStatus)}</span>}
         <h1>{name}</h1>
-        {canReadProject && status !== "complete" && !waitingForResult && <button className="action action-secondary check-status" type="button" disabled={pendingRead !== null} onClick={() => setTrackingRevision((revision) => revision + 1)}>
+        {canReadProject && status !== "complete" && !waitingForResult && <button className="action action-secondary check-status" type="button" disabled={pendingRead !== null} onClick={() => {
+          captureInteraction("status_checked", type);
+          setTrackingRevision((revision) => revision + 1);
+        }}>
           {pendingRead ? readBusyLabel : "Check status"}
         </button>}
         {status === "complete" && pendingRead && <p className="draft-feedback" role="status">{readBusyLabel}</p>}
         {feedback && <div className="draft-feedback" role="status">
           <p>{feedback.message}</p>
-          {(canReadProject || feedback.action === "download") && <button className="action action-secondary" type="button" disabled={pendingRead !== null} onClick={() => feedback.action === "status" ? setTrackingRevision((revision) => revision + 1) : void readProject(feedback.action)}>{feedback.label ?? "Try again"}</button>}
+          {(canReadProject || feedback.action === "download") && <button className="action action-secondary" type="button" disabled={pendingRead !== null} onClick={() => {
+            captureInteraction("retry_clicked", type);
+            if (feedback.action === "status") setTrackingRevision((revision) => revision + 1);
+            else void readProject(feedback.action);
+          }}>{feedback.label ?? "Try again"}</button>}
         </div>}
         {hasImageOutputs && <div className="output-row">
           <div className="output-thumbnails" role="group" aria-label="Image outputs">
@@ -731,7 +759,7 @@ export default function App() {
           </label>
         )}
         <div className="toolbar">
-          <details className="details">
+          <details className="details" onToggle={(event) => { if (event.currentTarget.open) captureInteraction("details_opened", type); }}>
             <summary>Details</summary>
             <dl className="detail-list">
               {model && <div className="detail"><dt>Model</dt><dd>{model}</dd></div>}
@@ -754,7 +782,7 @@ export default function App() {
             <button key={action.id} className="action action-secondary" type="button" disabled={openingDraft} onClick={() => openDraft(action)}>{action.label}</button>
           ))}
           {/** Keyed by the selected output's path, so picking another output closes the menu but a re-signed URL doesn't. */}
-          <MoreMenu key={`${projectId}:${new URL(downloadUrl).pathname}`} items={followUps.more} disabled={openingDraft} onSelect={(action) => void openDraft(action)} />
+          <MoreMenu key={`${projectId}:${new URL(downloadUrl).pathname}`} items={followUps.more} disabled={openingDraft} onOpen={() => captureInteraction("more_opened", type)} onSelect={(action) => void openDraft(action)} />
         </div>}
         {draftFeedback && <p className="draft-feedback" role="status">{draftFeedback}</p>}
       </section>

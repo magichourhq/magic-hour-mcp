@@ -22,6 +22,20 @@ UI_ERRORS = {
 }
 RESULT_EVENTS = {"preview_loaded", "playback_started", "download_requested"}
 
+INTERACTIONS = {
+    "card_loaded", "details_opened", "fullscreen_requested", "output_selected", "download_clicked",
+    "comparison_started", "comparison_changed", "comparison_closed", "more_opened",
+    "file_picker_opened", "upload_completed", "upload_failed", "status_checked", "retry_clicked",
+    "plans_clicked", "balance_checked", "add_credits_clicked", "eligibility_checked",
+}
+DRAFT_ACTIONS = {"follow_up_selected", "draft_opened", "draft_failed"}
+FOLLOW_UPS = {
+    "edit-image", "animate", "upscale-image", "swap-face-image", "remove-background", "talking-photo",
+    "edit-video", "swap-face-video", "lip-sync", "upscale-video", "subtitles", "translate",
+    "talking-photo-from-audio", "lip-sync-from-audio", "video-from-audio", "clone-voice", "music-video",
+}
+
+
 async def capture_app_event(request: Request) -> Response:
     body = bytearray()
     async for chunk in request.stream():
@@ -50,6 +64,20 @@ async def capture_app_event(request: Request) -> Response:
         and re.fullmatch(r"[0-9a-f]{64}", properties["output_id"])
     ):
         event = "mcp_app_result"
+    elif (
+        properties.keys() == {"action", "view_id", "project_type", "follow_up"}
+        and isinstance(properties["view_id"], str)
+        and re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", properties["view_id"])
+        and isinstance(properties["project_type"], str)
+        and properties["project_type"] in {"image", "video", "audio", "media"}
+        and isinstance(properties["action"], str)
+        and (
+            (properties["action"] in INTERACTIONS and properties["follow_up"] is None)
+            or (properties["action"] in DRAFT_ACTIONS and isinstance(properties["follow_up"], str)
+                and properties["follow_up"] in FOLLOW_UPS)
+        )
+    ):
+        event = "mcp_app_interaction"
     else:
         return Response(status_code=400)
 

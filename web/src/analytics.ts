@@ -1,3 +1,5 @@
+import type { FollowUp } from "./features/follow-ups/follow-ups";
+
 type UiError =
   | "bridge_connection" | "bridge_transport"
   | "result_missing" | "result_missing_download" | "result_unsafe_download"
@@ -13,14 +15,36 @@ type ResultProperties = {
   output_id: string;
 };
 
+type Interaction = {
+  action: "card_loaded" | "details_opened" | "fullscreen_requested" | "output_selected"
+    | "comparison_started" | "comparison_changed" | "comparison_closed" | "download_clicked"
+    | "more_opened" | "follow_up_selected" | "draft_opened" | "draft_failed"
+    | "file_picker_opened" | "upload_completed" | "upload_failed" | "status_checked" | "retry_clicked"
+    | "plans_clicked" | "balance_checked" | "add_credits_clicked" | "eligibility_checked";
+  project_type: ResultProperties["project_type"] | "media";
+  follow_up: FollowUp["id"] | null;
+  view_id: string;
+};
+
 const endpoint = `${new URL(import.meta.env.BASE_URL).origin}/app/events`;
-let eventsSent = 0;
+let errorsSent = 0;
 const resultsSent = new Set<string>();
+
+let interactionsSent = 0;
+let viewId: string | undefined;
+
+export function captureInteraction(action: Interaction["action"], projectType: Interaction["project_type"], followUp: Interaction["follow_up"] = null): void {
+  if (interactionsSent >= 100) return;
+  // One ephemeral ID per widget, never stored or shared across reloads.
+  try { viewId ??= crypto.randomUUID(); } catch { return; }
+  interactionsSent += 1;
+  sendEvent({ action, project_type: projectType, follow_up: followUp, view_id: viewId });
+}
 
 export function captureUiError(error: UiError): void {
   // Bound error loops. Analytics must never interrupt the app or expose content.
-  if (eventsSent >= 100) return;
-  eventsSent += 1;
+  if (errorsSent >= 100) return;
+  errorsSent += 1;
   sendEvent({ error });
 }
 
@@ -39,7 +63,7 @@ export async function captureUiResult(event: ResultEvent, projectId: string, pro
   }
 }
 
-function sendEvent(properties: { error: UiError } | ResultProperties): void {
+function sendEvent(properties: { error: UiError } | ResultProperties | Interaction): void {
   try {
     void fetch(endpoint, {
       method: "POST",
