@@ -274,8 +274,9 @@ def create_mcp() -> FastMCP:
     mcp.add_middleware(UnsupportedResolutionMiddleware(image_model_resolutions(source_spec)))
     mcp.add_middleware(_ChatGPTMediaMiddleware())
     install_structured_tool_errors(mcp, current_tool_replacements(source_spec))
-    analytics.instrument_mcp(mcp)
     install_ui_read_origin(mcp)
+    # PostHog wraps every subsequently registered SDK 2 handler. Install it last.
+    analytics.instrument_mcp(mcp)
     mcp.add_middleware(_ProjectResultCard())
     return mcp
 
