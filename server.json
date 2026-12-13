@@ -4,7 +4,7 @@
   "title": "Magic Hour",
   "description": "Generate and edit video and images, swap faces, sync lips, and create speech or music.",
   "websiteUrl": "https://magichour.ai/mcp",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "repository": {
     "url": "https://github.com/magichourhq/magic-hour-mcp",
     "source": "github"
