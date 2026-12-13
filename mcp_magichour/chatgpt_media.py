@@ -131,9 +131,14 @@ def add_chatgpt_media_inputs(tool: Tool) -> None:
     for field, names in asset_alternatives.items():
         if field in assets.get("required", []):
             assets["required"].remove(field)
+            stored = {"required": ["assets"], "properties": {"assets": {"required": [field]}}}
+            if tool.name == "create_video_from_image":
+                # Some clients expose only the root anyOf branches, dropping end_seconds and style.
+                alternatives.append({"if": {"required": names}, "else": stored})
+                continue
             alternatives.append({"anyOf": [
                 *({"required": [name]} for name in names),
-                {"required": ["assets"], "properties": {"assets": {"required": [field]}}},
+                stored,
             ]})
 
     if attachment_names and not assets.get("required"):
