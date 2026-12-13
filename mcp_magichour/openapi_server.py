@@ -19,6 +19,7 @@ import mcp.types as mt
 from fastmcp import FastMCP
 from fastmcp.apps import AppConfig, ResourceCSP
 from fastmcp.exceptions import ToolError
+from fastmcp.server.dependencies import get_http_headers
 from fastmcp.server.middleware import CallNext, Middleware as ToolMiddleware, MiddlewareContext
 from fastmcp.server.providers.openapi import MCPType, RouteMap
 from fastmcp.tools.base import Tool, ToolResult
@@ -118,7 +119,7 @@ Sign in for tool calls.
 Quote with tool and accepted pricing fields; quotes don't check balance or model eligibility. For a complete request, default to one eligible result without a budget question. Respect explicit settings and limits; never invent a quote. Estimates never authorize spending.
 get_workflow_guide gives static inputs/docs/review, not account eligibility.
 After creation, use matching wait_for_*_project unless a video card shows.
-For *_file_path, never send sandbox paths (/mnt/data/...). Upload native attachments with upload_chatgpt_image or upload_chatgpt_media; use returned file_path. PUT other local bytes via get_upload_urls. Public URLs must fetch raw bytes. Preserve signed URLs and query parameters; never append expiry metadata.
+For *_file_path, never send sandbox paths (/mnt/data/...). In ChatGPT, use creation tool attachments first, then upload_chatgpt_image or upload_chatgpt_media only if a path is needed. Public URLs must fetch raw bytes. Preserve signed URLs and query parameters; never append expiry metadata.
 Omit unrequested options only when defaults are eligible. Image Editor defaults fit the plan; omit model, resolution and count unless the user chose them.
 Balance does not unlock restricted settings.
 If credits are short, keep inputs and recheck after refill.
@@ -168,7 +169,8 @@ class _ChatGPTMediaMiddleware(ToolMiddleware):
         call_next: CallNext[mt.ListToolsRequest, Sequence[Tool]],
     ) -> Sequence[Tool]:
         tools = await call_next(context)
-        if is_chatgpt_request(context):
+        # ChatGPT lists tools before it supplies openai/session. Codex adds a separate UA suffix.
+        if is_chatgpt_request(context) or re.fullmatch(r"openai-mcp/[\d.]+", get_http_headers().get("user-agent", "")):
             return [tool for tool in tools if tool.name not in CHATGPT_CHECKOUT_TOOLS | {"get_upload_urls"}]
         return tools
 
@@ -284,8 +286,8 @@ def register_custom_tools(mcp: FastMCP) -> None:
         title="Upload attached image",
         description=(
             "Uploads a PNG, JPEG or WebP image attached in ChatGPT to the connected Magic Hour "
-            "account. Use this for native ChatGPT photo attachments instead of asking the chat's "
-            "file runtime to PUT bytes to get_upload_urls. Pass the returned file_path to the "
+            "account. Prefer the creation tool's attachment field. When a path is needed, "
+            "pass the native attachment, never a file ID alone. Pass the returned file_path to the "
             "existing image or video generation tool. Accepts one image up to 20 MiB. Does not "
             "generate media or spend generation credits."
         ),
