@@ -314,6 +314,8 @@ export default function App() {
   const hostCapabilities = app?.getHostCapabilities();
   const chatGpt = (window as Window & { openai?: {
     openExternal?: (options: { href: string; redirectUrl: false }) => void | Promise<void>;
+    selectFiles?: () => Promise<{ fileId: string; fileName: string; mimeType: string }[]>;
+    getFileDownloadUrl?: (options: { fileId: string }) => Promise<{ downloadUrl: string }>;
   } }).openai;
   /** The host can put an unsent draft in the chat (ChatGPT's `openai/message`). */
   const hostCanOpenDrafts = Boolean(hostCapabilities?.message?.text && hostCapabilities.experimental?.["openai/message"]);
@@ -532,6 +534,58 @@ export default function App() {
       onRecover={() => readProject("preview")} hasFeedback={feedback !== null}
     />
   );
+
+  if (status === "attachment_required" || (!projectId && project.file_path)) {
+    const kind = text(project.media_type);
+    const uploaded = optionalText(project.file_path);
+    const canChoose = app && chatGpt?.selectFiles && chatGpt.getFileDownloadUrl;
+    const chooseFile = async () => {
+      if (openingDraft || !app || !chatGpt?.selectFiles || !chatGpt.getFileDownloadUrl) return;
+      setOpeningDraft(true);
+      setDraftFeedback(null);
+      try {
+        const files = await chatGpt.selectFiles();
+        if (!files.length) return;
+        if (files.length !== 1 || (files[0].mimeType && !files[0].mimeType.startsWith(`${kind}/`))) {
+          setDraftFeedback(`Choose one ${kind} file.`);
+          return;
+        }
+        const { fileId, fileName, mimeType } = files[0];
+        const { downloadUrl } = await chatGpt.getFileDownloadUrl({ fileId });
+        const response = await app.callServerTool({
+          name: "upload_chatgpt_media",
+          arguments: {
+            media_type: kind,
+            file: { file_id: fileId, download_url: downloadUrl, file_name: fileName, mime_type: mimeType },
+          },
+          _meta: { [UI_READ_ORIGIN]: readOrigin },
+        });
+        const filePath = optionalText(record(response.structuredContent).file_path);
+        if (response.isError || !filePath) throw new Error("Upload failed");
+        await app.updateModelContext({ content: [{ type: "text", text: `Uploaded ${kind} file_path: ${filePath}` }] })
+          .catch(() => setDraftFeedback(`Use this file path in chat: ${filePath}`));
+        setResult(current => current.contextRevision === result.contextRevision
+          ? { ...current, toolOutput: { file_path: filePath } } : current);
+      } catch {
+        setDraftFeedback("Could not upload this file. Attach it again in chat.");
+      } finally {
+        setOpeningDraft(false);
+      }
+    };
+    return (
+      <main className="card" aria-live="polite">
+        <section className="content">
+          <h1>{uploaded ? "File uploaded to Magic Hour" : `Attach your ${kind}`}</h1>
+          {!uploaded && canChoose ? (
+            <button className="action" type="button" disabled={openingDraft} onClick={chooseFile}>
+              {openingDraft ? "Uploading…" : `Choose ${kind} to upload to Magic Hour`}
+            </button>
+          ) : <p className="draft-feedback">{uploaded ? "Continue in chat." : "Attach the file again in chat."}</p>}
+          {draftFeedback && <p className="draft-feedback" role="status">{draftFeedback}</p>}
+        </section>
+      </main>
+    );
+  }
 
   const apiError = record(project.error);
   if (apiError.code === "insufficient_credits") {
