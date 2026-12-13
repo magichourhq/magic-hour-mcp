@@ -592,7 +592,7 @@ export default function App() {
     const shortfall = typeof apiError.credit_shortfall === "number" ? apiError.credit_shortfall : null;
     const checkOnly = Boolean(chatGpt || apiError.check_balance_only === true);
     const creditMessage = shortfall ? `This request needs ${shortfall} more credit${shortfall === 1 ? "" : "s"}` : "This request needs more credits";
-    const learnAboutCredits = async (event: MouseEvent<HTMLAnchorElement>) => {
+    const viewPlans = async (event: MouseEvent<HTMLAnchorElement>) => {
       if (!chatGpt?.openExternal && !hostCapabilities?.openLinks) return;
       event.preventDefault();
       const href = event.currentTarget.href;
@@ -600,7 +600,7 @@ export default function App() {
         if (chatGpt?.openExternal) await chatGpt.openExternal({ href, redirectUrl: false });
         else if ((await app?.openLink({ url: href }))?.isError) throw new Error();
       } catch {
-        setDraftFeedback(`Could not open the credit guide. Visit ${href} in your browser.`);
+        setDraftFeedback(`Could not open the pricing page. Visit ${href} in your browser.`);
       }
     };
     const checkBalance = async () => {
@@ -645,7 +645,7 @@ export default function App() {
           <div className="media-actions">
             {checkOnly ? (
               <>
-                <a className="action" href="https://docs.magichour.ai/billing/overview" target="_blank" rel="noopener noreferrer" onClick={learnAboutCredits}>Learn about credits</a>
+                <a className="action" href="https://magichour.ai/pricing" target="_blank" rel="noopener noreferrer" onClick={viewPlans}>View plans</a>
                 <button className="action action-secondary" type="button" disabled={openingDraft} onClick={checkBalance}>{openingDraft ? "Checking…" : "Check balance"}</button>
               </>
             ) : (

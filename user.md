@@ -95,7 +95,7 @@ result meets your brief.
 
 ### When ChatGPT reports a credit shortfall
 
-Choose **Learn about credits** to read the billing guide or **Check balance** to
+Choose **View plans** to compare Magic Hour plans or **Check balance** to
 refresh your available credits. Neither action starts a generation. When you have
 enough credits, ask ChatGPT to continue with the same settings.
 
