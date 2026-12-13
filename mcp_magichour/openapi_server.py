@@ -44,7 +44,7 @@ from . import media_tools
 from .app_events import app_events
 from .chatgpt_media import (
     CHATGPT_CHECKOUT_TOOLS, ChatGPTFile, ProjectType, add_chatgpt_media_inputs,
-    is_chatgpt_request, is_openai_request, prepare_chatgpt_media,
+    is_chatgpt_request, is_openai_request, prepare_chatgpt_media, with_curated_voices,
 )
 from .helper_schemas import PROJECT_WAIT_OUTPUT_SCHEMA
 from .openapi_auth import BearerPassthroughAuth, BearerPassthroughMiddleware, current_authorization_header
@@ -174,7 +174,7 @@ class _ChatGPTMediaMiddleware(ToolMiddleware):
         if not is_openai_request(context):
             return tools
         hidden = CHATGPT_CHECKOUT_TOOLS | {"get_upload_urls"}
-        return [tool for tool in tools if tool.name not in hidden]
+        return [with_curated_voices(tool, context) for tool in tools if tool.name not in hidden]
 
     async def on_call_tool(
         self,
