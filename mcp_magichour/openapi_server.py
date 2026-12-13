@@ -290,6 +290,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "generate media or spend generation credits."
         ),
         meta={"openai/fileParams": ["image"]},
+        app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
         annotations=ToolAnnotations(
             title="Upload attached image", readOnlyHint=False,
             destructiveHint=False, idempotentHint=False, openWorldHint=True,
@@ -316,6 +317,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "raw MCP file object. Does not generate media or spend generation credits."
         ),
         meta={"openai/fileParams": ["file"]},
+        app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
         annotations=ToolAnnotations(
             title="Upload attached media", readOnlyHint=False,
             destructiveHint=False, idempotentHint=False, openWorldHint=True,

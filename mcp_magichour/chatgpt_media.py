@@ -88,6 +88,10 @@ def is_chatgpt_request(context: MiddlewareContext[Any]) -> bool:
 
 
 def attachment_fields(tool_name: str) -> list[str]:
+    if tool_name == "upload_chatgpt_image":
+        return ["image"]
+    if tool_name == "upload_chatgpt_media":
+        return ["file"]
     names = [name for tools in ASSET_FIELDS.values() for name in tools.get(tool_name, {})]
     if reference := REFERENCE_GROUPS.get(tool_name):
         names.extend(name for name, _ in reference[2].values())

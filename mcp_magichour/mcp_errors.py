@@ -267,7 +267,26 @@ def install_structured_tool_errors(mcp: FastMCP, tool_name_replacements: dict[st
                 )
             detail, data = _validation_detail(detail_error)
             if request.params.name in {"upload_chatgpt_image", "upload_chatgpt_media"}:
-                field = "image" if request.params.name == "upload_chatgpt_image" else "file"
+                field = file_fields[0]
+                args = request.params.arguments or {}
+                media_type = "image" if field == "image" else args.get("media_type")
+                meta = request.params.meta.model_dump() if request.params.meta else {}
+                # A file ID cannot be downloaded server-side. Let the user select the
+                # attachment in ChatGPT, which can issue a fresh signed URL.
+                if (
+                    meta.get("openai/session")
+                    and data["field_path"] == [field, "download_url"]
+                    and error.validator == "required"
+                    and isinstance(error.instance.get("file_id"), str) and error.instance["file_id"]
+                    and media_type in ("image", "video", "audio")
+                ):
+                    return mt.ServerResult(mt.CallToolResult(
+                        content=[mt.TextContent(type="text", text=(
+                            "No file uploaded yet. Ask the user to choose the file in the card or "
+                            "reattach it in chat. Keep the requested settings and wait for a file_path."
+                        ))],
+                        structuredContent={"status": "attachment_required", "media_type": media_type},
+                    ))
                 raise _invalid_params(
                     f"Invalid attachment input for {request.params.name!r}: {detail} "
                     f"Pass the native attachment in {field!r}; direct MCP callers need a file object "
@@ -297,9 +316,6 @@ def install_structured_tool_errors(mcp: FastMCP, tool_name_replacements: dict[st
     mcp._mcp_server.request_handlers[mt.CallToolRequest] = handle
 
 
-_UPLOAD_ATTACHMENT_FIELDS = {"upload_chatgpt_image": ["image"], "upload_chatgpt_media": ["file"]}
-
-
 def _parse_stringified_attachments(tool_name: str, arguments: dict[str, object]) -> dict[str, object]:
     # Some clients send an attachment as a JSON-encoded string. Only JSON objects are
     # decoded, so plain strings such as paths or URLs are left for normal validation.
@@ -318,7 +334,7 @@ def _parse_stringified_attachments(tool_name: str, arguments: dict[str, object])
                 }
         return value
 
-    fields = _UPLOAD_ATTACHMENT_FIELDS.get(tool_name) or attachment_fields(tool_name)
+    fields = attachment_fields(tool_name)
     result = arguments
     for field in fields:
         value = arguments.get(field)
