@@ -22,10 +22,9 @@ function nextFocusIndex(key: string, current: number, count: number): number | n
   }
 }
 
-export function MoreMenu({ items, disabled, onOpen, onSelect }: {
+export function MoreMenu({ items, disabled, onSelect }: {
   items: FollowUp[];
   disabled: boolean;
-  onOpen: () => void;
   onSelect: (item: FollowUp) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -83,7 +82,6 @@ export function MoreMenu({ items, disabled, onOpen, onSelect }: {
     if ((event.key !== "ArrowUp" && event.key !== "ArrowDown") || open) return;
     event.preventDefault();
     focusLastOnOpen.current = event.key === "ArrowUp";
-    onOpen();
     setOpen(true);
   };
 
@@ -115,14 +113,14 @@ export function MoreMenu({ items, disabled, onOpen, onSelect }: {
 
   return (
     <div className="more" ref={rootRef}>
-      <button ref={buttonRef} className="action action-secondary" type="button" aria-haspopup="menu" aria-expanded={open}
-        aria-controls={open ? menuId : undefined} onClick={() => { if (!open) onOpen(); setOpen(!open); }} onKeyDown={onButtonKeyDown}>
+      <button ref={buttonRef} data-ph-capture-attribute-action="more" className="action action-secondary" type="button" aria-haspopup="menu" aria-expanded={open}
+        aria-controls={open ? menuId : undefined} onClick={() => setOpen((value) => !value)} onKeyDown={onButtonKeyDown}>
         More
         <Chevron up={!open} />
       </button>
       {open && <div ref={menuRef} id={menuId} className="more-menu" role="menu" aria-label="More actions" onKeyDown={onMenuKeyDown}>
         {items.map((item, index) => (
-          <button key={item.id} ref={(element) => { itemRefs.current[index] = element; }} className="more-item" type="button" role="menuitem"
+          <button key={item.id} data-ph-capture-attribute-action={item.id} ref={(element) => { itemRefs.current[index] = element; }} className="more-item" type="button" role="menuitem"
             tabIndex={-1} aria-disabled={disabled} onClick={() => selectItem(item)}>
             {item.label}
           </button>

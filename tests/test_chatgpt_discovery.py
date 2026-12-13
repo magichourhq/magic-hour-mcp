@@ -177,6 +177,10 @@ class ChatGPTDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 {
                     "source": "/app/observability/:path*",
                     "destination": "https://mcp.magichour.ai/_vercel/:path*",
+                },
+                {
+                    "source": "/app/ingest/e/",
+                    "destination": "https://us.i.posthog.com/e/",
                 }
             ],
         )

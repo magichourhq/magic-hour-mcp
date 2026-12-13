@@ -41,7 +41,7 @@ export function ComparePane({ output, selected, onSelect, children }: {
   return (
     <div className="compare-pane" data-selected={selected || undefined}>
       {/** Selecting cancels a pending read, so a click on the image that is already selected does nothing. */}
-      <button className="compare-select" type="button" aria-pressed={selected} onClick={() => { if (!selected) onSelect(output); }}>
+      <button className="compare-select" data-ph-capture-attribute-action="select_output" type="button" aria-pressed={selected} onClick={() => { if (!selected) onSelect(output); }}>
         <span>Image {output + 1}</span>
         <span className="compare-state">{selected ? "Selected" : "Select"}</span>
       </button>

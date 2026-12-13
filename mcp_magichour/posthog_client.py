@@ -28,7 +28,6 @@ AnalyticsEvent = Literal[
     "media_inline_download_failed",
     "mcp_app_error",
     "mcp_app_result",
-    "mcp_app_interaction",
 ]
 ProjectType = Literal["video", "image", "audio"]
 POSTHOG_TOKEN_PLACEHOLDER = "phc_your_project_token_here"
@@ -109,13 +108,9 @@ class Analytics:
         self, event: AnalyticsEvent, properties: Mapping[str, object] | None = None
     ) -> None:
         if self._client is not None:
-            if event == "mcp_app_interaction" and properties:
-                self._client.capture(
-                    event, distinct_id=f"mcp_view_{properties['view_id']}",
-                    properties={**properties, "$process_person_profile": False},
-                )
-            else:
-                self._client.capture(event, properties=dict(properties) if properties else None)
+            self._client.capture(
+                event, properties=dict(properties) if properties else None
+            )
 
     async def capture_media_project_resolved(
         self, *, distinct_id: str, project_id: str, project_type: ProjectType, status: str, download_count: int

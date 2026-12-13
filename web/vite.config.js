@@ -8,7 +8,12 @@ const appOrigin =
     ? `https://${process.env.VERCEL_URL}`
     : "https://mcp.magichour.ai";
 
+// Only PostHog's public project token belongs in the browser bundle.
+const token = process.env.POSTHOG_PROJECT_TOKEN;
 export default defineConfig({
+  define: {
+    "import.meta.env.VITE_POSTHOG_TOKEN": JSON.stringify(token?.startsWith("phc_") && token !== "phc_your_project_token_here" ? token : ""),
+  },
   base: `${appOrigin}/app/project-result-assets/`,
   plugins: [react()],
   build: {

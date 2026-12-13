@@ -15,36 +15,45 @@ type ResultProperties = {
   output_id: string;
 };
 
-type Interaction = {
-  action: "card_loaded" | "details_opened" | "fullscreen_requested" | "output_selected"
-    | "comparison_started" | "comparison_changed" | "comparison_closed" | "download_clicked"
-    | "more_opened" | "follow_up_selected" | "draft_opened" | "draft_failed"
-    | "file_picker_opened" | "upload_completed" | "upload_failed" | "status_checked" | "retry_clicked"
-    | "plans_clicked" | "balance_checked" | "add_credits_clicked" | "eligibility_checked";
-  project_type: ResultProperties["project_type"] | "media";
-  follow_up: FollowUp["id"] | null;
-  view_id: string;
-};
+const origin = new URL(import.meta.env.BASE_URL).origin;
+const endpoint = `${origin}/app/events`;
+const token = import.meta.env.VITE_POSTHOG_TOKEN;
 
-const endpoint = `${new URL(import.meta.env.BASE_URL).origin}/app/events`;
-let errorsSent = 0;
-const resultsSent = new Set<string>();
+// The widget runs in a sandbox. Load analytics independently of the result UI.
+const client = token ? import("posthog-js/no-external").then(({ default: posthog }) => {
+  posthog.init(token, {
+    api_host: `${origin}/app/ingest`,
+    ui_host: "https://us.posthog.com",
+    persistence: "memory",
+    person_profiles: "never",
+    advanced_disable_flags: true,
+    disable_session_recording: true,
+    autocapture: { dom_event_allowlist: ["click", "change"] },
+    mask_all_text: true,
+    mask_all_element_attributes: true,
+    save_referrer: false,
+    save_campaign_params: false,
+    property_denylist: [
+      "$current_url", "$pathname", "$host", "$referrer", "$referring_domain",
+      "$session_entry_url", "$session_entry_pathname", "$session_entry_host",
+      "$session_entry_referrer", "$session_entry_referring_domain",
+    ],
+    loaded: (ph) => ph.register({ surface: "mcp_app" }),
+  });
+  return posthog;
+}).catch(() => undefined) : undefined;
 
-let interactionsSent = 0;
-let viewId: string | undefined;
-
-export function captureInteraction(action: Interaction["action"], projectType: Interaction["project_type"], followUp: Interaction["follow_up"] = null): void {
-  if (interactionsSent >= 100) return;
-  // One ephemeral ID per widget, never stored or shared across reloads.
-  try { viewId ??= crypto.randomUUID(); } catch { return; }
-  interactionsSent += 1;
-  sendEvent({ action, project_type: projectType, follow_up: followUp, view_id: viewId });
+export function captureOutcome(event: "draft_opened" | "draft_failed" | "upload_completed" | "upload_failed", followUp?: FollowUp["id"]): void {
+  void client?.then((posthog) => posthog?.capture(`mcp_app_${event}`, { follow_up: followUp })).catch(() => undefined);
 }
+
+let eventsSent = 0;
+const resultsSent = new Set<string>();
 
 export function captureUiError(error: UiError): void {
   // Bound error loops. Analytics must never interrupt the app or expose content.
-  if (errorsSent >= 100) return;
-  errorsSent += 1;
+  if (eventsSent >= 100) return;
+  eventsSent += 1;
   sendEvent({ error });
 }
 
@@ -63,7 +72,7 @@ export async function captureUiResult(event: ResultEvent, projectId: string, pro
   }
 }
 
-function sendEvent(properties: { error: UiError } | ResultProperties | Interaction): void {
+function sendEvent(properties: { error: UiError } | ResultProperties): void {
   try {
     void fetch(endpoint, {
       method: "POST",
