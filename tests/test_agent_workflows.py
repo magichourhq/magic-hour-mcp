@@ -143,6 +143,20 @@ class AgentWorkflowTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result, {"file_path": "api-assets/test/0.jpg"})
                 self.assertTrue(self.uploads["/0.jpg"].startswith(b"\xff\xd8\xff"))   # a JPEG, made from the fixture video
 
+    async def test_a_trimmed_video_is_saved_as_a_new_project(self):
+        self.upload_host = "videos.magichour.ai"
+        self.jobs["job-1"] = {"path": "/v1/image-to-video", "payload": {}, "polls": 1}
+        result = data(await self.caller.call_tool("trim_video", {"id": "job-1", "start_seconds": 0.25, "end_seconds": 0.75}))
+        self.assertEqual((result["id"], result["status"]), ("job-2", "queued"))   # "queued" starts the result card
+        saved = self.jobs["job-2"]
+        self.assertEqual(saved["path"], "/v1/video-import")
+        self.assertEqual(saved["payload"]["assets"], {"video_file_path": "api-assets/test/0.mp4", "image_file_path": "api-assets/test/0.jpg"})
+        self.assertAlmostEqual(saved["payload"]["end_seconds"], 0.5, delta=0.1)   # the length of the kept part
+        self.assertTrue(self.uploads["/0.jpg"].startswith(b"\xff\xd8\xff"))   # the poster, from the kept part
+        with self.assertRaises(ToolError):   # a range past the end of the 1 s fixture saves nothing
+            await self.caller.call_tool("trim_video", {"id": "job-1", "start_seconds": 5})
+        self.assertEqual(len(self.jobs), 2)
+
     async def test_video_create_result_opens_pending_card(self):
         result = await self.caller.call_tool("create_video_from_text", {
             "end_seconds": 5, "style": {"prompt": "A blue bottle on a white table"},
