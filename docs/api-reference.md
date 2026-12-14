@@ -87,6 +87,7 @@ Magic Hour supports HMAC-SHA256 signed webhooks for image, video, and audio `sta
 | POST | `/v1/image-to-video` | Video Projects | Image-to-Video |
 | POST | `/v1/lip-sync` | Video Projects | Lip Sync |
 | POST | `/v1/text-to-video` | Video Projects | Text-to-Video |
+| POST | `/v1/video-import` | Video Projects | Import Video |
 | GET | `/v1/video-projects` | Video Projects | List video projects |
 | GET | `/v1/video-projects/{id}` | Video Projects | Get video details |
 | DELETE | `/v1/video-projects/{id}` | Video Projects | Delete video |
@@ -194,6 +195,7 @@ List saved items
     - `id` (string, required): Unique ID of the saved item.
     - `type` (string, required) enum=['character', 'reference', 'voice', 'moodboard', 'brand_kit']: Saved item type.
     - `name` (string, required): User-provided name of the saved item.
+    - `file_path` (string, optional): Pass this path in the Image Editor's `assets.image_file_paths`. Collages are saved references. For a single image, include the saved item's @name in the prompt to use it as a reference, or omit the mention to edit it as...
     - `assets` (array, required):
       items:
         - `file_path` (string, required): Durable asset path. Pass it to a compatible API asset field without uploading it again.
@@ -443,8 +445,8 @@ Estimate video credits
 - `tool` (query, required): The create endpoint to price, named by its path. For example `image-to-video` for `POST /v1/image-to-video`.
 - `end_seconds` (query, required): The `end_seconds` of the create request. Used by every tool.
 - `start_seconds` (query, optional): The `start_seconds` of the create request, for tools whose create request has it. Defaults to 0.
-- `model` (query, optional): The `model` of the create request. Used by `image-to-video`, `text-to-video`, `ai-ugc-ad`, `ai-video-editor`, `character-replace`. `image-to-video` and `text-to-video` default to `default`, the model the create request picks for your plan, resolution and duration.
-- `resolution` (query, optional): The `resolution` of the create request. Used by `image-to-video`, `text-to-video`, `ai-ugc-ad`, `ai-video-editor`, `character-replace`, `audio-to-video`, `ai-video-translator`, `ai-video-upscaler`. `image-to-video` and `text-to-video` default to the resolution the create request uses on your plan....
+- `model` (query, optional): The `model` of the create request. Used by `image-to-video`, `text-to-video`, `ai-ugc-ad`, `ai-video-editor`, `character-replace`. `image-to-video` and `text-to-video` default to `default`, the model the create request picks for your plan, resolution and duration. For `ai-video-editor`, omit the...
+- `resolution` (query, optional): The `resolution` of the create request. Used by `image-to-video`, `text-to-video`, `ai-ugc-ad`, `ai-video-editor`, `character-replace`, `audio-to-video`, `ai-video-translator`, `ai-video-upscaler`. `image-to-video`, `text-to-video` and `ai-video-editor` default to the resolution the create request...
 - `audio` (query, optional): The `audio` of the create request. Used by `image-to-video`, `text-to-video`. Defaults to `false`.
 - `has_video_reference` (query, optional): Whether any of the create request's `references` is a video. Used by `text-to-video`. Defaults to `false`.
 
@@ -550,6 +552,25 @@ Text-to-Video
   items:
     - `name` (string, required):
     - `file_path` (string, required): This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
+
+**Response 200:**
+- `id` (string, required): Unique ID of the video. Use it with the [Get video Project API](https://docs.magichour.ai/api-reference/video-projects/get-video-details) to fetch status and downloads.
+- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. If the status is not 'complete', this value is an estimate and may be adjusted upon completion based on the actual FPS of the output video.
+
+#### POST /v1/video-import
+`operationId: videoImport.createVideo`
+
+Import Video
+
+**Path Parameters:**
+- `Idempotency-Key` (header, optional): 
+
+**Request Body:**
+- `name` (string, optional) default=Video Import - dateTime: Give your video a custom name for easy identification.
+- `end_seconds` (number, required) range=[0.1,None]: End time of your clip (seconds). Must be greater than start_seconds.
+- `assets` (object, required):
+  - `video_file_path` (string, required): Video to import. The file_path returned by the upload urls API.
+  - `image_file_path` (string, required): Poster image shown for the video. The file_path returned by the upload urls API.
 
 **Response 200:**
 - `id` (string, required): Unique ID of the video. Use it with the [Get video Project API](https://docs.magichour.ai/api-reference/video-projects/get-video-details) to fetch status and downloads.
@@ -753,7 +774,7 @@ AI Image Editor
 - `style` (object, required):
   - `prompt` (string, required): The prompt used to edit the image.
 - `assets` (object, required): Provide the assets for image edit
-  - `image_file_paths` (array, optional): The image(s) used in the edit, maximum of 10 images. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
+  - `image_file_paths` (array, optional): Up to 10 images, including up to 5 saved references depending on the model. From `GET /v1/saved-items`, use `file_path` for a collage or a single image. Mention a single image by @name to use it as a reference....
     items: type=string
 
 **Response 200:**
@@ -1061,7 +1082,7 @@ Get audio details
 - `id` (string, required): Unique ID of the audio. Use it with the [Get audio Project API](https://docs.magichour.ai/api-reference/audio-projects/get-audio-details) to fetch status and downloads.
 - `name` (string, required): The name of the audio.
 - `status` (string, required) enum=['draft', 'queued', 'rendering', 'complete', 'error', 'canceled']: The status of the audio.
-- `type` (string, required): The type of the audio project. Possible values are AUDIO_TRANSLATOR, VOICE_GENERATOR, VOICE_CHANGER, VOICE_CLONER, VIDEO_TO_AUDIO, MUSIC_GENERATOR, SOUND_EFFECT_GENERATOR
+- `type` (string, required): The type of the audio project. Possible values are AUDIO_TRANSLATOR, VOICE_GENERATOR, VOICE_CHANGER, VOICE_CLONER, VIDEO_TO_AUDIO, MUSIC_GENERATOR, SOUND_EFFECT_GENERATOR, VOICE_ENHANCER
 - `created_at` (string, required):
 - `enabled` (boolean, required): Whether this resource is active. If false, it is deleted.
 - `credits_charged` (integer, required): The amount of credits deducted from your account to generate the audio. We charge credits right when the request is made.
