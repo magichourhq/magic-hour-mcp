@@ -51,8 +51,8 @@ API_TOOL_METADATA = {
         "list_saved_items",
         "List saved items",
         "Lists the account's active saved characters, references, voice recordings, moodboards and "
-        "brand kits, newest first. In edit_image, use the item's file_path for the whole reference or "
-        "assets[].file_path for one image. Reuse file paths in other compatible tools. Signed URLs "
+        "brand kits, newest first. For image items, file_path points to the single image or collage. "
+        "Use assets[].file_path for individual files. Reuse paths in compatible tools. Signed URLs "
         "are for preview/download. Read-only. Pass next_cursor as cursor for the next page.",
     ),
     ("POST", "/v1/files/upload-urls"): (
@@ -254,7 +254,8 @@ API_TOOL_METADATA = {
         "Edit image",
         "Edits images using a text prompt. For a saved character, image reference, moodboard or "
         "brand kit, find it with list_saved_items. Pass its file_path in assets.image_file_paths "
-        "and mention @name in style.prompt. For a plain photo edit, use assets[].file_path "
+        "in the requested order. Collages bind automatically. For a single image, mention @name "
+        "in style.prompt to use it as a reference. For a plain edit, use assets[].file_path "
         "without the mention. For prompt-only creation use generate_image. "
         "Costs credits. Returns a project id for wait_for_image_project. Model "
         "eligibility depends on the account plan. When the user has not chosen a model, "
@@ -386,7 +387,7 @@ GENERATION_PARAMETER_DESCRIPTIONS = {
         ("style",): "Text instructions for the animation's subject, appearance and motion.",
     },
     "/v1/ai-image-editor": {
-        ("style",): "Describe the edit and refer to saved items as @name in the prompt.",
+        ("style",): "Describe the edit. Mention a saved single image by @name to use it as a reference.",
     },
     "/v1/ai-headshot-generator": {
         ("style",): "Optional headshot appearance instructions. Omit the prompt for the API's default style.",

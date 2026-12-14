@@ -54,7 +54,7 @@ WORKFLOWS = {
         "creation_tool": "edit_image",
         "steps": [
             "Use generate_image for a new image from text. For a named library item, check list_saved_items before asking for a source image.",
-            "Pass the item's file_path in assets.image_file_paths and mention @name in style.prompt. For a specific photo, use assets[].file_path without the mention.",
+            "Pass the item's file_path in assets.image_file_paths in the requested order. Collages bind automatically. For a single image, mention @name in style.prompt to use it as a reference. For a plain edit, use assets[].file_path without the mention.",
             "For ChatGPT attachments alone, pass them in images in the requested order. "
             "If mixing attachments with Magic Hour paths or direct image URLs, use upload_chatgpt_image for each new attachment. "
             "Send the ordered paths and URLs in assets.image_file_paths instead of images.",

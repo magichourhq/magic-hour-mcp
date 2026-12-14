@@ -194,7 +194,7 @@ List saved items
     - `id` (string, required): Unique ID of the saved item.
     - `type` (string, required) enum=['character', 'reference', 'voice', 'moodboard', 'brand_kit']: Saved item type.
     - `name` (string, required): User-provided name of the saved item.
-    - `file_path` (string, optional): For image items, pass this collage or single image to the Image Editor. Mention @name in style.prompt to bind a single image as a saved reference.
+    - `file_path` (string, optional): Pass this path in the Image Editor's `assets.image_file_paths`. Collages are saved references. For a single image, include the saved item's @name in the prompt to use it as a reference, or omit the mention to edit it as...
     - `assets` (array, required):
       items:
         - `file_path` (string, required): Durable asset path. Pass it to a compatible API asset field without uploading it again.
@@ -754,7 +754,7 @@ AI Image Editor
 - `style` (object, required):
   - `prompt` (string, required): The prompt used to edit the image.
 - `assets` (object, required): Provide the assets for image edit
-  - `image_file_paths` (array, optional): Up to 10 images, including up to 5 saved references. From GET /v1/saved-items, pass the item's file_path and mention @name in style.prompt. A single image needs the mention to bind as a reference. To edit one photo,...
+  - `image_file_paths` (array, optional): Up to 10 images, including up to 5 saved references depending on the model. From `GET /v1/saved-items`, use `file_path` for a collage or a single image. Mention a single image by @name to use it as a reference....
     items: type=string
 
 **Response 200:**
