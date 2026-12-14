@@ -44,6 +44,8 @@ class AgentWorkflowTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("authorization", request.headers)
                 self.uploads[request.url.path] = request.content
                 return httpx.Response(200)
+            if request.url.host == "files.oaiusercontent.com":   # a ChatGPT attachment
+                return httpx.Response(200, content=VIDEO, headers={"Content-Type": "video/mp4"})
             if request.url.host == "videos.magichour.ai":
                 self.assertEqual(str(request.url), DOWNLOAD)
                 self.assertNotIn("authorization", request.headers)
@@ -153,9 +155,15 @@ class AgentWorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved["payload"]["assets"], {"video_file_path": "api-assets/test/0.mp4", "image_file_path": "api-assets/test/0.jpg"})
         self.assertAlmostEqual(saved["payload"]["end_seconds"], 0.5, delta=0.1)   # the length of the kept part
         self.assertTrue(self.uploads["/0.jpg"].startswith(b"\xff\xd8\xff"))   # the poster, from the kept part
-        with self.assertRaises(ToolError):   # a range past the end of the 1 s fixture saves nothing
-            await self.caller.call_tool("trim_video", {"id": "job-1", "start_seconds": 5})
-        self.assertEqual(len(self.jobs), 2)
+        attachment = {"download_url": "https://files.oaiusercontent.com/file-1?sig=test", "file_id": "file-1"}
+        attached = data(await self.caller.call_tool("trim_video", {"video": attachment, "end_seconds": 0.5}))
+        self.assertEqual(self.jobs[attached["id"]]["path"], "/v1/video-import")   # an attached video is saved the same way
+        self.assertAlmostEqual(self.jobs[attached["id"]]["payload"]["end_seconds"], 0.5, delta=0.1)
+        # a range past the end of the 1 s fixture, no source, and two sources each save nothing
+        for unusable in ({"id": "job-1", "start_seconds": 5}, {"video": attachment, "start_seconds": 5}, {}, {"id": "job-1", "video": attachment}):
+            with self.subTest(arguments=unusable), self.assertRaises(ToolError):
+                await self.caller.call_tool("trim_video", unusable)
+        self.assertEqual(len(self.jobs), 3)
 
     async def test_video_create_result_opens_pending_card(self):
         result = await self.caller.call_tool("create_video_from_text", {

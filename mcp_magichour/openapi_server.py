@@ -8,7 +8,7 @@ import os
 import re
 import tempfile
 from base64 import b64encode
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any
@@ -376,10 +376,12 @@ def register_custom_tools(mcp: FastMCP) -> None:
         name="trim_video",
         title="Trim video",
         description=(
-            "Cuts a completed Magic Hour video project down to the part between start_seconds and end_seconds "
-            "and saves that part as a new video project on the connected account. The source project is not "
-            "changed. Does not generate media or spend credits."
+            "Cuts a video down to the part between start_seconds and end_seconds and saves that part as a new "
+            "video project on the connected account. The video is a completed Magic Hour video project (id) or "
+            "a video attached in ChatGPT (video, up to 20 MiB). The source is not changed. Does not generate "
+            "media or spend credits."
         ),
+        meta={"openai/fileParams": ["video"]},
         app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
         annotations=ToolAnnotations(
             title="Trim video", readOnlyHint=False,
@@ -387,11 +389,15 @@ def register_custom_tools(mcp: FastMCP) -> None:
         ),
     )
     async def trim_video(
-        id: Annotated[str, Field(description="ID of a completed video project on the connected account.")],
+        id: Annotated[str | None, Field(description="ID of a completed video project on the connected account. Use this or video.")] = None,
+        # Not `| None`: the schema stays the file object itself, as on upload_chatgpt_media.
+        video: Annotated[ChatGPTFile, Field(description="Native ChatGPT video attachment containing download_url and file_id. Use this or id.")] = None,
         start_seconds: Annotated[float, Field(ge=0, description="Where the kept part starts, in seconds.")] = 0,
         end_seconds: Annotated[float | None, Field(gt=0, description="Where the kept part ends, in seconds. Omit to keep through the end.")] = None,
     ) -> dict[str, Any]:
-        return await _trim_video(id, start_seconds, end_seconds)
+        if bool(id) == bool(video):
+            raise ToolError("Give either id, for a Magic Hour video project, or video, for a ChatGPT attachment.")
+        return await _trim_video(id, video, start_seconds, end_seconds)
 
     @mcp.resource(
         MCP_APP_VIEW_URI,
@@ -643,8 +649,12 @@ def _register_media_fetch_tool(mcp: FastMCP, media_type: ProjectType) -> None:
         )
 
 
-async def _upload_chatgpt_file(file: ChatGPTFile, media_type: ProjectType) -> dict[str, str]:
-    async def transfer() -> dict[str, str]:
+async def _upload_chatgpt_file(
+    file: ChatGPTFile, media_type: ProjectType,
+    use: Callable[[httpx.AsyncClient, httpx.AsyncClient, bytes], Awaitable[dict[str, Any]]] | None = None,
+) -> dict[str, Any]:
+    """Uploads the attachment and returns its file_path, or returns what `use(api, files, media)` makes of it instead."""
+    async def transfer() -> dict[str, Any]:
         _require_file_host(
             file.download_url, "oaiusercontent.com",
             purpose=f"ChatGPT {media_type} source", allow_subdomains=True,
@@ -704,6 +714,8 @@ async def _upload_chatgpt_file(file: ChatGPTFile, media_type: ProjectType) -> di
                     "audio": "Attach MP3, WAV, M4A, FLAC, Ogg or WebM audio matching media_type=audio.",
                 }[media_type])
 
+            if use:
+                return await use(api, files, bytes(media))
             return {"file_path": await _upload_file(api, files, media_type, extension, bytes(media))}
 
     try:
@@ -766,7 +778,7 @@ async def _frame_file_path(project_id: str, take: Callable[[Path, Path], Path]) 
             raise ToolError(f"Frame upload failed (HTTP {error.response.status_code}). Check the Magic Hour connection, then retry.") from None
 
 
-async def _trim_video(project_id: str, start: float, end: float | None) -> dict[str, Any]:
+async def _trim_video(project_id: str | None, attached: ChatGPTFile | None, start: float, end: float | None) -> dict[str, Any]:
     def make(video: Path, folder: Path) -> tuple[bytes, bytes, float]:
         part = media_tools.trim(video, folder / "part.mp4", start, end)
         seconds = media_tools.probe(part)["seconds"]
@@ -774,11 +786,8 @@ async def _trim_video(project_id: str, start: float, end: float | None) -> dict[
             raise ValueError(f"The kept part is {seconds:.2f} s long. Choose a range of at least 0.1 s.")
         return part.read_bytes(), media_tools.first_frame(part, folder / "poster.jpg").read_bytes(), seconds
 
-    async with build_api_client() as api, httpx.AsyncClient(timeout=API_TIMEOUT, follow_redirects=False) as files:
-        try:
-            part, poster, seconds = await _from_project_video(api, files, project_id, make)
-        except ValueError as error:   # a start and end that select nothing
-            raise ToolError(str(error)) from None
+    async def save(api: httpx.AsyncClient, files: httpx.AsyncClient, made: tuple[bytes, bytes, float]) -> dict[str, Any]:
+        part, poster, seconds = made
         try:
             assets = {
                 "video_file_path": await _upload_file(api, files, "video", "mp4", part),
@@ -789,8 +798,26 @@ async def _trim_video(project_id: str, start: float, end: float | None) -> dict[
         saved = await api.post("/v1/video-import", json={"end_seconds": seconds, "assets": assets})
         if saved.status_code >= 400:   # the API's own reason, e.g. a release without this route
             raise ToolError(f"Magic Hour did not save the trimmed video (HTTP {saved.status_code}): {saved.text[:300]}")
-    # "queued" starts the result card, which polls the id; an import completes within seconds.
-    return {**saved.json(), "project_type": "video", "status": "queued", "next_step": VIDEO_NEXT_STEP}
+        # "queued" starts the result card, which polls the id; an import completes within seconds.
+        return {**saved.json(), "project_type": "video", "status": "queued", "next_step": VIDEO_NEXT_STEP}
+
+    async def from_attachment(api: httpx.AsyncClient, files: httpx.AsyncClient, media: bytes) -> dict[str, Any]:
+        with tempfile.TemporaryDirectory() as folder:
+            video = Path(folder) / "video"
+            video.write_bytes(media)
+            try:
+                made = await asyncio.to_thread(make, video, Path(folder))
+            except RuntimeError:
+                raise ToolError("Could not read the attached video.") from None
+        return await save(api, files, made)
+
+    try:
+        if attached:
+            return await _upload_chatgpt_file(attached, "video", from_attachment)
+        async with build_api_client() as api, httpx.AsyncClient(timeout=API_TIMEOUT, follow_redirects=False) as files:
+            return await save(api, files, await _from_project_video(api, files, project_id, make))
+    except ValueError as error:   # a start and end that select nothing
+        raise ToolError(str(error)) from None
 
 
 async def _wait_for_project(
