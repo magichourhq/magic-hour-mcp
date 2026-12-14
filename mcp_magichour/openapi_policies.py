@@ -349,6 +349,7 @@ API_TOOL_METADATA = {
 
 # Reviewer-facing parameter copy describes selection without ranking models.
 GENERATION_PARAMETER_DESCRIPTIONS = {
+    "/v1/video-import": {("assets",): "The uploaded video and its poster image."},
     "/v1/ai-video-editor": {
         ("style",): "Instructions describing the changes to make to the source video.",
         ("references", "[]", "name"): "Reference label without @. Use @name in style.prompt to "
