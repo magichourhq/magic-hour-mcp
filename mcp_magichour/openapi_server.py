@@ -257,6 +257,8 @@ def create_mcp() -> FastMCP:
         icons=MCP_SERVER_ICONS,
         instructions=MCP_SERVER_INSTRUCTIONS,
         route_maps=[
+            # Called by trim_video; kept out of the tool list for when the spec gains this route.
+            RouteMap(pattern=r"^/v1/video-import$", mcp_type=MCPType.EXCLUDE),
             *[
                 RouteMap(methods=["POST"], pattern=f"^{re.escape(path)}$", mcp_type=MCPType.TOOL, mcp_tags={"read-operation"})
                 for path in GENERATION_ESTIMATE_PATHS
@@ -369,6 +371,27 @@ def register_custom_tools(mcp: FastMCP) -> None:
         id: Annotated[str, Field(description="ID of a completed video project on the connected account.")],
     ) -> dict[str, str]:
         return await _frame_file_path(id, media_tools.first_frame)
+
+    @mcp.tool(
+        name="trim_video",
+        title="Trim video",
+        description=(
+            "Cuts a completed Magic Hour video project down to the part between start_seconds and end_seconds "
+            "and saves that part as a new video project on the connected account. The source project is not "
+            "changed. Does not generate media or spend credits."
+        ),
+        app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
+        annotations=ToolAnnotations(
+            title="Trim video", readOnlyHint=False,
+            destructiveHint=False, idempotentHint=False, openWorldHint=False,
+        ),
+    )
+    async def trim_video(
+        id: Annotated[str, Field(description="ID of a completed video project on the connected account.")],
+        start_seconds: Annotated[float, Field(ge=0, description="Where the kept part starts, in seconds.")] = 0,
+        end_seconds: Annotated[float | None, Field(gt=0, description="Where the kept part ends, in seconds. Omit to keep through the end.")] = None,
+    ) -> dict[str, Any]:
+        return await _trim_video(id, start_seconds, end_seconds)
 
     @mcp.resource(
         MCP_APP_VIEW_URI,
@@ -707,34 +730,63 @@ async def _upload_file(api: httpx.AsyncClient, files: httpx.AsyncClient, media_t
     return item["file_path"]
 
 
+async def _from_project_video(
+    api: httpx.AsyncClient, files: httpx.AsyncClient, project_id: str, make: Callable[[Path, Path], Any],
+) -> Any:
+    """Downloads a completed video project and returns what `make(video, folder)` builds from it."""
+    project = await _read_project(api, "video", project_id)
+    urls = _project_download_urls(project)
+    if project.get("status") != "complete" or not urls:
+        raise ToolError(f"Video project {project_id} is {project.get('status')} with {len(urls)} downloads. This needs a completed video.")
+    _require_file_host(urls[0], urlparse(MCP_APP_MEDIA_ORIGIN).hostname, purpose="Magic Hour video download")
+    with tempfile.TemporaryDirectory() as folder:
+        video = Path(folder) / "video.mp4"
+        async with files.stream("GET", urls[0]) as source:
+            if source.status_code >= 400:   # not raise_for_status: its text carries the signed link
+                raise ToolError(f"Video download failed (HTTP {source.status_code}). Read the project again for a fresh link, then retry.")
+            size = 0
+            with video.open("wb") as file:
+                async for chunk in source.aiter_bytes():
+                    size += len(chunk)
+                    if size > FRAME_SOURCE_MAX_BYTES:
+                        raise ToolError("The video exceeds the 200 MiB limit for this tool.")
+                    file.write(chunk)
+        try:
+            return await asyncio.to_thread(make, video, Path(folder))
+        except RuntimeError:
+            raise ToolError(f"Could not read video project {project_id}.") from None
+
+
 async def _frame_file_path(project_id: str, take: Callable[[Path, Path], Path]) -> dict[str, str]:
     async with build_api_client() as api, httpx.AsyncClient(timeout=API_TIMEOUT, follow_redirects=False) as files:
-        project = await _read_project(api, "video", project_id)
-        urls = _project_download_urls(project)
-        if project.get("status") != "complete" or not urls:
-            raise ToolError(f"Video project {project_id} is {project.get('status')} with {len(urls)} downloads. A frame needs a completed video.")
-        _require_file_host(urls[0], urlparse(MCP_APP_MEDIA_ORIGIN).hostname, purpose="Magic Hour video download")
-        with tempfile.TemporaryDirectory() as folder:
-            video, frame = Path(folder) / "video.mp4", Path(folder) / "frame.jpg"
-            async with files.stream("GET", urls[0]) as source:
-                if source.status_code >= 400:   # not raise_for_status: its text carries the signed link
-                    raise ToolError(f"Video download failed (HTTP {source.status_code}). Read the project again for a fresh link, then retry.")
-                size = 0
-                with video.open("wb") as file:
-                    async for chunk in source.aiter_bytes():
-                        size += len(chunk)
-                        if size > FRAME_SOURCE_MAX_BYTES:
-                            raise ToolError("The video exceeds the 200 MiB limit for taking a frame.")
-                        file.write(chunk)
-            try:
-                await asyncio.to_thread(take, video, frame)
-            except RuntimeError:
-                raise ToolError(f"Could not read a frame from video project {project_id}.") from None
-            data = frame.read_bytes()
+        data = await _from_project_video(api, files, project_id, lambda video, folder: take(video, folder / "frame.jpg").read_bytes())
         try:
             return {"file_path": await _upload_file(api, files, "image", "jpg", data)}
         except httpx.HTTPStatusError as error:
             raise ToolError(f"Frame upload failed (HTTP {error.response.status_code}). Check the Magic Hour connection, then retry.") from None
+
+
+async def _trim_video(project_id: str, start: float, end: float | None) -> dict[str, Any]:
+    def make(video: Path, folder: Path) -> tuple[bytes, bytes, float]:
+        part = media_tools.trim(video, folder / "part.mp4", start, end)
+        poster = media_tools.first_frame(part, folder / "poster.jpg")
+        return part.read_bytes(), poster.read_bytes(), media_tools.probe(part)["seconds"]
+
+    async with build_api_client() as api, httpx.AsyncClient(timeout=API_TIMEOUT, follow_redirects=False) as files:
+        try:
+            part, poster, seconds = await _from_project_video(api, files, project_id, make)
+        except ValueError as error:   # a start and end that select nothing
+            raise ToolError(str(error)) from None
+        try:
+            saved = await api.post("/v1/video-import", json={"end_seconds": seconds, "assets": {
+                "video_file_path": await _upload_file(api, files, "video", "mp4", part),
+                "image_file_path": await _upload_file(api, files, "image", "jpg", poster),
+            }})
+            saved.raise_for_status()
+        except httpx.HTTPStatusError as error:
+            raise ToolError(f"Saving the trimmed video failed (HTTP {error.response.status_code}). Check the Magic Hour connection, then retry.") from None
+    # "queued" starts the result card, which polls the id; an import completes within seconds.
+    return {**saved.json(), "project_type": "video", "status": "queued", "next_step": VIDEO_NEXT_STEP}
 
 
 async def _wait_for_project(
