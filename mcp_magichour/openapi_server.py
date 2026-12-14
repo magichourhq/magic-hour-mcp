@@ -769,8 +769,10 @@ async def _frame_file_path(project_id: str, take: Callable[[Path, Path], Path]) 
 async def _trim_video(project_id: str, start: float, end: float | None) -> dict[str, Any]:
     def make(video: Path, folder: Path) -> tuple[bytes, bytes, float]:
         part = media_tools.trim(video, folder / "part.mp4", start, end)
-        poster = media_tools.first_frame(part, folder / "poster.jpg")
-        return part.read_bytes(), poster.read_bytes(), media_tools.probe(part)["seconds"]
+        seconds = media_tools.probe(part)["seconds"]
+        if seconds < 0.1:   # the shortest video the import accepts
+            raise ValueError(f"The kept part is {seconds:.2f} s long. Choose a range of at least 0.1 s.")
+        return part.read_bytes(), media_tools.first_frame(part, folder / "poster.jpg").read_bytes(), seconds
 
     async with build_api_client() as api, httpx.AsyncClient(timeout=API_TIMEOUT, follow_redirects=False) as files:
         try:
@@ -778,13 +780,15 @@ async def _trim_video(project_id: str, start: float, end: float | None) -> dict[
         except ValueError as error:   # a start and end that select nothing
             raise ToolError(str(error)) from None
         try:
-            saved = await api.post("/v1/video-import", json={"end_seconds": seconds, "assets": {
+            assets = {
                 "video_file_path": await _upload_file(api, files, "video", "mp4", part),
                 "image_file_path": await _upload_file(api, files, "image", "jpg", poster),
-            }})
-            saved.raise_for_status()
+            }
         except httpx.HTTPStatusError as error:
-            raise ToolError(f"Saving the trimmed video failed (HTTP {error.response.status_code}). Check the Magic Hour connection, then retry.") from None
+            raise ToolError(f"Trimmed video upload failed (HTTP {error.response.status_code}). Check the Magic Hour connection, then retry.") from None
+        saved = await api.post("/v1/video-import", json={"end_seconds": seconds, "assets": assets})
+        if saved.status_code >= 400:   # the API's own reason, e.g. a release without this route
+            raise ToolError(f"Magic Hour did not save the trimmed video (HTTP {saved.status_code}): {saved.text[:300]}")
     # "queued" starts the result card, which polls the id; an import completes within seconds.
     return {**saved.json(), "project_type": "video", "status": "queued", "next_step": VIDEO_NEXT_STEP}
 
