@@ -98,6 +98,9 @@ def first_frame(video: Path, out: Path) -> Path:
 def trim(source: Path, out: Path, start: float = 0.0, end: float | None = None) -> Path:
     """The part of a video or sound file from `start` to `end` seconds, cut frame-exact (re-encoded), sound kept."""
     length = probe(source)["seconds"]
+    if not length:   # no length in the header, as in a browser recording: play the file through for it
+        times = re.findall(r"time=(\d+):(\d+):(\d+\.?\d*)", _ffmpeg(["-i", str(source), "-f", "null", "-"], capture=True))
+        length = sum(float(part) * unit for part, unit in zip(times[-1], (3600, 60, 1))) if times else 0.0
     end = length if end is None or end > length else end
     if not 0 <= start < end:
         raise ValueError(f"start {start} and end {end} do not give a part of the {length:.1f} s file")

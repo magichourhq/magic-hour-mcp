@@ -29,6 +29,13 @@ class FrameTests(unittest.TestCase):
         self.assertEqual((got["width"], got["height"], got["way"]), (480, 854, "fill"))
         self.assertEqual((m.probe(self.dir / "r.mp4")["width"], m.probe(self.dir / "r.mp4")["height"]), (480, 854))
 
+    def test_a_recording_with_no_length_in_its_header_is_trimmed(self):
+        recording = self.dir / "recording.webm"   # written to a pipe, so the header holds no length, as in a browser recording
+        with recording.open("wb") as out:
+            subprocess.check_call([m.ffmpeg_exe(), "-v", "error", "-f", "lavfi", "-i", "testsrc=s=320x240:d=2", "-f", "webm", "-"], stdout=out)
+        self.assertEqual(m.probe(recording)["seconds"], 0)
+        self.assertAlmostEqual(m.probe(m.trim(recording, self.dir / "part.mp4", 0.5))["seconds"], 1.5, delta=0.15)
+
     def test_probe_reports_a_turned_phone_video_as_shown(self):
         phone = self.dir / "phone.mp4"   # stored 640x360 with a rotation flag, as a phone stores a portrait video
         subprocess.check_call([m.ffmpeg_exe(), "-v", "error", "-y", "-display_rotation", "90", "-i", str(self.clip("l.mp4", "640x360", 1)), "-c", "copy", str(phone)])
