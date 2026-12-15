@@ -220,6 +220,61 @@ def add_sound(video: Path, sound: Path, out: Path, keep_own: bool = True, volume
     return out
 
 
+TEXT_PLACES = {"top": 0.15, "middle": 0.5, "bottom": 0.80}     # where the middle of the text is, as a share of the height
+TEXT_SIZES = {"small": 0.032, "normal": 0.052, "large": 0.075}   # letter height, as a share of the short side
+TEXT_FONT = Path(__file__).with_name("fonts") / "ArchivoBlack-Regular.ttf"   # open licence beside it; Latin letters only
+
+
+def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: float) -> Path:
+    """`text` on a clear picture of `size`: white letters with a black outline, centred, wrapped to the width."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    width, height = size
+    points = round(min(width, height) * share)
+    font = ImageFont.truetype(str(TEXT_FONT), points)
+    blank = bytes(font.getmask("\U0010ffff"))   # what the font draws for a letter it does not have
+    missing = sorted(c for c in set(text) if not c.isspace() and bytes(font.getmask(c)) == blank)
+    if missing:
+        raise ValueError(f"The text font has no letter for: {' '.join(missing)}. It draws Latin letters, digits and common signs.")
+    image = Image.new("RGBA", size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    lines = []
+    for given in text.split("\n"):
+        current = ""
+        for word in given.split():
+            if current and draw.textlength(f"{current} {word}", font=font) > width * 0.84:
+                lines.append(current)
+                current = word
+            else:
+                current = f"{current} {word}".strip()
+        lines.append(current)
+    line_height = round(points * 1.3)
+    top = round(height * at) - line_height * len(lines) // 2
+    top = max(round(points * 0.5), min(top, height - line_height * len(lines) - round(points * 0.5)))   # the text stays inside the frame
+    for i, line in enumerate(lines):
+        draw.text(((width - draw.textlength(line, font=font)) / 2, top + i * line_height), line, font=font, fill="white",
+                  stroke_width=max(2, round(points * 0.09)), stroke_fill="black")
+    image.save(out)
+    return out
+
+
+def add_text(video: Path, texts: list[dict], out: Path) -> Path:
+    """Exact words drawn on a video. texts: [{text, place (TEXT_PLACES), size (TEXT_SIZES), start_seconds, end_seconds
+    (None: to the end)}]. Keeps the sound."""
+    info = probe(video)
+    if not info["width"]:
+        raise ValueError("This file has no picture.")
+    inputs, chain = ["-i", str(video)], []
+    for i, t in enumerate(texts):
+        png = _text_png(t["text"], (info["width"], info["height"]), out.with_name(f"text{i}.png"), TEXT_PLACES[t["place"]], TEXT_SIZES[t["size"]])
+        inputs += ["-loop", "1", "-i", str(png)]   # looped, with shortest=1: a single frame is dropped when the video starts a moment after 0 s
+        end = t["end_seconds"] if t["end_seconds"] is not None else 1e9
+        chain.append(f"[{f'v{i - 1}' if i else '0:v'}][{i + 1}:v]overlay=shortest=1:enable='between(t,{t['start_seconds']:.2f},{end:.2f})'[v{i}]")
+    chain.append(f"[v{len(texts) - 1}]scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p[v]")   # x264 needs even sides
+    _ffmpeg([*inputs, "-filter_complex", ";".join(chain), "-map", "[v]", "-map", "0:a?", "-c:v", "libx264", "-crf", "18", "-c:a", "aac", str(out)])
+    return out
+
+
 MIX_MAX_SECONDS = 600   # the longest mix (a mix padded to seconds=1e6 wrote a 63 GB file)
 
 

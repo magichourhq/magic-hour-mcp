@@ -36,6 +36,17 @@ class FrameTests(unittest.TestCase):
         self.assertEqual(m.probe(recording)["seconds"], 0)
         self.assertAlmostEqual(m.probe(m.trim(recording, self.dir / "part.mp4", 0.5))["seconds"], 1.5, delta=0.15)
 
+    def test_text_is_drawn_while_it_is_on_screen_and_a_letter_the_font_lacks_is_refused(self):
+        def whitest(seconds):   # of a frame of the result; the source is plain blue, the letters are white
+            return max(subprocess.check_output([m.ffmpeg_exe(), "-v", "error", "-ss", str(seconds), "-i", str(out), "-frames:v", "1",
+                                                "-vf", "format=gray", "-f", "rawvideo", "-"]))
+        subprocess.check_call([m.ffmpeg_exe(), "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=640x360:d=2", str(self.dir / "t.mp4")])
+        out = m.add_text(self.dir / "t.mp4", [{"text": "Café — 50% off", "place": "bottom", "size": "large", "start_seconds": 1, "end_seconds": None}], self.dir / "worded.mp4")
+        self.assertLess(whitest(0.5), 100)
+        self.assertGreater(whitest(1.5), 200)
+        with self.assertRaisesRegex(ValueError, "no letter for: 你"):
+            m.add_text(self.dir / "t.mp4", [{"text": "你", "place": "top", "size": "normal", "start_seconds": 0, "end_seconds": None}], self.dir / "no.mp4")
+
     def test_probe_reports_a_turned_phone_video_as_shown(self):
         phone = self.dir / "phone.mp4"   # stored 640x360 with a rotation flag, as a phone stores a portrait video
         subprocess.check_call([m.ffmpeg_exe(), "-v", "error", "-y", "-display_rotation", "90", "-i", str(self.clip("l.mp4", "640x360", 1)), "-c", "copy", str(phone)])
