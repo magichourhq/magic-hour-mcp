@@ -883,7 +883,7 @@ async def _frame_file_path(project_id: str, take: Callable[[Path, Path], Path]) 
             raise ToolError(f"Frame upload failed (HTTP {error.response.status_code}). Check the Magic Hour connection, then retry.") from None
 
 
-class VideoText(BaseModel):
+class VideoText(BaseModel, extra="forbid"):
     text: str = Field(min_length=1, max_length=500, description="The words, drawn as written. Long lines wrap; a line break starts a new line.")
     place: Literal["top", "middle", "bottom"] = "bottom"
     size: Literal["small", "normal", "large"] = "normal"

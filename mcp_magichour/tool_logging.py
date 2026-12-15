@@ -19,6 +19,7 @@ _SECRET_KEYS = {
     "password",
     "prompt",
     "secret",
+    "text",
     "token",
 }
 

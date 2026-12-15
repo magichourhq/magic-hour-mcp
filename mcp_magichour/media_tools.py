@@ -249,6 +249,8 @@ def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: flo
                 current = f"{current} {word}".strip()
         lines.append(current)
     line_height = round(points * 1.3)
+    if line_height * len(lines) > height - points or max(draw.textlength(line, font=font) for line in lines) > width * 0.96:
+        raise ValueError("A text does not fit in the picture. Use fewer words or a smaller size, or split it into several texts.")
     top = round(height * at) - line_height * len(lines) // 2
     top = max(round(points * 0.5), min(top, height - line_height * len(lines) - round(points * 0.5)))   # the text stays inside the frame
     for i, line in enumerate(lines):
@@ -264,14 +266,20 @@ def add_text(video: Path, texts: list[dict], out: Path) -> Path:
     info = probe(video)
     if not info["width"]:
         raise ValueError("This file has no picture.")
-    inputs, chain = ["-i", str(video)], []
+    inputs, chain, spans = ["-i", str(video)], [], []
     for i, t in enumerate(texts):
+        start, end = t["start_seconds"], t["end_seconds"] if t["end_seconds"] is not None else 1e9
+        if start >= end or (info["seconds"] and start >= info["seconds"]):
+            raise ValueError(f"A text from {start} s is never on screen: it must start before it ends and before the {info['seconds']} s video ends.")
+        if any(place == t["place"] and start < b and a < end for place, a, b in spans):
+            raise ValueError(f"Two texts are at the {t['place']} at the same time. Give them different places or times.")
+        spans.append((t["place"], start, end))
         png = _text_png(t["text"], (info["width"], info["height"]), out.with_name(f"text{i}.png"), TEXT_PLACES[t["place"]], TEXT_SIZES[t["size"]])
-        inputs += ["-loop", "1", "-i", str(png)]   # looped, with shortest=1: a single frame is dropped when the video starts a moment after 0 s
-        end = t["end_seconds"] if t["end_seconds"] is not None else 1e9
-        chain.append(f"[{f'v{i - 1}' if i else '0:v'}][{i + 1}:v]overlay=shortest=1:enable='between(t,{t['start_seconds']:.2f},{end:.2f})'[v{i}]")
+        # looped, with shortest=1: a single frame is dropped when the video starts a moment after 0 s. 1 fps: 20 texts took 43 s at 25
+        inputs += ["-loop", "1", "-framerate", "1", "-i", str(png)]
+        chain.append(f"[{f'v{i - 1}' if i else '0:v'}][{i + 1}:v]overlay=shortest=1:enable='gte(t,{start:.2f})*lt(t,{end:.2f})'[v{i}]")
     chain.append(f"[v{len(texts) - 1}]scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p[v]")   # x264 needs even sides
-    _ffmpeg([*inputs, "-filter_complex", ";".join(chain), "-map", "[v]", "-map", "0:a?", "-c:v", "libx264", "-crf", "18", "-c:a", "aac", str(out)])
+    _ffmpeg([*inputs, "-filter_complex", ";".join(chain), "-map", "[v]", "-map", "0:a:0?", "-c:v", "libx264", "-crf", "18", "-c:a", "aac", str(out)])
     return out
 
 
