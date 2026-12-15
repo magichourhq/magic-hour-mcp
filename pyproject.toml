@@ -14,6 +14,8 @@ dependencies = [
     "uvicorn>=0.35.0",
     # ships an ffmpeg binary for joins, trims and frames; the hosted server has none on its PATH
     "imageio-ffmpeg>=0.5",
+    # draws text for the video text tool, with the font in mcp_magichour/fonts
+    "pillow>=10.0",
 ]
 
 [build-system]
@@ -24,7 +26,7 @@ build-backend = "setuptools.build_meta"
 include = ["mcp_magichour*"]
 
 [tool.setuptools.package-data]
-mcp_magichour = ["openapi.json", "favicon.ico", "logo.png", "static/project-result/index.html", "static/project-result/assets/*"]
+mcp_magichour = ["openapi.json", "fonts/*", "favicon.ico", "logo.png", "static/project-result/index.html", "static/project-result/assets/*"]
 
 [tool.vercel.scripts]
 build = "npm --prefix web ci && npm --prefix web run build"
