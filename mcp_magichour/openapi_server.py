@@ -32,7 +32,7 @@ from mcp.types import (
     TextContent,
     ToolAnnotations,
 )
-from pydantic import Field
+from pydantic import BaseModel, Field
 from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
@@ -354,7 +354,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         ),
     )
     async def get_last_frame(
-        id: Annotated[str, Field(description="ID of a completed video project on the connected account.")],
+        id: Annotated[str, Field(min_length=1, description="ID of a completed video project on the connected account.")],
     ) -> dict[str, str]:
         return await _frame_file_path(id, media_tools.last_frame)
 
@@ -373,7 +373,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         ),
     )
     async def get_first_frame(
-        id: Annotated[str, Field(description="ID of a completed video project on the connected account.")],
+        id: Annotated[str, Field(min_length=1, description="ID of a completed video project on the connected account.")],
     ) -> dict[str, str]:
         return await _frame_file_path(id, media_tools.first_frame)
 
@@ -442,11 +442,34 @@ def register_custom_tools(mcp: FastMCP) -> None:
         ),
     )
     async def join_videos(
-        ids: Annotated[list[str], Field(min_length=2, max_length=10, description=(
+        ids: Annotated[list[Annotated[str, Field(min_length=1)]], Field(min_length=2, max_length=10, description=(
             "IDs of completed video projects on the connected account, in playing order. Up to 200 MiB in all."
         ))],
     ) -> dict[str, Any]:
         return await _edit_video(ids, None, media_tools.join)
+
+    @mcp.tool(
+        name="add_text_to_video",
+        title="Add text to video",
+        description=(
+            "Draws exact words on a video, white letters with a black outline, always spelled as given: a title, "
+            "a caption, a price, a name. Saves the result as a new video project on the connected account. The "
+            "video is a completed Magic Hour video project (id) or a video attached in ChatGPT (video, up to "
+            "20 MiB). The source is not changed. Does not generate media or spend credits."
+        ),
+        meta={"openai/fileParams": ["video"]},
+        app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
+        annotations=ToolAnnotations(
+            title="Add text to video", readOnlyHint=False,
+            destructiveHint=False, idempotentHint=False, openWorldHint=False,
+        ),
+    )
+    async def add_text_to_video(
+        texts: Annotated[list[VideoText], Field(min_length=1, max_length=20, description="The texts to draw.")],
+        id: VideoProjectId = None,
+        video: AttachedVideo = None,
+    ) -> dict[str, Any]:
+        return await _edit_video(id, video, lambda source, out: media_tools.add_text(source, [t.model_dump() for t in texts], out))
 
     @mcp.tool(
         name="add_sound_to_video",
@@ -858,6 +881,14 @@ async def _frame_file_path(project_id: str, take: Callable[[Path, Path], Path]) 
             return {"file_path": await _upload_file(api, files, "image", "jpg", data)}
         except httpx.HTTPStatusError as error:
             raise ToolError(f"Frame upload failed (HTTP {error.response.status_code}). Check the Magic Hour connection, then retry.") from None
+
+
+class VideoText(BaseModel, extra="forbid"):
+    text: str = Field(min_length=1, max_length=500, description="The words, drawn as written. Long lines wrap; a line break starts a new line.")
+    place: Literal["top", "middle", "bottom"] = "bottom"
+    size: Literal["small", "normal", "large"] = "normal"
+    start_seconds: float = Field(0, ge=0, description="When the text appears.")
+    end_seconds: float | None = Field(None, gt=0, description="When the text goes. Omit to keep it to the end.")
 
 
 VideoProjectId = Annotated[str | None, Field(description="ID of a completed video project on the connected account. Use this or video.")]
