@@ -212,10 +212,11 @@ def add_sound(video: Path, sound: Path, out: Path, keep_own: bool = True, volume
     if not info["width"]:
         raise ValueError("This file has no picture.")
     new = f"[1:a]aresample=48000,aformat=channel_layouts=stereo,volume={volume:.3f},apad"
-    if keep_own and info["audio"]:   # alimiter: two full-level sounds summed would clip
-        new += "[new];[0:a]aresample=48000,aformat=channel_layouts=stereo[own];[own][new]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.89:level=0"
-    _ffmpeg(["-i", str(video), "-i", str(sound), "-filter_complex", f"{new}[a]", "-map", "0:v:0", "-map", "[a]",
-             "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-t", f"{info['seconds']:.3f}", str(out)])
+    if keep_own and info["audio"]:   # first_pts=0 and apad: own sound that starts late or ends early does not move or cut the new one
+        new += "[new];[0:a]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,apad[own];[own][new]amix=inputs=2:normalize=0"
+    # alimiter: sounds summed, or one raised by `volume`, would clip. -shortest: both sounds are endless, so the picture sets the length
+    _ffmpeg(["-i", str(video), "-i", str(sound), "-filter_complex", f"{new},alimiter=limit=0.89:level=0[a]", "-map", "0:v:0", "-map", "[a]",
+             "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", str(out)])
     return out
 
 
