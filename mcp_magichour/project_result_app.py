@@ -6,6 +6,7 @@ from pathlib import Path
 import mcp.types as mt
 from fastmcp import FastMCP
 
+from .mcp_compat import SDK_V2, CallNext, wrap_tool_calls
 from .openapi_policies import MCP_APP_VIEW_URI, PROJECT_WAIT_TOOL_BY_ASSET
 
 UI_READ_ORIGIN = "magic-hour/ui-read"
@@ -36,23 +37,22 @@ MCP_APP_VIEW_CSP = (
 
 
 def install_ui_read_origin(mcp: FastMCP) -> None:
-    handler = mcp._mcp_server.request_handlers[mt.CallToolRequest]
-
-    async def handle(request: mt.CallToolRequest) -> mt.ServerResult:
-        response = await handler(request)
-        meta = request.params.meta.model_dump() if request.params.meta else {}
+    async def handle(params: mt.CallToolRequestParams, call_next: CallNext):
+        response = await call_next()
+        meta = dict(params.meta or {})
         origin = meta.get(UI_READ_ORIGIN)
         if (
-            request.params.name in {*PROJECT_WAIT_TOOL_BY_ASSET.values(), "create_credit_checkout", "get_account_info", "upload_chatgpt_media"}
+            params.name in {*PROJECT_WAIT_TOOL_BY_ASSET.values(), "create_credit_checkout", "get_account_info", "upload_chatgpt_media"}
             and isinstance(origin, str)
             and re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", origin)
-            and isinstance(response.root, mt.CallToolResult)
+            and isinstance(response, mt.CallToolResult)
         ):
             # Hosts may also broadcast this response; the originating widget applies it directly.
-            response.root.structuredContent = {**(response.root.structuredContent or {}), UI_READ_ORIGIN: origin}
+            field = "structured_content" if SDK_V2 else "structuredContent"
+            setattr(response, field, {**(getattr(response, field) or {}), UI_READ_ORIGIN: origin})
         return response
 
-    mcp._mcp_server.request_handlers[mt.CallToolRequest] = handle
+    wrap_tool_calls(mcp, handle)
 
 
 def read_mcp_app_html() -> str:

@@ -8,9 +8,9 @@ import mcp.types as mt
 from fastmcp import FastMCP
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools.base import ToolResult
-from mcp.shared.exceptions import McpError
 
 from .chatgpt_media import attachment_fields, is_openai_request, with_curated_voices
+from .mcp_compat import HTTP_STATUS_ERRORS, CallNext, invalid_params, wrap_tool_calls
 from .openapi_policies import IMAGE_DEFAULT_MODELS, sorted_resolutions
 
 
@@ -31,7 +31,7 @@ class APIErrorRecoveryMiddleware(Middleware):
         except Exception as error:
             cause = error
             while cause is not None:
-                if isinstance(cause, httpx.HTTPStatusError):
+                if isinstance(cause, HTTP_STATUS_ERRORS):
                     request = cause.request
                     if (
                         request.url.copy_with(path="/", query=None, fragment=None) == self.api_origin
@@ -218,12 +218,10 @@ def _has_local_asset_path(value: object) -> bool:
 
 
 def install_structured_tool_errors(mcp: FastMCP, tool_name_replacements: dict[str, str] | None = None) -> None:
-    handler = mcp._mcp_server.request_handlers[mt.CallToolRequest]
-
-    async def handle(request: mt.CallToolRequest) -> mt.ServerResult:
-        tool = await mcp.get_tool(request.params.name)
+    async def handle(params: mt.CallToolRequestParams, call_next: CallNext):
+        tool = await mcp.get_tool(params.name)
         if tool is None:
-            message = f"Unknown tool: {request.params.name!r}"
+            message = f"Unknown tool: {params.name!r}"
             data: dict[str, object] = {
                 "type": "unknown_tool",
                 "next_action": (
@@ -231,7 +229,7 @@ def install_structured_tool_errors(mcp: FastMCP, tool_name_replacements: dict[st
                     "Do not invent an alias or retry the obsolete name."
                 ),
             }
-            replacement = (tool_name_replacements or {}).get(request.params.name)
+            replacement = (tool_name_replacements or {}).get(params.name)
             if replacement and await mcp.get_tool(replacement) is not None:
                 data["current_tool"] = replacement
                 data["next_action"] = (
@@ -241,22 +239,22 @@ def install_structured_tool_errors(mcp: FastMCP, tool_name_replacements: dict[st
                 )
                 # Some clients expose only the error message to the agent.
                 message += f". Current tool: {replacement!r}. {data['next_action']}"
-            raise _invalid_params(
+            raise invalid_params(
                 message,
                 data,
             )
 
         # OpenAPI-generated schemas omit additionalProperties; an unknown arg on a
         # parameterless GET would otherwise be sent upstream as a request body.
-        schema = {"additionalProperties": False, **with_curated_voices(tool, request.params).parameters}
-        if request.params.arguments:
-            request.params.arguments = _parse_stringified_attachments(
-                request.params.name, request.params.arguments
+        schema = {"additionalProperties": False, **with_curated_voices(tool, params).parameters}
+        if params.arguments:
+            params.arguments = _parse_stringified_attachments(
+                params.name, params.arguments
             )
         try:
-            jsonschema.validate(request.params.arguments or {}, schema)
+            jsonschema.validate(params.arguments or {}, schema)
         except jsonschema.ValidationError as error:
-            file_fields = attachment_fields(request.params.name)
+            file_fields = attachment_fields(params.name)
             detail_error = error
             if file_fields and error.validator == "anyOf":
                 # Preserve the missing-assets error for clients still using file paths.
@@ -266,11 +264,11 @@ def install_structured_tool_errors(mcp: FastMCP, tool_name_replacements: dict[st
                     error,
                 )
             detail, data = _validation_detail(detail_error)
-            if request.params.name in {"upload_chatgpt_image", "upload_chatgpt_media"}:
+            if params.name in {"upload_chatgpt_image", "upload_chatgpt_media"}:
                 field = file_fields[0]
-                args = request.params.arguments or {}
+                args = params.arguments or {}
                 media_type = "image" if field == "image" else args.get("media_type")
-                meta = request.params.meta.model_dump() if request.params.meta else {}
+                meta = dict(params.meta or {})
                 # A file ID cannot be downloaded server-side. Let the user select the
                 # attachment in ChatGPT, which can issue a fresh signed URL.
                 if (
@@ -280,15 +278,15 @@ def install_structured_tool_errors(mcp: FastMCP, tool_name_replacements: dict[st
                     and isinstance(error.instance.get("file_id"), str) and error.instance["file_id"]
                     and media_type in ("image", "video", "audio")
                 ):
-                    return mt.ServerResult(mt.CallToolResult(
+                    return mt.CallToolResult(
                         content=[mt.TextContent(type="text", text=(
                             "No file uploaded yet. Ask the user to choose the file in the card or "
                             "reattach it in chat. Keep the requested settings and wait for a file_path."
                         ))],
                         structuredContent={"status": "attachment_required", "media_type": media_type},
-                    ))
-                raise _invalid_params(
-                    f"Invalid attachment input for {request.params.name!r}: {detail} "
+                    )
+                raise invalid_params(
+                    f"Invalid attachment input for {params.name!r}: {detail} "
                     f"Pass the native attachment in {field!r}; direct MCP callers need a file object "
                     "with download_url and file_id "
                     "(optional mime_type and file_name), not a bare file ID, filename or local path. "
@@ -307,13 +305,13 @@ def install_structured_tool_errors(mcp: FastMCP, tool_name_replacements: dict[st
                 )
                 data["next_action"] = next_action
                 detail = f"{detail} {next_action}"
-            raise _invalid_params(
-                f"Invalid arguments for tool {request.params.name!r}: {detail}", data
+            raise invalid_params(
+                f"Invalid arguments for tool {params.name!r}: {detail}", data
             ) from None
 
-        return await handler(request)
+        return await call_next()
 
-    mcp._mcp_server.request_handlers[mt.CallToolRequest] = handle
+    wrap_tool_calls(mcp, handle)
 
 
 def _parse_stringified_attachments(tool_name: str, arguments: dict[str, object]) -> dict[str, object]:
@@ -411,7 +409,3 @@ def _validation_detail(error: jsonschema.ValidationError) -> tuple[str, dict[str
         "expected": expected,
         "next_action": next_action,
     }
-
-
-def _invalid_params(message: str, data: dict[str, object] | None = None) -> McpError:
-    return McpError(mt.ErrorData(code=mt.INVALID_PARAMS, message=message, data=data))
