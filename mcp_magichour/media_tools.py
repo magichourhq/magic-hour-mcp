@@ -205,6 +205,20 @@ def join_audio(files: list[Path], out: Path) -> Path:
     return out
 
 
+def add_sound(video: Path, sound: Path, out: Path, keep_own: bool = True, volume: float = 1.0) -> Path:
+    """`sound` laid on a video from its start, at `volume` (1 = as it is). The picture is copied as it is; the sound is
+    cut, or followed by silence, to the video's length. keep_own: the video's own sound stays, mixed with the new one."""
+    info = probe(video)
+    if not info["width"]:
+        raise ValueError("This file has no picture.")
+    new = f"[1:a]aresample=48000,aformat=channel_layouts=stereo,volume={volume:.3f},apad"
+    if keep_own and info["audio"]:   # alimiter: two full-level sounds summed would clip
+        new += "[new];[0:a]aresample=48000,aformat=channel_layouts=stereo[own];[own][new]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.89:level=0"
+    _ffmpeg(["-i", str(video), "-i", str(sound), "-filter_complex", f"{new}[a]", "-map", "0:v:0", "-map", "[a]",
+             "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-t", f"{info['seconds']:.3f}", str(out)])
+    return out
+
+
 MIX_MAX_SECONDS = 600   # the longest mix (a mix padded to seconds=1e6 wrote a 63 GB file)
 
 

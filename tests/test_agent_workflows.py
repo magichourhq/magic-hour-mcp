@@ -77,7 +77,7 @@ class AgentWorkflowTests(unittest.IsolatedAsyncioTestCase):
                 if path == "/v1/ai-ugc-ad":
                     result["estimated_frame_cost"] = 1
                 return httpx.Response(200, json=result)
-            if path.startswith("/v1/video-projects/"):
+            if path.startswith(("/v1/video-projects/", "/v1/audio-projects/")):
                 if self.poll_error_once:
                     self.poll_error_once = False
                     return httpx.Response(503, json={"message": "Synthetic temporary outage"})
@@ -167,7 +167,7 @@ class AgentWorkflowTests(unittest.IsolatedAsyncioTestCase):
                 await self.caller.call_tool("trim_video", unusable)
         self.assertEqual(len(self.jobs), 3)
 
-    async def test_reframed_and_joined_videos_are_saved_as_new_projects(self):
+    async def test_reframed_joined_and_scored_videos_are_saved_as_new_projects(self):
         self.upload_host = "videos.magichour.ai"
         self.jobs["job-1"] = {"path": "/v1/image-to-video", "payload": {}, "polls": 1}
         result = data(await self.caller.call_tool("reframe_video", {"id": "job-1", "aspect_ratio": "9:16", "fit": "crop"}))
@@ -178,6 +178,9 @@ class AgentWorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((info["width"], info["height"]), (36, 64))   # the 64x64 fixture, now 9:16
         joined = data(await self.caller.call_tool("join_videos", {"ids": ["job-1", "job-1"]}))
         self.assertAlmostEqual(self.jobs[joined["id"]]["payload"]["end_seconds"], 2.0, delta=0.2)   # the 1 s fixture, twice
+        scored = data(await self.caller.call_tool("add_sound_to_video", {"id": "job-1", "audio_id": "job-1"}))
+        self.assertIn(("GET", "https://api.example.test/v1/audio-projects/job-1"), self.requests)   # the sound is read as an audio project
+        self.assertAlmostEqual(self.jobs[scored["id"]]["payload"]["end_seconds"], 1.0, delta=0.1)   # the video's length
 
     async def test_video_create_result_opens_pending_card(self):
         result = await self.caller.call_tool("create_video_from_text", {

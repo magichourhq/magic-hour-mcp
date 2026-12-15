@@ -448,6 +448,33 @@ def register_custom_tools(mcp: FastMCP) -> None:
     ) -> dict[str, Any]:
         return await _edit_video(ids, None, media_tools.join)
 
+    @mcp.tool(
+        name="add_sound_to_video",
+        title="Add sound to video",
+        description=(
+            "Lays the sound of a completed Magic Hour audio project (music, a voice) on a completed video project, "
+            "from the start of the video, and saves the result as a new video project on the connected account. "
+            "The picture is kept exactly; the sound is cut, or followed by silence, to fit the video's length. "
+            "The sources are not changed. Does not generate media or spend credits."
+        ),
+        app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
+        annotations=ToolAnnotations(
+            title="Add sound to video", readOnlyHint=False,
+            destructiveHint=False, idempotentHint=False, openWorldHint=False,
+        ),
+    )
+    async def add_sound_to_video(
+        id: Annotated[str, Field(description="ID of a completed video project on the connected account.")],
+        audio_id: Annotated[str, Field(description="ID of a completed audio project on the connected account.")],
+        original_sound: Annotated[Literal["keep", "replace"], Field(description=(
+            "keep mixes the new sound with the video's own; replace removes the video's own sound."
+        ))] = "keep",
+        volume: Annotated[float, Field(gt=0, le=4, description="Level of the new sound; 1 is as it is, about 0.25 for music under speech.")] = 1,
+    ) -> dict[str, Any]:
+        return await _edit_video(
+            [id], None, lambda sources, out: media_tools.add_sound(sources[0], sources[1], out, original_sound == "keep", volume), audio_id,
+        )
+
     @mcp.resource(
         MCP_APP_VIEW_URI,
         name="Magic Hour project result",
@@ -794,18 +821,20 @@ async def _upload_file(api: httpx.AsyncClient, files: httpx.AsyncClient, media_t
 
 async def _from_project_video(
     api: httpx.AsyncClient, files: httpx.AsyncClient, project_id: str | list[str], make: Callable[[Any, Path], Any],
+    audio_id: str | None = None,
 ) -> Any:
     """Downloads completed video projects and returns what `make(video, folder)` builds from them.
-    `video` is one file for one id, and a list of files, in order, for a list of ids."""
+    `video` is one file for one id, and a list of files, in order, for a list of ids. The sound file of
+    audio project `audio_id` is added at the end of the list."""
     ids = [project_id] if isinstance(project_id, str) else project_id
     with tempfile.TemporaryDirectory() as folder:
         videos, size = [], 0   # the size limit is for all the videos together
-        for one in ids:
-            project = await _read_project(api, "video", one)
+        for kind, one in [("video", one) for one in ids] + ([("audio", audio_id)] if audio_id else []):
+            project = await _read_project(api, kind, one)
             urls = _project_download_urls(project)
             if project.get("status") != "complete" or not urls:
-                raise ToolError(f"Video project {one} is {project.get('status')} with {len(urls)} downloads. This needs a completed video.")
-            _require_file_host(urls[0], urlparse(MCP_APP_MEDIA_ORIGIN).hostname, purpose="Magic Hour video download")
+                raise ToolError(f"{kind.title()} project {one} is {project.get('status')} with {len(urls)} downloads. This needs a completed {kind}.")
+            _require_file_host(urls[0], urlparse(MCP_APP_MEDIA_ORIGIN).hostname, purpose=f"Magic Hour {kind} download")
             videos.append(Path(folder) / f"video{len(videos)}.mp4")
             async with files.stream("GET", urls[0]) as source:
                 if source.status_code >= 400:   # not raise_for_status: its text carries the signed link
@@ -817,9 +846,9 @@ async def _from_project_video(
                             raise ToolError("The source video exceeds the 200 MiB limit for this tool, which covers all sources together.")
                         file.write(chunk)
         try:
-            return await asyncio.to_thread(make, videos if ids is project_id else videos[0], Path(folder))
+            return await asyncio.to_thread(make, videos if isinstance(project_id, list) else videos[0], Path(folder))
         except RuntimeError:
-            raise ToolError(f"Could not read video project {' or '.join(ids)}.") from None
+            raise ToolError(f"Could not read project {' or '.join([*ids, *filter(None, [audio_id])])}.") from None
 
 
 async def _frame_file_path(project_id: str, take: Callable[[Path, Path], Path]) -> dict[str, str]:
@@ -836,9 +865,10 @@ VideoProjectId = Annotated[str | None, Field(description="ID of a completed vide
 AttachedVideo = Annotated[ChatGPTFile, Field(description="Native ChatGPT video attachment containing download_url and file_id. Use this or id.")]
 
 
-async def _edit_video(project_id: str | list[str] | None, attached: ChatGPTFile | None, edit: Callable[[Any, Path], Any]) -> dict[str, Any]:
+async def _edit_video(project_id: str | list[str] | None, attached: ChatGPTFile | None, edit: Callable[[Any, Path], Any],
+                      audio_id: str | None = None) -> dict[str, Any]:
     """Saves what `edit(source, out)` writes, from a video project or an attachment, as a new video project.
-    A list of project ids gives `edit` a list of files."""
+    A list of project ids gives `edit` a list of files, with the sound file of audio project `audio_id` last."""
     if bool(project_id) == bool(attached):
         raise ToolError("Give either id, for a Magic Hour video project, or video, for a ChatGPT attachment.")
 
@@ -880,7 +910,7 @@ async def _edit_video(project_id: str | list[str] | None, attached: ChatGPTFile 
         if attached:
             return await _upload_chatgpt_file(attached, "video", from_attachment)
         async with build_api_client() as api, httpx.AsyncClient(timeout=API_TIMEOUT, follow_redirects=False) as files:
-            return await save(api, files, await _from_project_video(api, files, project_id, make))
+            return await save(api, files, await _from_project_video(api, files, project_id, make, audio_id))
     except ValueError as error:   # a start and end that select nothing
         raise ToolError(str(error)) from None
 
