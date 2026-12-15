@@ -122,7 +122,7 @@ def attachment_fields(tool_name: str) -> list[str]:
         return ["image"]
     if tool_name == "upload_chatgpt_media":
         return ["file"]
-    if tool_name == "trim_video":
+    if tool_name in {"trim_video", "reframe_video"}:
         return ["video"]
     names = [name for tools in ASSET_FIELDS.values() for name in tools.get(tool_name, {})]
     if reference := REFERENCE_GROUPS.get(tool_name):

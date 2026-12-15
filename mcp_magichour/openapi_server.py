@@ -11,7 +11,7 @@ from base64 import b64encode
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from urllib.parse import quote, urlparse
 
 import httpx
@@ -257,7 +257,7 @@ def create_mcp() -> FastMCP:
         icons=MCP_SERVER_ICONS,
         instructions=MCP_SERVER_INSTRUCTIONS,
         route_maps=[
-            # Called by trim_video; kept out of the tool list for when the spec gains this route.
+            # Called by trim_video and reframe_video; kept out of the tool list for when the spec gains this route.
             RouteMap(pattern=r"^/v1/video-import$", mcp_type=MCPType.EXCLUDE),
             *[
                 RouteMap(methods=["POST"], pattern=f"^{re.escape(path)}$", mcp_type=MCPType.TOOL, mcp_tags={"read-operation"})
@@ -389,15 +389,38 @@ def register_custom_tools(mcp: FastMCP) -> None:
         ),
     )
     async def trim_video(
-        id: Annotated[str | None, Field(description="ID of a completed video project on the connected account. Use this or video.")] = None,
-        # Not `| None`: the schema stays the file object itself, as on upload_chatgpt_media.
-        video: Annotated[ChatGPTFile, Field(description="Native ChatGPT video attachment containing download_url and file_id. Use this or id.")] = None,
+        id: VideoProjectId = None,
+        video: AttachedVideo = None,
         start_seconds: Annotated[float, Field(ge=0, description="Where the kept part starts, in seconds.")] = 0,
         end_seconds: Annotated[float | None, Field(gt=0, description="Where the kept part ends, in seconds. Omit to keep through the end.")] = None,
     ) -> dict[str, Any]:
-        if bool(id) == bool(video):
-            raise ToolError("Give either id, for a Magic Hour video project, or video, for a ChatGPT attachment.")
-        return await _trim_video(id, video, start_seconds, end_seconds)
+        return await _edit_video(id, video, lambda source, out: media_tools.trim(source, out, start_seconds, end_seconds))
+
+    @mcp.tool(
+        name="reframe_video",
+        title="Reframe video",
+        description=(
+            "Changes a video's shape to 16:9, 9:16 or 1:1 and saves the result as a new video project on the "
+            "connected account. The video is a completed Magic Hour video project (id) or a video attached in "
+            "ChatGPT (video, up to 20 MiB). The source is not changed. Does not generate media or spend credits."
+        ),
+        meta={"openai/fileParams": ["video"]},
+        app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
+        annotations=ToolAnnotations(
+            title="Reframe video", readOnlyHint=False,
+            destructiveHint=False, idempotentHint=False, openWorldHint=False,
+        ),
+    )
+    async def reframe_video(
+        aspect_ratio: Annotated[Literal["16:9", "9:16", "1:1"], Field(description="The new shape.")],
+        id: VideoProjectId = None,
+        video: AttachedVideo = None,
+        fit: Annotated[Literal["auto", "crop", "fill"], Field(description=(
+            "crop cuts the edges; fill keeps the whole picture over a blurred copy of itself; "
+            "auto crops when that loses 20% or less of the picture, else fills."
+        ))] = "auto",
+    ) -> dict[str, Any]:
+        return await _edit_video(id, video, lambda source, out: media_tools.reframe(source, aspect_ratio, out, fit))
 
     @mcp.resource(
         MCP_APP_VIEW_URI,
@@ -779,9 +802,19 @@ async def _frame_file_path(project_id: str, take: Callable[[Path, Path], Path]) 
             raise ToolError(f"Frame upload failed (HTTP {error.response.status_code}). Check the Magic Hour connection, then retry.") from None
 
 
-async def _trim_video(project_id: str | None, attached: ChatGPTFile | None, start: float, end: float | None) -> dict[str, Any]:
+VideoProjectId = Annotated[str | None, Field(description="ID of a completed video project on the connected account. Use this or video.")]
+# Not `| None`: the schema stays the file object itself, as on upload_chatgpt_media.
+AttachedVideo = Annotated[ChatGPTFile, Field(description="Native ChatGPT video attachment containing download_url and file_id. Use this or id.")]
+
+
+async def _edit_video(project_id: str | None, attached: ChatGPTFile | None, edit: Callable[[Path, Path], Any]) -> dict[str, Any]:
+    """Saves what `edit(source, out)` writes, from a video project or an attachment, as a new video project."""
+    if bool(project_id) == bool(attached):
+        raise ToolError("Give either id, for a Magic Hour video project, or video, for a ChatGPT attachment.")
+
     def make(video: Path, folder: Path) -> tuple[bytes, bytes, float]:
-        part = media_tools.trim(video, folder / "part.mp4", start, end)
+        part = folder / "part.mp4"
+        edit(video, part)
         seconds = media_tools.probe(part)["seconds"]
         if seconds < 0.1:   # the shortest video the import accepts
             raise ValueError(f"The kept part is {seconds:.2f} s long. Choose a range of at least 0.1 s.")
@@ -795,10 +828,10 @@ async def _trim_video(project_id: str | None, attached: ChatGPTFile | None, star
                 "image_file_path": await _upload_file(api, files, "image", "jpg", poster),
             }
         except httpx.HTTPStatusError as error:
-            raise ToolError(f"Trimmed video upload failed (HTTP {error.response.status_code}). Check the Magic Hour connection, then retry.") from None
+            raise ToolError(f"Edited video upload failed (HTTP {error.response.status_code}). Check the Magic Hour connection, then retry.") from None
         saved = await api.post("/v1/video-import", json={"end_seconds": seconds, "assets": assets})
         if saved.status_code >= 400:   # the API's own reason, e.g. a release without this route
-            raise ToolError(f"Magic Hour did not save the trimmed video (HTTP {saved.status_code}): {saved.text[:300]}")
+            raise ToolError(f"Magic Hour did not save the edited video (HTTP {saved.status_code}): {saved.text[:300]}")
         # "queued" starts the result card, which polls the id; an import completes within seconds.
         return {**saved.json(), "project_type": "video", "status": "queued", "next_step": VIDEO_NEXT_STEP}
 

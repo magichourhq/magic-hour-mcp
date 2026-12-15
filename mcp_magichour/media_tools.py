@@ -141,7 +141,8 @@ def frame_filter(width: int, height: int, target_w: int, target_h: int, how: str
     if how == "pad":
         return f"{inside},pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2:color={color}", "pad"
     cover = f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,crop={target_w}:{target_h}"
-    return f"split[a][b];[a]{cover},boxblur=20:2[bg];[b]{inside}[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2", "fill"
+    blur = min(20, (min(target_w, target_h) - 1) // 4)   # ffmpeg refuses a radius of half the colour plane's short side or more
+    return f"split[a][b];[a]{cover},boxblur={blur}:2[bg];[b]{inside}[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2", "fill"
 
 
 def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int] | None = None) -> Path:
@@ -172,8 +173,10 @@ def reframe(source: Path, aspect: str, out: Path, how: str = "auto", focus: floa
     """A picture or video of another shape put into `aspect`: crop (edges cut) or fill (whole picture over a blur).
     auto: crop when it loses 20% or less, else fill. Keeps the sound. Returns the new size and the way used."""
     info = probe(source)
+    if not info["width"]:
+        raise ValueError("This file has no picture.")
     ratio = {"16:9": 16 / 9, "9:16": 9 / 16, "1:1": 1.0}[aspect]
-    long_side = max(info["width"], info["height"])
+    long_side = (min if ratio == 1 else max)(info["width"], info["height"])   # a square from the long side would be scaled up
     if ratio >= 1:
         target = (long_side - long_side % 2, round(long_side / ratio / 2) * 2)
     else:
