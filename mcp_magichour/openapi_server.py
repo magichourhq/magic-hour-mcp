@@ -464,8 +464,8 @@ def register_custom_tools(mcp: FastMCP) -> None:
         ),
     )
     async def add_sound_to_video(
-        id: Annotated[str, Field(description="ID of a completed video project on the connected account.")],
-        audio_id: Annotated[str, Field(description="ID of a completed audio project on the connected account.")],
+        id: Annotated[str, Field(min_length=1, description="ID of a completed video project on the connected account.")],
+        audio_id: Annotated[str, Field(min_length=1, description="ID of a completed audio project on the connected account.")],
         original_sound: Annotated[Literal["keep", "replace"], Field(description=(
             "keep mixes the new sound with the video's own; replace removes the video's own sound."
         ))] = "keep",
