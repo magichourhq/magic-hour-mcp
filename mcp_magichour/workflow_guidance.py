@@ -48,12 +48,14 @@ WORKFLOWS = {
     },
     "image-editor": {
         "title": "Edit a portrait, scene or reference image",
-        "input": "Source images and a description of the requested edit.",
+        "input": "Source images, saved library items or both, plus a description of the edit.",
         "product_url": f"{SITE}/products/ai-image-editor",
         "api_docs_url": f"{DOCS}/api-reference/image-projects/ai-image-editor",
         "creation_tool": "edit_image",
         "steps": [
-            "Use generate_image for a new image from text. If an edit is missing its source, ask for it.",
+            "Use generate_image for a new image from text. For a named library item, check list_saved_items before asking for a source image.",
+            "Pass the item's file_path in assets.image_file_paths in the requested order. Collages bind automatically. For a single image, mention its name in style.prompt (My Dog becomes @MyDog). "
+            "Keep ASCII letters, digits, hyphens and underscores, preserve case, and drop everything before the first letter. For a plain edit, use assets[].file_path without the mention.",
             "For ChatGPT attachments alone, pass them in images in the requested order. "
             "If mixing attachments with Magic Hour paths or direct image URLs, use upload_chatgpt_image for each new attachment. "
             "Send the ordered paths and URLs in assets.image_file_paths instead of images.",
