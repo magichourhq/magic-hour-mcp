@@ -56,14 +56,15 @@ def probe(file: Path) -> dict:
     """Length, size and whether there is a sound track. With ffprobe when it exists, else from ffmpeg's own report.
     The size is as shown: a phone video stored sideways with a rotation flag reports its turned width and height."""
     if shutil.which("ffprobe"):
-        raw = _run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height:stream_side_data=rotation",
+        raw = _run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height,avg_frame_rate:stream_side_data=rotation",
                     "-of", "json", str(file)], check=True, stdout=subprocess.PIPE).stdout
         data = json.loads(raw)
         video = next((s for s in data["streams"] if s["codec_type"] == "video"), {})   # a voice track has no picture
         turned = any(abs(d.get("rotation", 0)) % 180 == 90 for d in video.get("side_data_list", []))
         sides = (video.get("width", 0), video.get("height", 0))[::-1 if turned else 1]
+        rate, per = map(float, video.get("avg_frame_rate", "0/1").split("/"))
         return {"seconds": float(data["format"].get("duration") or 0), "width": sides[0], "height": sides[1],
-                "audio": any(s["codec_type"] == "audio" for s in data["streams"])}
+                "audio": any(s["codec_type"] == "audio" for s in data["streams"]), "fps": rate / per if per else 0.0}
     report = _ffmpeg(["-i", str(file)], capture=True)
     duration = re.search(r"Duration: (\d+):(\d+):(\d+\.?\d*)", report)
     size = re.search(r"Video: .*? (\d{2,5})x(\d{2,5})", report)
@@ -72,7 +73,9 @@ def probe(file: Path) -> dict:
     h, m, sec = duration.groups() if duration else (0, 0, 0)   # a picture has no duration ("Duration: N/A"), as with ffprobe
     turned = re.search(r"rotation of (-?\d+)", report)
     sides = ((int(size[1]), int(size[2])) if size else (0, 0))[::-1 if turned and abs(int(turned[1])) % 180 == 90 else 1]
-    return {"seconds": int(h) * 3600 + int(m) * 60 + float(sec), "width": sides[0], "height": sides[1], "audio": "Audio:" in report}
+    fps = re.search(r"Video: .*? (\d+\.?\d*) fps", report)
+    return {"seconds": int(h) * 3600 + int(m) * 60 + float(sec), "width": sides[0], "height": sides[1], "audio": "Audio:" in report,
+            "fps": float(fps[1]) if fps else 0.0}
 
 
 def last_frame(video: Path, out: Path) -> Path:
@@ -146,7 +149,7 @@ def frame_filter(width: int, height: int, target_w: int, target_h: int, how: str
 
 
 def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int] | None = None) -> Path:
-    """Hard cuts, in the order given. Every clip is fitted to `size` (default: the first clip's size) and gets a sound track.
+    """Hard cuts, in the order given. Every clip is fitted to `size` (default: the first clip's size) and to the first clip's frame rate, and gets a sound track.
     A clip of another shape is cropped to fill the frame, or filled with a blur when a crop loses too much (frame_filter).
     audio=False: every clip is made silent."""
     infos = [probe(f) for f in files]
@@ -158,9 +161,10 @@ def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int]
         for i, (file, info) in enumerate(zip(files, infos)):
             part = Path(folder) / f"part{i}.mp4"
             silent = ["-i", str(file), "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-map", "0:v:0", "-map", "1:a:0", "-shortest"]
-            sound = ["-i", str(file)] if audio and info["audio"] else silent
+            # apad + -shortest: the sound ends with the picture, or the next clip would start late and the picture freeze
+            sound = ["-i", str(file), "-af", "apad", "-shortest"] if audio and info["audio"] else silent
             graph, _ = frame_filter(info["width"], info["height"], width, height)
-            _ffmpeg([*sound, "-vf", f"{graph},fps=24,format=yuv420p",
+            _ffmpeg([*sound, "-vf", f"{graph},fps={infos[0]['fps'] or 24:.3f},format=yuv420p",
                      "-c:v", "libx264", "-crf", "18", "-c:a", "aac", "-ar", "48000", "-ac", "2", str(part)])
             parts.append(part)
         listing = Path(folder) / "parts.txt"

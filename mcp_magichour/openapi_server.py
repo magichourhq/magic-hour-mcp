@@ -262,7 +262,7 @@ def create_mcp() -> FastMCP:
         icons=MCP_SERVER_ICONS,
         instructions=MCP_SERVER_INSTRUCTIONS,
         route_maps=[
-            # Called by trim_video and reframe_video; kept out of the tool list for when the spec gains this route.
+            # Called by the video edit tools; kept out of the tool list for when the spec gains this route.
             RouteMap(pattern=r"^/v1/video-import$", mcp_type=MCPType.EXCLUDE),
             *[
                 RouteMap(methods=["POST"], pattern=f"^{re.escape(path)}$", mcp_type=MCPType.TOOL, mcp_tags={"read-operation"})
@@ -426,6 +426,27 @@ def register_custom_tools(mcp: FastMCP) -> None:
         ))] = "auto",
     ) -> dict[str, Any]:
         return await _edit_video(id, video, lambda source, out: media_tools.reframe(source, aspect_ratio, out, fit))
+
+    @mcp.tool(
+        name="join_videos",
+        title="Join videos",
+        description=(
+            "Joins completed Magic Hour video projects end to end, with hard cuts, in the order given, and saves "
+            "the result as a new video project on the connected account. Every clip is fitted to the first "
+            "clip's shape and frame rate. The sources are not changed. Does not generate media or spend credits."
+        ),
+        app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
+        annotations=ToolAnnotations(
+            title="Join videos", readOnlyHint=False,
+            destructiveHint=False, idempotentHint=False, openWorldHint=False,
+        ),
+    )
+    async def join_videos(
+        ids: Annotated[list[str], Field(min_length=2, max_length=10, description=(
+            "IDs of completed video projects on the connected account, in playing order. Up to 200 MiB in all."
+        ))],
+    ) -> dict[str, Any]:
+        return await _edit_video(ids, None, media_tools.join)
 
     @mcp.resource(
         MCP_APP_VIEW_URI,
@@ -772,30 +793,33 @@ async def _upload_file(api: httpx.AsyncClient, files: httpx.AsyncClient, media_t
 
 
 async def _from_project_video(
-    api: httpx.AsyncClient, files: httpx.AsyncClient, project_id: str, make: Callable[[Path, Path], Any],
+    api: httpx.AsyncClient, files: httpx.AsyncClient, project_id: str | list[str], make: Callable[[Any, Path], Any],
 ) -> Any:
-    """Downloads a completed video project and returns what `make(video, folder)` builds from it."""
-    project = await _read_project(api, "video", project_id)
-    urls = _project_download_urls(project)
-    if project.get("status") != "complete" or not urls:
-        raise ToolError(f"Video project {project_id} is {project.get('status')} with {len(urls)} downloads. This needs a completed video.")
-    _require_file_host(urls[0], urlparse(MCP_APP_MEDIA_ORIGIN).hostname, purpose="Magic Hour video download")
+    """Downloads completed video projects and returns what `make(video, folder)` builds from them.
+    `video` is one file for one id, and a list of files, in order, for a list of ids."""
+    ids = [project_id] if isinstance(project_id, str) else project_id
     with tempfile.TemporaryDirectory() as folder:
-        video = Path(folder) / "video.mp4"
-        async with files.stream("GET", urls[0]) as source:
-            if source.status_code >= 400:   # not raise_for_status: its text carries the signed link
-                raise ToolError(f"Video download failed (HTTP {source.status_code}). Read the project again for a fresh link, then retry.")
-            size = 0
-            with video.open("wb") as file:
-                async for chunk in source.aiter_bytes():
-                    size += len(chunk)
-                    if size > FRAME_SOURCE_MAX_BYTES:
-                        raise ToolError("The video exceeds the 200 MiB limit for this tool.")
-                    file.write(chunk)
+        videos, size = [], 0   # the size limit is for all the videos together
+        for one in ids:
+            project = await _read_project(api, "video", one)
+            urls = _project_download_urls(project)
+            if project.get("status") != "complete" or not urls:
+                raise ToolError(f"Video project {one} is {project.get('status')} with {len(urls)} downloads. This needs a completed video.")
+            _require_file_host(urls[0], urlparse(MCP_APP_MEDIA_ORIGIN).hostname, purpose="Magic Hour video download")
+            videos.append(Path(folder) / f"video{len(videos)}.mp4")
+            async with files.stream("GET", urls[0]) as source:
+                if source.status_code >= 400:   # not raise_for_status: its text carries the signed link
+                    raise ToolError(f"Video download failed (HTTP {source.status_code}). Read the project again for a fresh link, then retry.")
+                with videos[-1].open("wb") as file:
+                    async for chunk in source.aiter_bytes():
+                        size += len(chunk)
+                        if size > FRAME_SOURCE_MAX_BYTES:
+                            raise ToolError("The source video exceeds the 200 MiB limit for this tool, which covers all sources together.")
+                        file.write(chunk)
         try:
-            return await asyncio.to_thread(make, video, Path(folder))
+            return await asyncio.to_thread(make, videos if ids is project_id else videos[0], Path(folder))
         except RuntimeError:
-            raise ToolError(f"Could not read video project {project_id}.") from None
+            raise ToolError(f"Could not read video project {' or '.join(ids)}.") from None
 
 
 async def _frame_file_path(project_id: str, take: Callable[[Path, Path], Path]) -> dict[str, str]:
@@ -812,12 +836,13 @@ VideoProjectId = Annotated[str | None, Field(description="ID of a completed vide
 AttachedVideo = Annotated[ChatGPTFile, Field(description="Native ChatGPT video attachment containing download_url and file_id. Use this or id.")]
 
 
-async def _edit_video(project_id: str | None, attached: ChatGPTFile | None, edit: Callable[[Path, Path], Any]) -> dict[str, Any]:
-    """Saves what `edit(source, out)` writes, from a video project or an attachment, as a new video project."""
+async def _edit_video(project_id: str | list[str] | None, attached: ChatGPTFile | None, edit: Callable[[Any, Path], Any]) -> dict[str, Any]:
+    """Saves what `edit(source, out)` writes, from a video project or an attachment, as a new video project.
+    A list of project ids gives `edit` a list of files."""
     if bool(project_id) == bool(attached):
         raise ToolError("Give either id, for a Magic Hour video project, or video, for a ChatGPT attachment.")
 
-    def make(video: Path, folder: Path) -> tuple[bytes, bytes, float]:
+    def make(video: Any, folder: Path) -> tuple[bytes, bytes, float]:
         part = folder / "part.mp4"
         edit(video, part)
         seconds = media_tools.probe(part)["seconds"]
