@@ -360,7 +360,7 @@ Audio-to-Video
 - `Idempotency-Key` (header, optional): 
 
 **Request Body:**
-- `name` (string, optional) default=Audio To Video - dateTime: Give your video a custom name for easy identification.
+- `name` (string, optional) default=Audio to Video - dateTime: Give your video a custom name for easy identification.
 - `start_seconds` (number, optional) default=0 range=[0,None]: Start time of your clip (seconds). Must be ≥ 0.
 - `end_seconds` (number, required) range=[0.1,None]: End time of your clip (seconds). Must be greater than start_seconds.
 - `resolution` (string, optional) enum=['480p', '720p', '1080p']: Output video resolution. Defaults to `720p` on paid tiers and `480p` on free tiers.
@@ -491,7 +491,7 @@ Image-to-Video
 - `Idempotency-Key` (header, optional): 
 
 **Request Body:**
-- `name` (string, optional) default=Image To Video - dateTime: Give your video a custom name for easy identification.
+- `name` (string, optional) default=Image to Video - dateTime: Give your video a custom name for easy identification.
 - `end_seconds` (number, required) range=[1,60]: The total duration of the output video in seconds. Supported durations depend on the chosen model:
 - `model` (string, optional) enum=[27 values, e.g. ['default', 'minimax-h3', 'kling-4.5-preview', 'kling-4.0', 'kling-3.0', 'ltx-2.5'], ...] default=default: The AI model to use for video generation.
 - `resolution` (string, optional) enum=['360p', '480p', '720p', '1080p', '4k']: Controls the output video resolution. With no resolution or legacy quality override, Free requests use `480p` when `model` is omitted or set to `default`. Other requests default to `720p`. When you choose a specific...
@@ -540,7 +540,7 @@ Text-to-Video
 - `Idempotency-Key` (header, optional): 
 
 **Request Body:**
-- `name` (string, optional) default=Text To Video - dateTime: Give your video a custom name for easy identification.
+- `name` (string, optional) default=Text to Video - dateTime: Give your video a custom name for easy identification.
 - `end_seconds` (number, required) range=[1,60]: The total duration of the output video in seconds. Supported durations depend on the chosen model:
 - `aspect_ratio` (string, optional) enum=['16:9', '9:16', '1:1']: Determines the aspect ratio of the output video.
 - `resolution` (string, optional) enum=['360p', '480p', '720p', '1080p', '4k']: Controls the output video resolution. With no resolution or legacy quality override, Free requests use `480p` when `model` is omitted or set to `default`. Other requests default to `720p`. When you choose a specific...
@@ -642,7 +642,7 @@ Video-to-Video
 - `Idempotency-Key` (header, optional): 
 
 **Request Body:**
-- `name` (string, optional) default=Video To Video - dateTime: Give your video a custom name for easy identification.
+- `name` (string, optional) default=Video to Video - dateTime: Give your video a custom name for easy identification.
 - `start_seconds` (number, required) range=[0,None]: Start time of your clip (seconds). Must be ≥ 0.
 - `end_seconds` (number, required) range=[0.1,None]: End time of your clip (seconds). Must be greater than start_seconds.
 - `height` (integer, optional): Source video height in integer pixels. Required and positive for v3; ignored for v1/v2.
@@ -729,7 +729,7 @@ AI GIF Generator
 - `Idempotency-Key` (header, optional): 
 
 **Request Body:**
-- `name` (string, optional) default=Ai Gif - dateTime: Give your gif a custom name for easy identification.
+- `name` (string, optional) default=AI GIF - dateTime: Give your gif a custom name for easy identification.
 - `style` (object, required):
   - `prompt` (string, required): The prompt used for the GIF.
 - `output_format` (string, optional) enum=['gif', 'mp4', 'webm'] default=gif: The output file format for the generated animation.
@@ -747,7 +747,7 @@ AI Headshot Generator
 - `Idempotency-Key` (header, optional): 
 
 **Request Body:**
-- `name` (string, optional) default=Ai Headshot - dateTime: Give your image a custom name for easy identification.
+- `name` (string, optional) default=AI Headshot - dateTime: Give your image a custom name for easy identification.
 - `style` (object, optional):
   - `prompt` (string, optional): Prompt used to guide the style of your headshot. We recommend omitting the prompt unless you want to customize your headshot. You can visit [AI headshot generator](https://magichour.ai/create/ai-headshot-generator) to...
 - `assets` (object, required): Provide the assets for headshot photo
@@ -766,7 +766,7 @@ AI Image Editor
 - `Idempotency-Key` (header, optional): 
 
 **Request Body:**
-- `name` (string, optional) default=Ai Image Editor - dateTime: Give your image a custom name for easy identification.
+- `name` (string, optional) default=AI Image Editor - dateTime: Give your image a custom name for easy identification.
 - `image_count` (number, optional) enum=[1, 4, 9, 16] default=1: Number of images to generate. Maximum varies by model. Defaults to 1 if not specified.
 - `model` (string, optional) enum=[18 values, e.g. ['default', 'qwen-image-2.1', 'gpt-image-2', 'flux-2-klein', 'flux-3-klein', 'nano-banana-3'], ...]: The AI model to use for image editing. Each model has different capabilities and costs.
 - `aspect_ratio` (string, optional) enum=['auto', '16:9', '9:16', '4:3', '3:2', '1:1', '4:5', '2:3']: The aspect ratio of the output image(s). If not specified, defaults to `auto`. Ignored for `krea-2` and `flux-2-klein` when an input image is provided; the output keeps the source image's aspect ratio.
@@ -790,7 +790,7 @@ AI Image Generator
 - `Idempotency-Key` (header, optional): 
 
 **Request Body:**
-- `name` (string, optional) default=Ai Image - dateTime: Give your image a custom name for easy identification.
+- `name` (string, optional) default=AI Image - dateTime: Give your image a custom name for easy identification.
 - `image_count` (integer, required) range=[1,16]: Number of images to generate. Maximum varies by model.
 - `model` (string, optional) enum=[20 values, e.g. ['default', 'z-image-turbo', 'gpt-image-2', 'qwen-image-2.1', 'flux-2-klein', 'flux-3-klein'], ...]: The AI model to use for image generation. Each model has different capabilities and costs.
 - `aspect_ratio` (string, optional) enum=['1:1', '16:9', '9:16']: The aspect ratio of the output image(s). If not specified, defaults to `1:1` (square).
@@ -852,7 +852,7 @@ AI QR Code Generator
 - `Idempotency-Key` (header, optional): 
 
 **Request Body:**
-- `name` (string, optional) default=Qr Code - dateTime: Give your image a custom name for easy identification.
+- `name` (string, optional) default=QR Code - dateTime: Give your image a custom name for easy identification.
 - `content` (string, required): The content of the QR code, up to 1273 UTF-8 bytes.
 - `style` (object, required):
   - `art_style` (string, required): To use our templates, pass in one of Watercolor, Cyberpunk City, Ink Landscape, Interior Painting, Japanese Street, Mech, Minecraft, Picasso Painting, Game Map, Spaceship, Chinese Painting, Winter Village, or pass any...
@@ -887,8 +887,8 @@ Estimate image credits
 
 **Path Parameters:**
 - `tool` (query, required): The create endpoint to price, named by its path. For example `ai-image-editor` for `POST /v1/ai-image-editor`.
-- `model` (query, optional): The `model` of the create request. Used by `ai-image-generator`, `ai-image-editor`.
-- `resolution` (query, optional): The `resolution` of the create request. Used by `ai-image-generator`, `ai-image-editor`, `body-swap`. One of `640px`, `1k`, `2k`, `4k`.
+- `model` (query, optional): The `model` of the create request. Used by `ai-image-generator`, `ai-image-editor`. Omit it or pass `default` to price the model the create request uses for your plan.
+- `resolution` (query, optional): The `resolution` of the create request. Used by `ai-image-generator`, `ai-image-editor`, `body-swap`. One of `640px`, `1k`, `2k`, `4k`. `ai-image-generator` and `ai-image-editor` default to the resolution the create request uses for your model and plan.
 - `image_count` (query, optional): The `image_count` of the create request. Used by `ai-image-generator`, `ai-image-editor`. Defaults to 1.
 - `scale_factor` (query, optional): The `scale_factor` of the create request. Used by `ai-image-upscaler`. One of `2`, `4`.
 - `mode` (query, optional): The `style.mode` of the create request. Used by `ai-image-upscaler`. One of `preserve`, `balanced`, `creative`. Defaults to `balanced`.
