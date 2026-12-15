@@ -677,6 +677,14 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
             "endpoint with that id to retrieve detected faces before doing individual face swaps."
         )
 
+    if method == "GET" and path == "/v1/estimate/video":
+        additions.append(
+            "For `image-to-video` and `text-to-video`, check the model's supported resolutions in the "
+            "matching create tool before quoting. Some models reject `480p`. If the user chose neither "
+            "a model nor a resolution and the defaults are eligible, omit both fields from the quote "
+            "and the create request. Ask before changing an explicit choice."
+        )
+
     is_estimate = method == "POST" and path in GENERATION_ESTIMATE_PATHS
     if is_estimate:
         additions.append(
