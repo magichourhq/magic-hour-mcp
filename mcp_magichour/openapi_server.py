@@ -732,6 +732,7 @@ def _register_media_fetch_tool(mcp: FastMCP, media_type: ProjectType) -> None:
         project_id: Annotated[str | None, Field(description="Existing completed project ID. Use it to refresh a signed URL with the connected account, including after it expires.")] = None,
         output_index: Annotated[int | None, Field(ge=1, description="One-based output position when starting with a project ID. Defaults to the first output when no earlier URL identifies an output.")] = None,
     ):
+        urls: list[str] = []
         if project_id:
             async with build_api_client() as client:
                 project = await _read_project(client, media_type, project_id)
@@ -772,6 +773,7 @@ def _register_media_fetch_tool(mcp: FastMCP, media_type: ProjectType) -> None:
                 "status": "complete",
                 "project_type": "video",
                 "exact_download_urls": [download_url],
+                **({"library_video_id": project_id} if len(urls) == 1 else {}),
             } if media_type == "video" else None,
         )
 
