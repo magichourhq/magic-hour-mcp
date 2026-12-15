@@ -148,7 +148,7 @@ class AgentWorkflowTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_trimmed_video_is_saved_as_a_new_project(self):
         self.upload_host = "videos.magichour.ai"
         self.jobs["job-1"] = {"path": "/v1/image-to-video", "payload": {}, "polls": 1}
-        result = data(await self.caller.call_tool("trim_video", {"id": "job-1", "start_seconds": 0.25, "end_seconds": 0.75}))
+        result = data(await self.caller.call_tool("trim_video", {"id": "job-1", "video": None, "start_seconds": 0.25, "end_seconds": 0.75}))
         self.assertEqual((result["id"], result["status"]), ("job-2", "queued"))   # "queued" starts the result card
         saved = self.jobs["job-2"]
         self.assertEqual(saved["path"], "/v1/video-import")

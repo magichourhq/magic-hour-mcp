@@ -651,10 +651,10 @@ def _register_media_fetch_tool(mcp: FastMCP, media_type: ProjectType) -> None:
 
 async def _upload_chatgpt_file(
     file: ChatGPTFile, media_type: ProjectType,
-    use: Callable[[httpx.AsyncClient, httpx.AsyncClient, bytes], Awaitable[dict[str, Any]]] | None = None,
+    use: Callable[[bytes], Awaitable[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
-    """Uploads the attachment and returns its file_path, or returns what `use(api, files, media)` makes of it instead."""
-    async def transfer() -> dict[str, Any]:
+    """Uploads the attachment and returns its file_path, or returns what `use(media)` makes of it instead."""
+    async def transfer() -> Any:
         _require_file_host(
             file.download_url, "oaiusercontent.com",
             purpose=f"ChatGPT {media_type} source", allow_subdomains=True,
@@ -714,12 +714,12 @@ async def _upload_chatgpt_file(
                     "audio": "Attach MP3, WAV, M4A, FLAC, Ogg or WebM audio matching media_type=audio.",
                 }[media_type])
 
-            if use:
-                return await use(api, files, bytes(media))
+            if use:   # `use` runs after this, outside the 60 s transfer limit
+                return bytes(media)
             return {"file_path": await _upload_file(api, files, media_type, extension, bytes(media))}
 
     try:
-        return await asyncio.wait_for(transfer(), timeout=60.0)
+        done = await asyncio.wait_for(transfer(), timeout=60.0)
     except httpx.HTTPStatusError as error:
         raise ToolError(
             f"{media_type.title()} transfer failed (HTTP {error.response.status_code}). "
@@ -727,6 +727,7 @@ async def _upload_chatgpt_file(
         ) from None
     except (httpx.RequestError, asyncio.TimeoutError):
         raise ToolError(f"{media_type.title()} transfer failed. Reattach the {media_type} and retry the upload.") from None
+    return await use(done) if use else done
 
 
 async def _upload_file(api: httpx.AsyncClient, files: httpx.AsyncClient, media_type: ProjectType, extension: str, data: bytes) -> str:
@@ -801,7 +802,7 @@ async def _trim_video(project_id: str | None, attached: ChatGPTFile | None, star
         # "queued" starts the result card, which polls the id; an import completes within seconds.
         return {**saved.json(), "project_type": "video", "status": "queued", "next_step": VIDEO_NEXT_STEP}
 
-    async def from_attachment(api: httpx.AsyncClient, files: httpx.AsyncClient, media: bytes) -> dict[str, Any]:
+    async def from_attachment(media: bytes) -> dict[str, Any]:
         with tempfile.TemporaryDirectory() as folder:
             video = Path(folder) / "video"
             video.write_bytes(media)
@@ -809,7 +810,8 @@ async def _trim_video(project_id: str | None, attached: ChatGPTFile | None, star
                 made = await asyncio.to_thread(make, video, Path(folder))
             except RuntimeError:
                 raise ToolError("Could not read the attached video.") from None
-        return await save(api, files, made)
+        async with build_api_client() as api, httpx.AsyncClient(timeout=API_TIMEOUT, follow_redirects=False) as files:
+            return await save(api, files, made)
 
     try:
         if attached:

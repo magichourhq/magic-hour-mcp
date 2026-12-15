@@ -338,6 +338,9 @@ def _parse_stringified_attachments(tool_name: str, arguments: dict[str, object])
     result = arguments
     for field in fields:
         value = arguments.get(field)
+        if value is None and field in arguments:   # an explicit null means no attachment
+            result = {key: item for key, item in result.items() if key != field}
+            continue
         parsed = [parse(item) for item in value] if isinstance(value, list) else parse(value)
         if parsed != value:
             result = {**result, field: parsed}
