@@ -283,6 +283,21 @@ def add_text(video: Path, texts: list[dict], out: Path) -> Path:
     return out
 
 
+def recolor(video: Path, out: Path, warmth: float = 0.0, saturation: float = 1.0, brightness: float = 0.0, contrast: float = 1.0) -> Path:
+    """Only the colors of a video change, nothing is redrawn. warmth -1 (cooler) to 1 (warmer), saturation 0 (black and
+    white) to 2, brightness -0.5 to 0.5, contrast 0.5 to 2. Keeps the sound."""
+    if not probe(video)["width"]:
+        raise ValueError("This file has no picture.")
+    steps = [f"eq=saturation={saturation:.3f}:brightness={brightness:.3f}:contrast={contrast:.3f}"]
+    if saturation == 0:
+        steps.append("format=gray")   # black and white exactly, with no tint left by the color conversion
+    # warmth last, so black and white can be tinted (sepia). Warmer: more red, less blue
+    steps.append(f"colorchannelmixer=rr={1 + 0.4 * warmth:.3f}:gg={1 + 0.08 * warmth:.3f}:bb={1 - 0.4 * warmth:.3f}")
+    steps.append("scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p")   # x264 needs even sides
+    _ffmpeg(["-i", str(video), "-vf", ",".join(steps), "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "libx264", "-crf", "18", "-c:a", "aac", str(out)])
+    return out
+
+
 MIX_MAX_SECONDS = 600   # the longest mix (a mix padded to seconds=1e6 wrote a 63 GB file)
 
 
