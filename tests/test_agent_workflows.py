@@ -2,6 +2,7 @@
 
 import base64
 import json
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -11,6 +12,7 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from mcp.shared.exceptions import McpError
 
+from mcp_magichour import media_tools
 from mcp_magichour.openapi_server import VIDEO_ACCEPTED_MESSAGE, VIDEO_NEXT_STEP, create_mcp
 
 
@@ -164,6 +166,16 @@ class AgentWorkflowTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(arguments=unusable), self.assertRaises(ToolError):
                 await self.caller.call_tool("trim_video", unusable)
         self.assertEqual(len(self.jobs), 3)
+
+    async def test_a_reframed_video_is_saved_as_a_new_project(self):
+        self.upload_host = "videos.magichour.ai"
+        self.jobs["job-1"] = {"path": "/v1/image-to-video", "payload": {}, "polls": 1}
+        result = data(await self.caller.call_tool("reframe_video", {"id": "job-1", "aspect_ratio": "9:16", "fit": "crop"}))
+        self.assertEqual(self.jobs[result["id"]]["path"], "/v1/video-import")
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "saved.mp4").write_bytes(self.uploads["/0.mp4"])
+            info = media_tools.probe(Path(folder) / "saved.mp4")
+        self.assertEqual((info["width"], info["height"]), (36, 64))   # the 64x64 fixture, now 9:16
 
     async def test_video_create_result_opens_pending_card(self):
         result = await self.caller.call_tool("create_video_from_text", {
