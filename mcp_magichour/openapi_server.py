@@ -428,7 +428,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         description=(
             "Joins completed Magic Hour video projects end to end, with hard cuts, in the order given, and saves "
             "the result as a new video project on the connected account. Every clip is fitted to the first "
-            "clip's shape. The sources are not changed. Does not generate media or spend credits."
+            "clip's shape and frame rate. The sources are not changed. Does not generate media or spend credits."
         ),
         app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
         annotations=ToolAnnotations(
