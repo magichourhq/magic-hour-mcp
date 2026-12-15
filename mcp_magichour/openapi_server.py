@@ -96,18 +96,23 @@ CHATGPT_STORAGE_HOSTS = frozenset({
     "oaisdmntprcentralus.blob.core.windows.net",
     "oaisdmntprdenmarkeast.blob.core.windows.net",
     "oaisdmntpreastus.blob.core.windows.net",
+    "oaisdmntpreastus2.blob.core.windows.net",
     "oaisdmntpreastus3.blob.core.windows.net",
     "oaisdmntprindiasocentral.blob.core.windows.net",
     "oaisdmntpritalynorth.blob.core.windows.net",
     "oaisdmntprkoreacentral.blob.core.windows.net",
+    "oaisdmntprnorthcentralus.blob.core.windows.net",
     "oaisdmntprnortheu.blob.core.windows.net",
     "oaisdmntprnznorth.blob.core.windows.net",
     "oaisdmntprpolandcentral.blob.core.windows.net",
     "oaisdmntprseasia.blob.core.windows.net",
+    "oaisdmntprsouthcentralus.blob.core.windows.net",
     "oaisdmntprukwest.blob.core.windows.net",
+    "oaisdmntprwestcentralus.blob.core.windows.net",
     "oaisdmntprwestus.blob.core.windows.net",
     "oaisdmntprwestus2.blob.core.windows.net",
     "oaisdmntprwestus3.blob.core.windows.net",
+    "oaisdmntprwestus3x01.blob.core.windows.net",
 })
 MCP_SERVER_NAME = "magic-hour"
 MCP_SERVER_TITLE = "Magic Hour"
