@@ -472,6 +472,34 @@ def register_custom_tools(mcp: FastMCP) -> None:
         return await _edit_video(id, video, lambda source, out: media_tools.add_text(source, [t.model_dump() for t in texts], out))
 
     @mcp.tool(
+        name="adjust_video_colors",
+        title="Adjust video colors",
+        description=(
+            "Changes only the colors of a video: warmer or cooler, more or less color, black and white, brighter, "
+            "more contrast. Nothing is redrawn and the sound is kept. Saves the result as a new video project on "
+            "the connected account. The video is a completed Magic Hour video project (id) or a video attached in "
+            "ChatGPT (video, up to 20 MiB). The source is not changed. Does not generate media or spend credits."
+        ),
+        meta={"openai/fileParams": ["video"]},
+        app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
+        annotations=ToolAnnotations(
+            title="Adjust video colors", readOnlyHint=False,
+            destructiveHint=False, idempotentHint=False, openWorldHint=False,
+        ),
+    )
+    async def adjust_video_colors(
+        id: VideoProjectId = None,
+        video: AttachedVideo = None,
+        warmth: Annotated[float, Field(ge=-1, le=1, description="-1 cooler to 1 warmer; 0.3 is clearly warmer.")] = 0,
+        saturation: Annotated[float, Field(ge=0, le=2, description="0 is black and white, 1 as it is, 2 the most color.")] = 1,
+        brightness: Annotated[float, Field(ge=-0.5, le=0.5, description="0 as it is; 0.1 is clearly brighter.")] = 0,
+        contrast: Annotated[float, Field(ge=0.5, le=2, description="1 as it is; 1.2 is clearly more contrast.")] = 1,
+    ) -> dict[str, Any]:
+        if (warmth, saturation, brightness, contrast) == (0, 1, 0, 1):
+            raise ToolError("Give at least one change: warmth, saturation, brightness or contrast.")
+        return await _edit_video(id, video, lambda source, out: media_tools.recolor(source, out, warmth, saturation, brightness, contrast))
+
+    @mcp.tool(
         name="add_sound_to_video",
         title="Add sound to video",
         description=(
