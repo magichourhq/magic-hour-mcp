@@ -3,7 +3,10 @@ import unittest
 from unittest.mock import patch
 
 import httpx
+import jsonschema
+import mcp.types as mt
 from fastmcp import Client
+from mcp.shared.exceptions import McpError
 
 from mcp_magichour.openapi_server import app, create_mcp
 
@@ -194,6 +197,77 @@ class LocalAssetRecoveryTests(unittest.IsolatedAsyncioTestCase):
         }, status=400, code="invalid_request", message="Unsupported setting")
         self.assertIn("Correct the fields described by the API", action)
         self.assertNotIn("upload_chatgpt", action)
+
+
+class ValidatorCachingTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        auth = patch("mcp_magichour.oauth_compat.current_authorization_header", return_value="Bearer test-token")
+        auth.start()
+        self.addCleanup(auth.stop)
+
+    async def call(self, handle, name: str, arguments: dict) -> mt.ErrorData:
+        with self.assertRaises(McpError) as ctx:
+            await handle(mt.CallToolRequest(params=mt.CallToolRequestParams(name=name, arguments=arguments)))
+        return ctx.exception.error
+
+    async def test_repeated_calls_reuse_the_tool_validator(self):
+        handle = create_mcp()._mcp_server.request_handlers[mt.CallToolRequest]
+        check_schema = jsonschema.Draft202012Validator.check_schema
+        with patch.object(jsonschema.Draft202012Validator, "check_schema", wraps=check_schema) as spy:
+            for _ in range(3):
+                await self.call(handle, "ping", {"unexpected": True})
+        self.assertEqual(spy.call_count, 1, "a second call must not recompile the schema")
+
+    async def test_cold_and_warm_validation_errors_are_unchanged(self):
+        handle = create_mcp()._mcp_server.request_handlers[mt.CallToolRequest]
+        cases = [
+            ("ai_voice_cloner_create_audio", {"style": {"prompt": "Hello"}},
+             "'assets' is a required property at $.assets.", ["assets"], "required"),
+            ("ai_voice_generator_create_audio", {"style": {"prompt": "Hello", "voice_name": "unknown-voice"}},
+             "is not one of the allowed choices at $.style.voice_name.", ["style", "voice_name"], "enum"),
+            ("wait_for_video_project", {}, "'id' is a required property at $.id.", ["id"], "required"),
+            ("wait_for_video_project", {"id": 123}, "is not of type 'string' at $.id.", ["id"], "type"),
+            ("ping", {"unexpected": True}, "An argument was unexpected at $.", [], "additionalProperties"),
+        ]
+        for tool, arguments, detail, field_path, constraint in cases:
+            with self.subTest(tool=tool, arguments=arguments):
+                cold = await self.call(handle, tool, arguments)
+                warm = await self.call(handle, tool, arguments)
+                self.assertEqual(cold.code, mt.INVALID_PARAMS)
+                self.assertTrue(cold.message.startswith(f"Invalid arguments for tool {tool!r}: "))
+                self.assertIn(detail, cold.message)
+                self.assertEqual((cold.data["field_path"], cold.data["constraint"]), (field_path, constraint))
+                self.assertEqual((warm.code, warm.message, warm.data), (cold.code, cold.message, cold.data))
+
+    async def test_openai_curated_voices_do_not_leak_into_standard_calls(self):
+        upstream = httpx.MockTransport(lambda _: httpx.Response(200, json={"id": "aud-1", "credits_charged": 10}))
+        async with httpx.AsyncClient(base_url="https://api.example.test", transport=upstream) as api_client:
+            with patch("mcp_magichour.openapi_server.build_api_client", return_value=api_client):
+                server = create_mcp()
+            http_app = server.http_app(path="/", stateless_http=True)
+            async with http_app.router.lifespan_context(http_app), httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=http_app), base_url="https://mcp.example",
+                headers={"Accept": "application/json, text/event-stream"},
+            ) as client:
+                async def call_voice(user_agent: str) -> dict:
+                    response = await client.post("/", headers={"User-Agent": user_agent}, json={
+                        "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+                            "name": "ai_voice_generator_create_audio",
+                            "arguments": {"style": {"prompt": "Hello", "voice_name": "Elon Musk"}},
+                        },
+                    })
+                    return next(json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: "))
+
+                for _ in range(2):  # interleave so a cached validator cannot cross clients
+                    rejected = await call_voice("openai-mcp/1.0")
+                    self.assertEqual(rejected["error"]["code"], mt.INVALID_PARAMS)
+                    allowed = rejected["error"]["data"]["expected"]["enum"]
+                    self.assertTrue(allowed and all(name.startswith("cv-") for name in allowed))
+                    accepted = await call_voice("python-httpx")
+                    self.assertFalse(accepted["result"]["isError"], accepted)
+
+        voice = (await server.get_tool("ai_voice_generator_create_audio")).parameters["properties"]["style"]
+        self.assertIn("Elon Musk", voice["properties"]["voice_name"]["enum"])
 
 
 if __name__ == "__main__":
