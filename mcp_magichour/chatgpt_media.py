@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import weakref
 from collections.abc import MutableMapping, MutableSequence
 from copy import deepcopy
 from typing import Any, Literal
@@ -98,9 +99,22 @@ def is_openai_request(context: MiddlewareContext[Any] | CallToolRequestParams) -
     return is_chatgpt_request(context) or bool(re.fullmatch(r"openai-mcp/\S+", get_http_headers().get("user-agent", "")))
 
 
+_CURATED_VOICE_TOOLS: dict[int, tuple[weakref.ref[Tool], dict[str, Any], Tool]] = {}
+
+
+def _evict_curated_voice_tool(ref: weakref.ref[Tool], tool_id: int) -> None:
+    cached = _CURATED_VOICE_TOOLS.get(tool_id)
+    if cached is not None and cached[0] is ref:
+        _CURATED_VOICE_TOOLS.pop(tool_id, None)
+
+
 def with_curated_voices(tool: Tool, context: MiddlewareContext[Any] | CallToolRequestParams) -> Tool:
     if tool.name != "ai_voice_generator_create_audio" or not is_openai_request(context):
         return tool
+    tool_id = id(tool)
+    cached = _CURATED_VOICE_TOOLS.get(tool_id)
+    if cached is not None and cached[0]() is tool and cached[1] is tool.parameters:
+        return cached[2]
     # Discovery and call validation share the schema. Keep the original for other clients.
     parameters = deepcopy(tool.parameters)
     style = parameters["properties"]["style"]
@@ -114,7 +128,13 @@ def with_curated_voices(tool: Tool, context: MiddlewareContext[Any] | CallToolRe
     else:
         voice.pop("example", None)
         style.pop("example", None)
-    return tool.model_copy(update={"parameters": parameters})
+    curated = tool.model_copy(update={"parameters": parameters})
+    try:
+        ref = weakref.ref(tool, lambda r, key=tool_id: _evict_curated_voice_tool(r, key))
+    except TypeError:
+        return curated
+    _CURATED_VOICE_TOOLS[tool_id] = (ref, tool.parameters, curated)
+    return curated
 
 
 def attachment_fields(tool_name: str) -> list[str]:

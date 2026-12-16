@@ -7,7 +7,10 @@ import jsonschema
 import mcp.types as mt
 from fastmcp import FastMCP
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
-from fastmcp.tools.base import ToolResult
+from fastmcp.tools.base import Tool, ToolResult
+from jsonschema.exceptions import best_match
+from jsonschema.protocols import Validator
+from jsonschema.validators import validator_for
 from mcp.shared.exceptions import McpError
 
 from .chatgpt_media import attachment_fields, is_openai_request, with_curated_voices
@@ -217,8 +220,28 @@ def _has_local_asset_path(value: object) -> bool:
     return False
 
 
+def _compile_validator(parameters: dict[str, object]) -> Validator:
+    # OpenAPI-generated schemas omit additionalProperties; an unknown arg on a
+    # parameterless GET would otherwise be sent upstream as a request body.
+    schema = {"additionalProperties": False, **parameters}
+    validator_cls = validator_for(schema)
+    validator_cls.check_schema(schema)
+    return validator_cls(schema)
+
+
 def install_structured_tool_errors(mcp: FastMCP, tool_name_replacements: dict[str, str] | None = None) -> None:
     handler = mcp._mcp_server.request_handlers[mt.CallToolRequest]
+    validators: dict[tuple[str, bool], tuple[dict[str, object], Validator]] = {}
+
+    def get_validator(tool: Tool, params: mt.CallToolRequestParams) -> Validator:
+        effective_tool = with_curated_voices(tool, params)
+        cache_key = (tool.name, effective_tool is not tool)
+        cached = validators.get(cache_key)
+        if cached is not None and cached[0] is effective_tool.parameters:
+            return cached[1]
+        validator = _compile_validator(effective_tool.parameters)
+        validators[cache_key] = (effective_tool.parameters, validator)
+        return validator
 
     async def handle(request: mt.CallToolRequest) -> mt.ServerResult:
         tool = await mcp.get_tool(request.params.name)
@@ -246,16 +269,15 @@ def install_structured_tool_errors(mcp: FastMCP, tool_name_replacements: dict[st
                 data,
             )
 
-        # OpenAPI-generated schemas omit additionalProperties; an unknown arg on a
-        # parameterless GET would otherwise be sent upstream as a request body.
-        schema = {"additionalProperties": False, **with_curated_voices(tool, request.params).parameters}
+        validator = get_validator(tool, request.params)
         if request.params.arguments:
             request.params.arguments = _parse_stringified_attachments(
                 request.params.name, request.params.arguments
             )
-        try:
-            jsonschema.validate(request.params.arguments or {}, schema)
-        except jsonschema.ValidationError as error:
+        # Match jsonschema.validate() error selection (best_match descends into anyOf/oneOf)
+        # without re-running check_schema() or rebuilding the validator on every call.
+        error = best_match(validator.iter_errors(request.params.arguments or {}))
+        if error is not None:
             file_fields = attachment_fields(request.params.name)
             detail_error = error
             if file_fields and error.validator == "anyOf":
@@ -296,7 +318,7 @@ def install_structured_tool_errors(mcp: FastMCP, tool_name_replacements: dict[st
                     + "If the client did not supply a downloadable file, reattach it through the client's "
                     "file picker; do not invent a download URL.",
                     data,
-                ) from None
+                )
             if file_fields and (
                 any(field in file_fields for field in data["field_path"][:1])
                 or error.validator in {"anyOf", "oneOf"}
@@ -309,7 +331,7 @@ def install_structured_tool_errors(mcp: FastMCP, tool_name_replacements: dict[st
                 detail = f"{detail} {next_action}"
             raise _invalid_params(
                 f"Invalid arguments for tool {request.params.name!r}: {detail}", data
-            ) from None
+            )
 
         return await handler(request)
 
