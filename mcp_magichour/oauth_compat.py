@@ -8,6 +8,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
+import mcp.types as mt
+from fastmcp import FastMCP
 from fastmcp.server.dependencies import get_http_request
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 from fastmcp.tools.base import Tool, ToolResult
@@ -153,6 +155,21 @@ class _OAuthListedTool(Tool):
         tool = super().to_mcp_tool(**overrides)
         tool.securitySchemes = OAUTH_SECURITY_SCHEMES
         return tool
+
+
+def install_oauth_list_tools(mcp: FastMCP) -> None:
+    """Stamp OAuth securitySchemes on every listed tool, including SDK-injected virtual tools."""
+    handler = mcp._mcp_server.request_handlers[mt.ListToolsRequest]
+
+    async def handle(request: mt.ListToolsRequest | None) -> mt.ServerResult:
+        response = await handler(request)
+        result = getattr(response, "root", response)
+        if isinstance(result, mt.ListToolsResult):
+            for tool in result.tools:
+                tool.securitySchemes = OAUTH_SECURITY_SCHEMES
+        return response
+
+    mcp._mcp_server.request_handlers[mt.ListToolsRequest] = handle
 
 
 class MCPToolOAuthMiddleware(Middleware):

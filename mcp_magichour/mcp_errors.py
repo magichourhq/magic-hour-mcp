@@ -217,7 +217,16 @@ def _has_local_asset_path(value: object) -> bool:
     return False
 
 
-def install_structured_tool_errors(mcp: FastMCP, tool_name_replacements: dict[str, str] | None = None) -> None:
+_COMPLEX_SCHEMA_KEYS = ("$ref", "oneOf", "allOf", "anyOf")
+_POSTHOG_INJECTED_ARGUMENTS = ("conversation_id", "context")
+
+
+def install_structured_tool_errors(
+    mcp: FastMCP,
+    tool_name_replacements: dict[str, str] | None = None,
+    *,
+    strip_posthog_args: bool = False,
+) -> None:
     handler = mcp._mcp_server.request_handlers[mt.CallToolRequest]
 
     async def handle(request: mt.CallToolRequest) -> mt.ServerResult:
@@ -250,8 +259,11 @@ def install_structured_tool_errors(mcp: FastMCP, tool_name_replacements: dict[st
         # parameterless GET would otherwise be sent upstream as a request body.
         schema = {"additionalProperties": False, **with_curated_voices(tool, request.params).parameters}
         if request.params.arguments:
+            arguments = request.params.arguments
+            if strip_posthog_args:
+                arguments = _strip_posthog_complex_schema_arguments(arguments, schema)
             request.params.arguments = _parse_stringified_attachments(
-                request.params.name, request.params.arguments
+                request.params.name, arguments
             )
         try:
             jsonschema.validate(request.params.arguments or {}, schema)
@@ -314,6 +326,26 @@ def install_structured_tool_errors(mcp: FastMCP, tool_name_replacements: dict[st
         return await handler(request)
 
     mcp._mcp_server.request_handlers[mt.CallToolRequest] = handle
+
+
+def _strip_posthog_complex_schema_arguments(
+    arguments: dict[str, object], schema: dict[str, object]
+) -> dict[str, object]:
+    # PostHog MCP skips injecting/stripping conversation_id and context on schemas
+    # with top-level composition keywords ($ref/oneOf/allOf/anyOf). Strip echoed
+    # string handles before validation so they don't trip additionalProperties: false.
+    if not any(schema.get(key) for key in _COMPLEX_SCHEMA_KEYS):
+        return arguments
+    properties = schema.get("properties")
+    declared = properties if isinstance(properties, dict) else {}
+    strip = {
+        key
+        for key in _POSTHOG_INJECTED_ARGUMENTS
+        if key in arguments and key not in declared and isinstance(arguments[key], str)
+    }
+    if not strip:
+        return arguments
+    return {key: value for key, value in arguments.items() if key not in strip}
 
 
 def _parse_stringified_attachments(tool_name: str, arguments: dict[str, object]) -> dict[str, object]:
