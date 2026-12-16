@@ -283,6 +283,29 @@ def add_text(video: Path, texts: list[dict], out: Path) -> Path:
     return out
 
 
+PICTURE_PLACES = {"top_left": ("{m}", "{m}"), "top_right": ("W-w-{m}", "{m}"), "bottom_left": ("{m}", "H-h-{m}"),
+                  "bottom_right": ("W-w-{m}", "H-h-{m}"), "center": ("(W-w)/2", "(H-h)/2")}
+
+
+def add_picture(video: Path, picture: Path, out: Path, place: str = "top_right", size: float = 0.15, opacity: float = 1.0) -> Path:
+    """A picture (a logo; a clear background stays clear, an animation repeats) on a video, for its whole length. size: the share of the
+    video's width and height the picture fits in. Keeps the sound."""
+    info = probe(video)
+    if not info["width"]:
+        raise ValueError("This file has no picture.")
+    x, y = (p.format(m=round(min(info["width"], info["height"]) * 0.03)) for p in PICTURE_PLACES[place])   # a gap to the edges
+    w, h = max(2, round(info["width"] * size)), max(2, round(info["height"] * size))
+    # square pixels first, or the picture is stretched with the video. premultiply: no dark edge from the clear pixels' hidden color.
+    # No side under 2 px: a 3000x40 banner scaled to 26x0 failed. Looped whole (an animation plays on), with shortest=1:
+    # a single frame is dropped when the video starts a moment after 0 s
+    graph = ("[0:v]scale=trunc(iw*sar/2)*2:ih,setsar=1[b];[1:v]format=rgba,premultiply=inplace=1,"
+             f"scale=w='max(2,min({w},iw*{h}/ih))':h='max(2,min({h},ih*{w}/iw))',unpremultiply=inplace=1,"
+             f"colorchannelmixer=aa={opacity:.2f},loop=-1:32767[p];"
+             f"[b][p]overlay={x}:{y}:shortest=1,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p[v]")
+    _ffmpeg(["-i", str(video), "-i", str(picture), "-filter_complex", graph, "-map", "[v]", "-map", "0:a:0?", "-c:v", "libx264", "-crf", "18", "-c:a", "aac", str(out)])
+    return out
+
+
 def recolor(video: Path, out: Path, warmth: float = 0.0, saturation: float = 1.0, brightness: float = 0.0, contrast: float = 1.0) -> Path:
     """Only the colors of a video change, nothing is redrawn. warmth -1 (cooler) to 1 (warmer), saturation 0 (black and
     white) to 2, brightness -0.5 to 0.5, contrast 0.5 to 2. Keeps the sound."""

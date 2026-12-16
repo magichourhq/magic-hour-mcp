@@ -77,7 +77,7 @@ class AgentWorkflowTests(unittest.IsolatedAsyncioTestCase):
                 if path == "/v1/ai-ugc-ad":
                     result["estimated_frame_cost"] = 1
                 return httpx.Response(200, json=result)
-            if path.startswith(("/v1/video-projects/", "/v1/audio-projects/")):
+            if path.startswith(("/v1/video-projects/", "/v1/audio-projects/", "/v1/image-projects/")):
                 if self.poll_error_once:
                     self.poll_error_once = False
                     return httpx.Response(503, json={"message": "Synthetic temporary outage"})
@@ -181,6 +181,9 @@ class AgentWorkflowTests(unittest.IsolatedAsyncioTestCase):
         scored = data(await self.caller.call_tool("add_sound_to_video", {"id": "job-1", "audio_id": "job-1"}))
         self.assertIn(("GET", "https://api.example.test/v1/audio-projects/job-1"), self.requests)   # the sound is read as an audio project
         self.assertAlmostEqual(self.jobs[scored["id"]]["payload"]["end_seconds"], 1.0, delta=0.1)   # the video's length
+        marked = data(await self.caller.call_tool("add_picture_to_video", {"id": "job-1", "image_id": "job-1"}))
+        self.assertIn(("GET", "https://api.example.test/v1/image-projects/job-1"), self.requests)   # the picture is read as an image project
+        self.assertEqual(self.jobs[marked["id"]]["path"], "/v1/video-import")
 
     async def test_video_create_result_opens_pending_card(self):
         result = await self.caller.call_tool("create_video_from_text", {
