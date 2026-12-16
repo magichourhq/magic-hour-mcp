@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
-from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
@@ -1546,11 +1546,11 @@ mcp_app = mcp.http_app(path="/", middleware=middleware, stateless_http=True)
 
 
 async def favicon(_: Request) -> FileResponse:
-    return FileResponse(FAVICON_PATH, media_type="image/x-icon")
+    return FileResponse(FAVICON_PATH, media_type="image/x-icon", headers={"Cache-Control": "public, max-age=86400"})
 
 
 async def logo(_: Request) -> FileResponse:
-    return FileResponse(LOGO_PATH, media_type="image/png")
+    return FileResponse(LOGO_PATH, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
 
 
 async def mcp_client_config(_: Request) -> JSONResponse:
@@ -1569,9 +1569,13 @@ async def mcp_app_http_view(_: Request) -> HTMLResponse:
     )
 
 
-async def mcp_server_card(_: Request) -> JSONResponse:
-    return JSONResponse(
-        {
+_server_card: bytes | None = None  # tools are fixed per process, so render once
+
+
+async def mcp_server_card(_: Request) -> Response:
+    global _server_card
+    if _server_card is None:
+        _server_card = JSONResponse({
             "name": MCP_SERVER_NAME,
             "title": MCP_SERVER_TITLE,
             "websiteUrl": MCP_WEBSITE_URL,
@@ -1586,10 +1590,13 @@ async def mcp_server_card(_: Request) -> JSONResponse:
                 }
             ],
             "tools": [
-                tool.model_dump(mode="json", by_alias=True, exclude_none=True)
+                tool.to_mcp_tool().model_dump(mode="json", by_alias=True, exclude_none=True)
                 for tool in await mcp.list_tools()
             ],
-        },
+        }).body
+    return Response(
+        _server_card,
+        media_type="application/json",
         headers={
             "Access-Control-Allow-Origin": "*",
             "Access-Control-Allow-Methods": "GET",
@@ -1608,8 +1615,16 @@ async def glama_verification(_: Request) -> JSONResponse:
     )
 
 
+class _AppAssets(StaticFiles):
+    def file_response(self, full_path, *args, **kwargs) -> Response:
+        response = super().file_response(full_path, *args, **kwargs)
+        if Path(full_path).parent.name == "assets":  # Vite content-hashed filenames
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+
+
 mcp_app_assets = CORSMiddleware(
-    StaticFiles(directory=MCP_APP_DIST_PATH, check_dir=False),
+    _AppAssets(directory=MCP_APP_DIST_PATH, check_dir=False),
     allow_origins=["*"],
     allow_methods=["GET"],
 )
