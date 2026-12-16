@@ -1217,9 +1217,10 @@ async def _fetch_media_bytes(download_url: str, expected_prefix: str, max_bytes:
     if max_bytes <= 0:
         raise ValueError("max_bytes must be greater than 0.")
     max_bytes = min(max_bytes, DEFAULT_MEDIA_FETCH_MAX_BYTES)
-    parsed_url = urlparse(download_url)
-    if parsed_url.scheme != "https" or parsed_url.hostname != urlparse(MCP_APP_MEDIA_ORIGIN).hostname:
-        raise ValueError(f"download_url must use {MCP_APP_MEDIA_ORIGIN}.")
+    try:
+        _require_file_host(download_url, urlparse(MCP_APP_MEDIA_ORIGIN).hostname or "", purpose="Download")
+    except ToolError:
+        raise ValueError(f"download_url must use {MCP_APP_MEDIA_ORIGIN}.") from None
 
     async with httpx.AsyncClient(
         timeout=API_TIMEOUT, follow_redirects=False, headers={"User-Agent": MCP_USER_AGENT}

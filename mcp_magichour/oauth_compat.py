@@ -25,6 +25,7 @@ from .openapi_auth import AuthError, current_authorization_header
 # it returns a Magic Hour API key as the access token. This app is only the protected resource.
 AUTHORIZATION_SERVER_URL = "https://magichour.ai"
 OAUTH_SECURITY_SCHEMES = [{"type": "oauth2", "scopes": []}]
+MAX_UNAUTHENTICATED_BODY_BYTES = 256 * 1024
 
 
 @dataclass(frozen=True)
@@ -103,8 +104,14 @@ class MCPBearerChallengeMiddleware:
 
             # Discovery stays public, but protected calls need an HTTP challenge:
             # a tool-level error alone does not start OAuth in standard MCP clients.
-            request = Request(scope, receive)
-            body = await request.body()
+            # Discovery bodies are tiny; never buffer an unbounded unauthenticated body.
+            chunks, size = [], 0
+            async for chunk in Request(scope, receive).stream():
+                size += len(chunk)
+                if size > MAX_UNAUTHENTICATED_BODY_BYTES:
+                    break
+                chunks.append(chunk)
+            body = b"".join(chunks)
             try:
                 message = json.loads(body)
             except (ValueError, UnicodeDecodeError):
@@ -119,7 +126,9 @@ class MCPBearerChallengeMiddleware:
                 body_replayed = True
                 return {"type": "http.request", "body": body, "more_body": False}
 
-            if not isinstance(message, dict) or message.get("method") != "tools/call":
+            batch = message if isinstance(message, list) else [message]
+            is_tool_call = any(isinstance(m, dict) and m.get("method") == "tools/call" for m in batch)
+            if size <= MAX_UNAUTHENTICATED_BODY_BYTES and not is_tool_call:
                 await self.app(scope, replay_body, send)
                 return
 
