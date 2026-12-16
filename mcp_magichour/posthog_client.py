@@ -1,5 +1,6 @@
 """Process-wide PostHog client for server-side analytics."""
 
+import asyncio
 import atexit
 import hashlib
 import logging
@@ -32,6 +33,8 @@ AnalyticsEvent = Literal[
 ProjectType = Literal["video", "image", "audio"]
 POSTHOG_TOKEN_PLACEHOLDER = "phc_your_project_token_here"
 DEFAULT_POSTHOG_HOST = "https://us.i.posthog.com"
+POSTHOG_REQUEST_TIMEOUT_SECONDS = 3.0
+POSTHOG_FLUSH_TIMEOUT_SECONDS = 3.0
 logger = logging.getLogger(__name__)
 
 
@@ -93,7 +96,9 @@ def initialize_posthog() -> Posthog | None:
         project_token,
         host=host,
         enable_exception_autocapture=True,
-        sync_mode=True,
+        sync_mode=False,
+        timeout=POSTHOG_REQUEST_TIMEOUT_SECONDS,
+        max_retries=1,
     )
 
 
@@ -111,6 +116,35 @@ class Analytics:
             self._client.capture(
                 event, properties=dict(properties) if properties else None
             )
+
+    def flush(self) -> None:
+        if self._client is not None:
+            try:
+                self._client.flush(timeout_seconds=POSTHOG_FLUSH_TIMEOUT_SECONDS)
+            except Exception:
+                logger.warning("Failed to flush PostHog events", exc_info=True)
+
+    def capture_and_flush(
+        self, event: AnalyticsEvent, properties: Mapping[str, object] | None = None
+    ) -> None:
+        self.capture(event, properties)
+        self.flush()
+
+    async def flush_async(self) -> None:
+        if self._client is None:
+            return
+        try:
+            await asyncio.wait_for(
+                asyncio.to_thread(self.flush),
+                timeout=POSTHOG_FLUSH_TIMEOUT_SECONDS,
+            )
+        except asyncio.TimeoutError:
+            logger.warning(
+                "Timed out flushing PostHog events after %.1fs",
+                POSTHOG_FLUSH_TIMEOUT_SECONDS,
+            )
+        except Exception:
+            logger.warning("Failed to flush PostHog events", exc_info=True)
 
     async def capture_media_project_resolved(
         self, *, distinct_id: str, project_id: str, project_type: ProjectType, status: str, download_count: int
@@ -153,8 +187,22 @@ class Analytics:
             )
 
     async def flush_mcp(self) -> None:
-        if self._mcp is not None:
-            await self._mcp.flush()
+        if self._mcp is None:
+            if self._client is not None:
+                await self.flush_async()
+            return
+        try:
+            await asyncio.wait_for(
+                self._mcp.flush(),
+                timeout=POSTHOG_FLUSH_TIMEOUT_SECONDS,
+            )
+        except asyncio.TimeoutError:
+            logger.warning(
+                "Timed out flushing PostHog MCP events after %.1fs",
+                POSTHOG_FLUSH_TIMEOUT_SECONDS,
+            )
+        except Exception:
+            logger.warning("Failed to flush PostHog MCP events", exc_info=True)
 
     def shutdown(self) -> None:
         if self._client is not None:
@@ -171,6 +219,9 @@ class PostHogFlushMiddleware:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
         try:
             await self.app(scope, receive, send)
         finally:
