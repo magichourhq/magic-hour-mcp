@@ -617,6 +617,38 @@ def register_custom_tools(mcp: FastMCP) -> None:
             return media_tools.add_sound(sources[0], sources[1], out, original_sound == "keep", volume)
         return await _edit_video([id or await _attachment(video, "video")], None, edit, await _attachment(audio, "audio") or ("audio", audio_id), name="Video with sound")
 
+    @mcp.tool(
+        name="assemble_film",
+        title="Assemble film",
+        description=(
+            "Joins finished clips, in order, into one film and lays a narration and music over it, then saves the "
+            "film as a new video project on the connected account. The last step of a film made clip by clip. "
+            "Each clip keeps its own sound; the narration and the music start with the film and are cut, or "
+            "followed by silence, at its end. The clips are fitted to the first clip's size and frame rate. "
+            "Returns the new project id for wait_for_video_project. Does not generate media or spend credits."
+        ),
+        annotations=ToolAnnotations(
+            title="Assemble film", readOnlyHint=False,
+            destructiveHint=False, idempotentHint=False, openWorldHint=False,
+        ),
+    )
+    async def assemble_film(
+        ids: Annotated[list[Annotated[str, Field(min_length=1)]], Field(min_length=2, max_length=10, description=(
+            "IDs of completed video projects on the connected account, in playing order."
+        ))],
+        narration_id: Annotated[str | None, Field(description="ID of a completed audio project: the voice over the whole film.")] = None,
+        music_id: Annotated[str | None, Field(description="ID of a completed audio project: the music under the whole film.")] = None,
+        music_volume: Annotated[float, Field(gt=0, le=1, description="Level of the music; 1 is as it is.")] = 0.25,
+    ) -> dict[str, Any]:
+        sounds = [(one, level) for one, level in ((narration_id, 1.0), (music_id, music_volume)) if one]
+
+        def edit(sources: list[Path], out: Path) -> Path:
+            film = media_tools.join(sources[:len(ids)], out.with_name("joined.mp4"))
+            for n, (sound, (_, level)) in enumerate(zip(sources[len(ids):], sounds)):
+                film = media_tools.add_sound(film, sound, out.with_name(f"sound{n}.mp4"), True, level)
+            return film.replace(out)
+        return await _edit_video(ids, None, edit, [("audio", one) for one, _ in sounds], name="Film")
+
     @mcp.resource(
         MCP_APP_VIEW_URI,
         name="Magic Hour project result",
@@ -967,16 +999,17 @@ async def _upload_file(api: httpx.AsyncClient, files: httpx.AsyncClient, media_t
 
 async def _from_project_video(
     api: httpx.AsyncClient, files: httpx.AsyncClient, project_id: str | list[str | bytes], make: Callable[[Any, Path], Any],
-    also: tuple | bytes | None = None,
+    also: tuple | list[tuple] | bytes | None = None,
 ) -> Any:
     """Downloads completed video projects and returns what `make(video, folder)` builds from them.
     `video` is one file for one id, and a list of files, in order, for a list of ids (an id may be the
     bytes of an attached video instead). The file of
     project `also` (its type, its id, and optionally which output, from 1), a sound or a picture, is added at the end of the list; so are the bytes of an attachment."""
     ids = [project_id] if isinstance(project_id, (str, bytes)) else project_id   # bytes: one attached video
+    extra = also if isinstance(also, list) else [also] if isinstance(also, tuple) else []   # a list: several such projects
     with tempfile.TemporaryDirectory() as folder:
         videos, size = [], 0   # the size limit is for all the videos together
-        for kind, one, *at in [("video", one) for one in ids] + ([also] if isinstance(also, tuple) else []):
+        for kind, one, *at in [("video", one) for one in ids] + extra:
             videos.append(Path(folder) / f"video{len(videos)}.mp4")
             if isinstance(one, bytes):
                 videos[-1].write_bytes(one)
@@ -1005,7 +1038,7 @@ async def _from_project_video(
         try:
             return await asyncio.to_thread(make, videos if isinstance(project_id, list) else videos[0], Path(folder))
         except RuntimeError:
-            names = [*ids, *(also[1:2] if isinstance(also, tuple) else [also] if also else [])]
+            names = [*ids, *(one[1] for one in extra), *([also] if isinstance(also, bytes) else [])]
             raise ToolError(f"Could not read {' or '.join(dict.fromkeys('an attachment' if isinstance(name, bytes) else f'project {name}' for name in names))}.") from None
 
 
@@ -1044,7 +1077,7 @@ async def _attachment(file: ChatGPTFile | None, media_type: ProjectType) -> byte
 
 
 async def _edit_video(project_id: str | list[str | bytes] | None, attached: ChatGPTFile | None, edit: Callable[[Any, Path], Any],
-                      also: tuple | bytes | None = None, *, name: str) -> dict[str, Any]:
+                      also: tuple | list[tuple] | bytes | None = None, *, name: str) -> dict[str, Any]:
     """Saves what `edit(source, out)` writes, from a video project or an attachment, as a new video project.
     A list of project ids gives `edit` a list of files, with the file of project `also` (its type, its id) last."""
     if project_id != []:   # a title card has no source
