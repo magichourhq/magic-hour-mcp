@@ -23,6 +23,12 @@ PROJECT_WAIT_TOOL_BY_ASSET = {
     "audio": "wait_for_audio_project",
 }
 
+PROJECT_GET_TOOL_BY_ASSET = {
+    "video": "get_video_project",
+    "image": "get_image_project",
+    "audio": "get_audio_project",
+}
+
 MCP_APP_VIEW_URI = "ui://magic-hour/project-result-v1.html"
 
 VIDEO_CREATE_INVOCATION = {

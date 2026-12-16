@@ -6,9 +6,16 @@ from pathlib import Path
 import mcp.types as mt
 from fastmcp import FastMCP
 
-from .openapi_policies import MCP_APP_VIEW_URI, PROJECT_WAIT_TOOL_BY_ASSET
+from .openapi_policies import MCP_APP_VIEW_URI, PROJECT_GET_TOOL_BY_ASSET, PROJECT_WAIT_TOOL_BY_ASSET
 
 UI_READ_ORIGIN = "magic-hour/ui-read"
+UI_READ_ORIGIN_TOOLS = frozenset({
+    *PROJECT_WAIT_TOOL_BY_ASSET.values(),
+    *PROJECT_GET_TOOL_BY_ASSET.values(),
+    "create_credit_checkout",
+    "get_account_info",
+    "upload_chatgpt_media",
+})
 MCP_APP_VIEW_PATH = "/app/project-result"
 MCP_APP_ASSET_PATH = "/app/project-result-assets"
 MCP_APP_SERVER_ORIGIN = "https://mcp.magichour.ai"
@@ -43,7 +50,7 @@ def install_ui_read_origin(mcp: FastMCP) -> None:
         meta = request.params.meta.model_dump() if request.params.meta else {}
         origin = meta.get(UI_READ_ORIGIN)
         if (
-            request.params.name in {*PROJECT_WAIT_TOOL_BY_ASSET.values(), "create_credit_checkout", "get_account_info", "upload_chatgpt_media"}
+            request.params.name in UI_READ_ORIGIN_TOOLS
             and isinstance(origin, str)
             and re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", origin)
             and isinstance(response.root, mt.CallToolResult)

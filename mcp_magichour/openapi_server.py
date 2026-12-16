@@ -53,6 +53,7 @@ from .oauth_compat import MCPToolOAuthMiddleware, create_oauth_compatibility_app
 from .openapi_policies import (
     GENERATION_ESTIMATE_PATHS,
     PROJECT_CONTENT_BLOCK_GUIDANCE,
+    PROJECT_GET_TOOL_BY_ASSET,
     apply_magic_hour_policies,
     current_tool_replacements,
     image_model_resolutions,
@@ -1391,11 +1392,7 @@ class _ProjectResultCard(ToolMiddleware):
     ) -> ToolResult:
         result = await call_next(context)
         project = result.structured_content
-        project_type = {
-            "get_video_project": "video",
-            "get_image_project": "image",
-            "get_audio_project": "audio",
-        }.get(context.message.name)
+        project_type = {tool: asset for asset, tool in PROJECT_GET_TOOL_BY_ASSET.items()}.get(context.message.name)
         if project_type and project and project.get("id"):
             structured = _project_structured_content_for_agent(project)
             if "downloads" in project:

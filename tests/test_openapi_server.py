@@ -116,6 +116,107 @@ class OpenApiServerTests(unittest.IsolatedAsyncioTestCase):
                     [item["expires_at"] for item in expected],
                 )
 
+    async def test_get_project_tools_stamp_ui_read_origin_and_return_single_shot_status(self):
+        import uuid
+        from mcp_magichour.openapi_auth import BearerPassthroughAuth, _authorization_header
+        from mcp_magichour.project_result_app import UI_READ_ORIGIN
+
+        seen = []
+        status_by_id = {
+            "video-queued": "queued",
+            "video-rendering": "rendering",
+            "video-complete": "complete",
+            "video-error": "error",
+            "video-canceled": "canceled",
+            "image-rendering": "rendering",
+            "image-complete": "complete",
+            "audio-rendering": "rendering",
+            "audio-complete": "complete",
+        }
+
+        def upstream(request):
+            seen.append((request.method, request.url.path))
+            kind = request.url.path.split("/")[2].removesuffix("-projects")
+            project_id = request.url.path.rsplit("/", 1)[1]
+            status = status_by_id[project_id]
+            body = {
+                "id": project_id,
+                "name": "Example Project",
+                "status": status,
+                "type": {"video": "TEXT_TO_VIDEO", "image": "AI_IMAGE", "audio": "VOICE_GENERATOR"}[kind],
+                "created_at": "2026-01-01T00:00:00.000Z",
+                "enabled": True,
+                "credits_charged": 5,
+                "downloads": (
+                    [{
+                        "url": f"https://videos.magichour.ai/demo/{project_id}.{'mp4' if kind == 'video' else 'png' if kind == 'image' else 'wav'}?sig=1",
+                        "expires_at": "2030-01-01T00:00:00.000Z",
+                    }]
+                    if status == "complete"
+                    else []
+                ),
+                "error": {"code": "render_failed", "message": "Render failed"} if status == "error" else None,
+            }
+            if kind == "video":
+                body.update({"width": 1280, "height": 720, "start_seconds": 0, "end_seconds": 5, "fps": 30})
+            elif kind == "image":
+                body["image_count"] = len(body["downloads"])
+            return httpx.Response(200, json=body)
+
+        origin = str(uuid.uuid4())
+        resolved = AsyncMock()
+        token = _authorization_header.set("Bearer synthetic-test-token")
+        try:
+            async with httpx.AsyncClient(
+                base_url="https://api.example.test",
+                auth=BearerPassthroughAuth(),
+                transport=httpx.MockTransport(upstream),
+            ) as api:
+                with patch("mcp_magichour.openapi_server.build_api_client", return_value=api), patch(
+                    "mcp_magichour.openapi_server.analytics.capture_media_project_resolved",
+                    new=resolved,
+                ):
+                    server = create_mcp()
+                    async with Client(server) as caller:
+                        for project_id, expected_status in status_by_id.items():
+                            kind = project_id.split("-")[0]
+                            with self.subTest(project_id=project_id):
+                                before = len(seen)
+                                result = await caller.call_tool(
+                                    f"get_{kind}_project",
+                                    {"id": project_id},
+                                    meta={UI_READ_ORIGIN: origin},
+                                )
+                                self.assertEqual(len(seen) - before, 1)
+                                self.assertFalse(result.is_error)
+                                project = result.structured_content
+                                self.assertEqual(project["id"], project_id)
+                                self.assertEqual(project["project_type"], kind)
+                                self.assertEqual(project["status"], expected_status)
+                                self.assertEqual(project[UI_READ_ORIGIN], origin)
+                                if expected_status == "complete":
+                                    self.assertEqual(len(project["exact_download_urls"]), 1)
+                                    self.assertEqual(
+                                        project["download_expiration_metadata"][0]["expires_at"],
+                                        "2030-01-01T00:00:00.000Z",
+                                    )
+                                else:
+                                    self.assertEqual(project["exact_download_urls"], [])
+
+                        # Unstamped when caller omits UI_READ_ORIGIN or sends a non-UUIDv4 token.
+                        plain = await caller.call_tool("get_video_project", {"id": "video-complete"})
+                        self.assertNotIn(UI_READ_ORIGIN, plain.structured_content)
+                        invalid_origin = await caller.call_tool(
+                            "get_video_project",
+                            {"id": "video-complete"},
+                            meta={UI_READ_ORIGIN: "not-a-uuid"},
+                        )
+                        self.assertNotIn(UI_READ_ORIGIN, invalid_origin.structured_content)
+        finally:
+            _authorization_header.reset(token)
+
+        resolved.assert_not_awaited()
+
     async def test_metadata_fits_claude_code_utf8_budget(self):
         from mcp_magichour.openapi_server import MCP_SERVER_INSTRUCTIONS
 

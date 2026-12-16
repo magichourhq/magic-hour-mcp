@@ -5,6 +5,20 @@ import { compareWith, followCompared, startComparing, type ComparedOutputs } fro
 import { ComparePane, CompareView } from "./features/compare/compare-view";
 import { draftReadyMessage, followUpsFor, sourceInstructionsFor, type DraftAction } from "./features/follow-ups/follow-ups";
 import { MoreMenu } from "./features/follow-ups/more-menu";
+import {
+  areProjectUrlsExpired,
+  createProjectTracker,
+  creditCheckoutArguments,
+  isDownloadExpiredAt,
+  isFailedStatus,
+  isReadableProjectType,
+  isWaitingStatus,
+  projectReadToolCall,
+  shouldTrackProject,
+  validCreditShortfall,
+  type TrackOutcome,
+  type TrackTrigger,
+} from "./polling";
 
 type MediaType = "image" | "video" | "audio" | "media";
 /** Media types whose finished results can open follow-up drafts. */
@@ -33,14 +47,8 @@ function record(value: unknown): Record<string, unknown> {
 const TEXT_ONLY_ERROR_OUTPUT = {
   error: { message: "Magic Hour couldn't finish this step. The chat has the details." },
 };
-const FAILED_STATUSES = new Set(["error", "canceled", "cancelled"]);
-const WAITING_STATUSES = new Set(["waiting", "queued", "rendering", "processing", "pending", "timeout"]);
 const VIDEO_PENDING_HINT = "This card will show Play and Download when the video is ready.";
 const SAVED_REQUEST_HINT = "Your request is saved. You can return here for the result.";
-
-function isFailed(status: string): boolean {
-  return FAILED_STATUSES.has(status);
-}
 
 function cardOutputFromCall(structuredContent: unknown, isError: unknown): unknown {
   if (Object.keys(record(structuredContent)).length) return structuredContent;
@@ -135,7 +143,7 @@ type Tone = "success" | "danger" | "warning";
 
 function toneOf(status: string): Tone {
   if (status === "complete") return "success";
-  if (isFailed(status)) return "danger";
+  if (isFailedStatus(status)) return "danger";
   return "warning";
 }
 
@@ -164,7 +172,7 @@ function reportToolResult(result: unknown): void {
   const project = record(envelope.structuredContent);
   // Tool and project failures are already captured by server instrumentation.
   const status = text(project.status).toLowerCase();
-  if (envelope.isError || isFailed(status) || status === "timeout") return;
+  if (envelope.isError || isFailedStatus(status) || status === "timeout") return;
   const rawUrls = Array.isArray(project.exact_download_urls) ? project.exact_download_urls : [];
   if (!Object.keys(project).length) captureUiError("result_missing");
   else if (rawUrls.some((url) => !safeMediaUrl(url))) captureUiError("result_unsafe_download");
@@ -214,6 +222,7 @@ function Preview({ projectId, type, url, name, status, message, revision, canRec
     void onRecover().then((started) => { if (!started) automaticRecovery.current = false; });
   }, [loadFailed, canRecover, recovering, onRecover]);
   const loaded = () => {
+    automaticRecovery.current = false;
     if (projectId && url && type !== "media") void captureUiResult("preview_loaded", projectId, type, url);
   };
   const playing = () => {
@@ -227,7 +236,7 @@ function Preview({ projectId, type, url, name, status, message, revision, canRec
     }
   };
   if (status !== "complete" || !url) {
-    const failed = isFailed(status);
+    const failed = isFailedStatus(status);
     const waitingHeading = type === "video" ? "Rendering your video" : "Waiting for result";
     const heading = failed ? "Project unavailable" : waitingHeading;
     return <Placeholder icon={failed ? "!" : "…"} heading={heading} message={message} />;
@@ -252,9 +261,10 @@ export default function App() {
   const [result, setResult] = useState<ResultState>({ toolOutput: undefined, selectedOutput: 0, comparedOutputs: null, contextRevision: 0, previewRevision: 0, pendingRead: null, feedback: null });
   const { toolOutput, selectedOutput, comparedOutputs, previewRevision, pendingRead, feedback } = result;
   const activeRead = useRef<ResultState["pendingRead"]>(null);
-  const [trackingRevision, setTrackingRevision] = useState(0);
+  const [manualTracking, setManualTracking] = useState<{ key: string; revision: number } | null>(null);
   const [canFullscreen, setCanFullscreen] = useState(false);
   const [openingDraft, setOpeningDraft] = useState(false);
+  const [checkingEligibility, setCheckingEligibility] = useState(false);
   const [draftFeedback, setDraftFeedback] = useState<string | null>(null);
   const { app, error: connectionError } = useApp({
     appInfo: { name: "Magic Hour project result", version: "1.0.0" },
@@ -326,9 +336,17 @@ export default function App() {
   const libraryVideoId = projectId ?? optionalText(project.library_video_id);
   const canOpenInMagicHour = canOpenExternalLink && libraryVideoId !== null && status === "complete" && project.project_type === "video"
     && rawUrls.length === 1;
-  const canReadProject = Boolean(projectId && ["image", "video", "audio"].includes(String(project.project_type))
-    && !isFailed(status) && hostCapabilities?.serverTools);
-  const waitingForResult = WAITING_STATUSES.has(status);
+  const readableProjectType = isReadableProjectType(project.project_type) ? project.project_type : null;
+  const projectKey = `${projectId ?? ""}:${readableProjectType ?? ""}`;
+  const trackingRevision = manualTracking?.key === projectKey ? manualTracking.revision : 0;
+  const requestStatusCheck = () => {
+    setManualTracking((current) => ({
+      key: projectKey,
+      revision: current?.key === projectKey ? current.revision + 1 : 1,
+    }));
+  };
+  const canReadProject = Boolean(projectId && readableProjectType && !isFailedStatus(status) && hostCapabilities?.serverTools);
+  const waitingForResult = isWaitingStatus(status);
   const liveStatus = liveStatusOf(status, project);
   const readBusyLabel = readBusyLabelFor(pendingRead, projectId, project.project_type, status);
   const name = text(project.name, inaccessible ? "Project unavailable" : `${capitalize(type)} project`);
@@ -365,8 +383,8 @@ export default function App() {
     await readProject("download");
   };
 
-  const readProject = async (action: ReadAction = "status"): Promise<boolean> => {
-    if (!app || activeRead.current || (action !== "download" && !canReadProject)) return false;
+  const readProject = async (action: ReadAction = "status"): Promise<{ started: boolean; nextStatus: string | null }> => {
+    if (!app || activeRead.current || (action !== "download" && !canReadProject)) return { started: false, nextStatus: null };
     const id = projectId ?? "";
     const projectType = String(project.project_type);
     const request = { id, projectType, contextRevision: result.contextRevision, action };
@@ -398,19 +416,16 @@ export default function App() {
     try {
       if (action === "download" && downloadUrl) {
         const index = rawUrls.findIndex((url) => safeMediaUrl(url) === downloadUrl);
-        const expiration = (Array.isArray(project.download_expiration_metadata) ? project.download_expiration_metadata : [])
-          .map(record).find((item) => String(item.download_index) === String(index))?.expires_at;
-        const expired = typeof expiration === "string" && Date.parse(expiration) <= Date.now() + 30_000;
-        if ((!expired || !canReadProject) && await download(downloadUrl)) return true;
+        const expired = isDownloadExpiredAt(project, index);
+        if ((!expired || !canReadProject) && await download(downloadUrl)) return { started: true, nextStatus: null };
       }
-      if (activeRead.current !== request) return true;
-      if (!canReadProject) throw new Error("Project recovery unavailable");
+      if (activeRead.current !== request) return { started: true, nextStatus: null };
+      if (!canReadProject || !readableProjectType) throw new Error("Project recovery unavailable");
       const response = await app.callServerTool({
-        name: `wait_for_${projectType}_project`,
-        arguments: { id, timeout_seconds: 5, include_inline_downloads: false, max_inline_downloads: 0 },
+        ...projectReadToolCall(readableProjectType, id),
         _meta: { [UI_READ_ORIGIN]: readOrigin },
       });
-      if (activeRead.current !== request) return true;
+      if (activeRead.current !== request) return { started: true, nextStatus: null };
       const candidate = record(response.structuredContent);
       const refreshedUrls = Array.isArray(candidate.exact_download_urls) ? candidate.exact_download_urls.map(safeMediaUrl) : [];
       const refreshedPaths = refreshedUrls.map((url) => url ? new URL(url).pathname : null);
@@ -435,60 +450,47 @@ export default function App() {
         const refreshedUrl = refreshedUrls[refreshedPaths.indexOf(selectedPath)];
         if (!refreshedUrl || !await download(refreshedUrl)) throw new Error("Download unavailable");
       }
+      return { started: true, nextStatus: optionalText(candidate.status)?.toLowerCase() ?? null };
     } catch {
       if (activeRead.current === request) setResult((current) => current.pendingRead === request
         ? { ...current, feedback: { message: failureMessage, action } } : current);
+      return { started: true, nextStatus: null };
     } finally {
       if (activeRead.current === request) {
         activeRead.current = null;
         setResult((current) => current.pendingRead === request ? { ...current, pendingRead: null } : current);
       }
     }
-    return true;
   };
 
-  const trackProject = useEffectEvent(async (action: "resume" | "check" | "pause") => {
-    if (!canReadProject || (action !== "resume" && (!waitingForResult || feedback))) return "stop";
-    if (action === "pause") {
+  const trackProject = useEffectEvent(async (trigger: TrackTrigger): Promise<TrackOutcome> => {
+    const urlsExpired = status === "complete" && areProjectUrlsExpired(project);
+    if (!shouldTrackProject({ trigger, canReadProject, status, urlsExpired, hasFeedback: feedback !== null })) {
+      return "stop";
+    }
+    if (trigger === "pause") {
       setResult((current) => ({ ...current, feedback: { message: "This is taking longer than expected. You can keep checking this result.", action: "status", label: "Continue checking" } }));
       return "stop";
     }
     if (activeRead.current) return "busy";
-    await readProject();
-    return "checked";
+    const { nextStatus } = await readProject("status");
+    return nextStatus !== null && isWaitingStatus(nextStatus) ? "continue" : "stop";
   });
 
   useEffect(() => {
     if (!canReadProject) return;
-    let disposed = false;
-    let generation = 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let startedAt = 0;
-    const check = async (resume: boolean, currentGeneration: number) => {
-      if (disposed || currentGeneration !== generation || document.hidden) return;
-      if (Date.now() - startedAt >= 180_000) {
-        await trackProject("pause");
-        return;
-      }
-      const outcome = await trackProject(resume ? "resume" : "check");
-      if (disposed || currentGeneration !== generation || document.hidden || outcome === "stop") return;
-      timer = setTimeout(() => { void check(resume && outcome === "busy", currentGeneration); }, Date.now() - startedAt < 30_000 ? 2_000 : 10_000);
-    };
-    const visibilityChanged = () => {
-      generation += 1;
-      clearTimeout(timer);
-      if (!document.hidden) {
-        startedAt = Date.now();
-        void check(true, generation);
-      }
-    };
-    document.addEventListener("visibilitychange", visibilityChanged);
-    visibilityChanged();
+    const tracker = createProjectTracker({
+      initialTrigger: trackingRevision > 0 ? "manual" : "mount",
+      isHidden: () => document.hidden,
+      schedule: (fn, delayMs) => setTimeout(fn, delayMs),
+      cancel: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+      onTrack: (trigger) => trackProject(trigger),
+    });
+    document.addEventListener("visibilitychange", tracker.onVisibilityChange);
+    tracker.onVisibilityChange();
     return () => {
-      disposed = true;
-      generation += 1;
-      clearTimeout(timer);
-      document.removeEventListener("visibilitychange", visibilityChanged);
+      tracker.dispose();
+      document.removeEventListener("visibilitychange", tracker.onVisibilityChange);
     };
   }, [projectId, project.project_type, canReadProject, trackingRevision]);
 
@@ -558,7 +560,7 @@ export default function App() {
       key={`${projectId}:${project.project_type}:${url ? new URL(url).pathname : ""}`}
       projectId={projectId} type={type} url={url} name={label} status={status} message={message}
       revision={previewRevision} canRecover={canReadProject && status === "complete"} recovering={pendingRead !== null}
-      onRecover={() => readProject("preview")} hasFeedback={feedback !== null}
+      onRecover={() => readProject("preview").then((outcome) => outcome.started)} hasFeedback={feedback !== null}
     />
   );
 
@@ -616,9 +618,10 @@ export default function App() {
 
   const apiError = record(project.error);
   if (apiError.code === "insufficient_credits") {
-    const shortfall = typeof apiError.credit_shortfall === "number" ? apiError.credit_shortfall : null;
+    const shortfall = validCreditShortfall(apiError.credit_shortfall);
     const checkOnly = Boolean(chatGpt || apiError.check_balance_only === true);
     const creditMessage = shortfall ? `This request needs ${shortfall} more credit${shortfall === 1 ? "" : "s"}` : "This request needs more credits";
+    const creditActionBusy = openingDraft || checkingEligibility;
     const viewPlans = async (event: MouseEvent<HTMLAnchorElement>) => {
       if (!canOpenExternalLink) return;
       event.preventDefault();
@@ -630,25 +633,32 @@ export default function App() {
       }
     };
     const checkBalance = async () => {
-      if (openingDraft) return;
+      if (creditActionBusy) return;
       setOpeningDraft(true);
-      const account = await app?.callServerTool({ name: "get_account_info", arguments: {}, _meta: { [UI_READ_ORIGIN]: readOrigin } }).catch(() => null);
-      setOpeningDraft(false);
-      const available = record(account?.structuredContent).credits;
-      if (account?.isError || typeof available !== "number") {
-        setDraftFeedback("Could not check the balance. Reconnect your Magic Hour account and try again.");
-        return;
+      try {
+        const account = await app?.callServerTool({ name: "get_account_info", arguments: {}, _meta: { [UI_READ_ORIGIN]: readOrigin } }).catch(() => null);
+        const available = record(account?.structuredContent).credits;
+        if (account?.isError || typeof available !== "number") {
+          setDraftFeedback("Could not check the balance. Reconnect your Magic Hour account and try again.");
+          return;
+        }
+        const required = apiError.credits_required;
+        setDraftFeedback(typeof required === "number" && available < required
+          ? `The connected account still needs ${required - available} more credits for this request.`
+          : `The connected account has ${available} credits. Ask in chat to check whether the original request can run.`);
+      } finally {
+        setOpeningDraft(false);
       }
-      const required = apiError.credits_required;
-      setDraftFeedback(typeof required === "number" && available < required
-        ? `The connected account still needs ${required - available} more credits for this request.`
-        : `The connected account has ${available} credits. Ask in chat to check whether the original request can run.`);
     };
     const addCredits = async () => {
-      if (openingDraft) return;
+      if (creditActionBusy) return;
       setOpeningDraft(true);
-      // Stamped like the wait reads so a host echo of this result cannot replace the card.
-      const checkout = await app?.callServerTool({ name: "create_credit_checkout", arguments: shortfall ? { credit_shortfall: shortfall } : {}, _meta: { [UI_READ_ORIGIN]: readOrigin } }).catch(() => null);
+      // Stamped like the project reads so a host echo of this result cannot replace the card.
+      const checkout = await app?.callServerTool({
+        name: "create_credit_checkout",
+        arguments: creditCheckoutArguments(shortfall),
+        _meta: { [UI_READ_ORIGIN]: readOrigin },
+      }).catch(() => null);
       const checkoutUrl = checkout?.isError ? null : optionalText(record(checkout?.structuredContent).checkout_url);
       const prefilled = Boolean(checkoutUrl?.startsWith("https://pay.magichour.ai/"));
       if (!prefilled) captureUiError("checkout_fallback");
@@ -660,8 +670,15 @@ export default function App() {
       }
     };
     const resume = async () => {
-      const sent = await app?.sendMessage({ role: "user", content: [{ type: "text", text: "Check the connected account's balance and eligibility for the same request. Keep the same inputs and settings." }] }).catch(() => null);
-      setDraftFeedback(sent && !sent.isError ? null : "Could not continue. Ask ChatGPT to continue with the same request.");
+      if (creditActionBusy) return;
+      setCheckingEligibility(true);
+      setDraftFeedback(null);
+      try {
+        const sent = await app?.sendMessage({ role: "user", content: [{ type: "text", text: "Check the connected account's balance and eligibility for the same request. Keep the same inputs and settings." }] }).catch(() => null);
+        setDraftFeedback(sent && !sent.isError ? null : "Could not continue. Ask ChatGPT to continue with the same request.");
+      } finally {
+        setCheckingEligibility(false);
+      }
     };
     return (
       <main className="card" aria-live="polite">
@@ -672,12 +689,12 @@ export default function App() {
             {checkOnly ? (
               <>
                 <a className="action" href="https://magichour.ai/pricing" target="_blank" rel="noopener noreferrer" onClick={viewPlans}>View plans</a>
-                <button className="action action-secondary" type="button" disabled={openingDraft} onClick={checkBalance}>{openingDraft ? "Checking…" : "Check balance"}</button>
+                <button className="action action-secondary" type="button" disabled={creditActionBusy} onClick={checkBalance}>{openingDraft ? "Checking…" : "Check balance"}</button>
               </>
             ) : (
               <>
-                <button className="action" type="button" disabled={openingDraft} onClick={addCredits}>{openingDraft ? "Opening checkout…" : "Add credits"}</button>
-                <button className="action action-secondary" type="button" onClick={resume}>Check eligibility</button>
+                <button className="action" type="button" disabled={creditActionBusy} onClick={addCredits}>{openingDraft ? "Opening checkout…" : "Add credits"}</button>
+                <button className="action action-secondary" type="button" disabled={creditActionBusy} onClick={resume}>{checkingEligibility ? "Checking…" : "Check eligibility"}</button>
               </>
             )}
           </div>
@@ -720,14 +737,14 @@ export default function App() {
       <section className="content">
         {status !== "complete" && <span className="badge" data-tone={tone}>{statusLabel(liveStatus)}</span>}
         <h1>{name}</h1>
-        {canReadProject && status !== "complete" && !waitingForResult && <button className="action action-secondary check-status" type="button" disabled={pendingRead !== null} onClick={() => setTrackingRevision((revision) => revision + 1)}>
+        {canReadProject && status !== "complete" && !waitingForResult && <button className="action action-secondary check-status" type="button" disabled={pendingRead !== null} onClick={requestStatusCheck}>
           {pendingRead ? readBusyLabel : "Check status"}
         </button>}
         {status === "complete" && pendingRead && <p className="draft-feedback" role="status">{readBusyLabel}</p>}
         {feedback && <div className="draft-feedback" role="status">
           <p>{feedback.message}</p>
           <div className="media-actions">
-            {(canReadProject || feedback.action === "download") && <button className="action action-secondary" type="button" disabled={pendingRead !== null} onClick={() => feedback.action === "status" ? setTrackingRevision((revision) => revision + 1) : void readProject(feedback.action)}>{feedback.label ?? "Try again"}</button>}
+            {(canReadProject || feedback.action === "download") && <button className="action action-secondary" type="button" disabled={pendingRead !== null} onClick={() => feedback.action === "status" ? requestStatusCheck() : void readProject(feedback.action)}>{feedback.label ?? "Try again"}</button>}
 
             {feedback.action === "download" && followUps.downloadError && <button className="action action-secondary" type="button" disabled={openingDraft} onClick={followUps.downloadError.onClick}>{followUps.downloadError.label}</button>}
           </div>
