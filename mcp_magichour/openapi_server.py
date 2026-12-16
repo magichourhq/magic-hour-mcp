@@ -449,6 +449,29 @@ def register_custom_tools(mcp: FastMCP) -> None:
         return await _edit_video(ids, None, media_tools.join)
 
     @mcp.tool(
+        name="create_title_card",
+        title="Create title card",
+        description=(
+            "Makes a short still video of one color with exact words on it, white letters with a black outline: "
+            "a title card, an end card, a chapter heading. Saves it as a new video project on the connected "
+            "account; join_videos can put it before or after other videos. Does not generate media or spend credits."
+        ),
+        app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
+        annotations=ToolAnnotations(
+            title="Create title card", readOnlyHint=False,
+            destructiveHint=False, idempotentHint=False, openWorldHint=False,
+        ),
+    )
+    async def create_title_card(
+        texts: Annotated[list[VideoText], Field(min_length=1, max_length=20, description="The texts to draw.")],
+        seconds: Annotated[float, Field(ge=0.5, le=30, description="How long the card is.")] = 3,
+        aspect_ratio: Annotated[Literal["16:9", "9:16", "1:1"], Field(description="Use the shape of the videos it will be joined with.")] = "16:9",
+        background: Annotated[str, Field(max_length=20, description="A color name such as black or navy, or a code such as #1B2A4A.")] = "black",
+    ) -> dict[str, Any]:
+        size = {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080)}[aspect_ratio]
+        return await _edit_video([], None, lambda sources, out: media_tools.card([t.model_dump() for t in texts], out, seconds, size, background))
+
+    @mcp.tool(
         name="add_text_to_video",
         title="Add text to video",
         description=(
@@ -999,7 +1022,8 @@ async def _edit_video(project_id: str | list[str | bytes] | None, attached: Chat
                       also: tuple | bytes | None = None) -> dict[str, Any]:
     """Saves what `edit(source, out)` writes, from a video project or an attachment, as a new video project.
     A list of project ids gives `edit` a list of files, with the file of project `also` (its type, its id) last."""
-    _one_video(project_id, attached)
+    if project_id != []:   # a title card has no source
+        _one_video(project_id, attached)
 
     def make(video: Any, folder: Path) -> tuple[bytes, bytes, float]:
         part = folder / "part.mp4"
