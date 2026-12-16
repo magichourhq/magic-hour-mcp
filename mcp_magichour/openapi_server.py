@@ -894,6 +894,8 @@ async def _upload_chatgpt_file(
                         "again through the file picker, then use the new attachment with the original settings."
                     )
                 source.raise_for_status()
+                if _declared_size(source) > 20 * 1024 * 1024:
+                    raise ToolError(f"The attached {media_type} exceeds the 20 MiB upload limit.")
                 async for chunk in source.aiter_bytes():
                     if len(media) + len(chunk) > 20 * 1024 * 1024:
                         raise ToolError(f"The attached {media_type} exceeds the 20 MiB upload limit.")
@@ -993,6 +995,8 @@ async def _from_project_video(
             async with files.stream("GET", url) as source:
                 if source.status_code >= 400:   # not raise_for_status: its text carries the signed link
                     raise ToolError(f"Video download failed (HTTP {source.status_code}). Read the project again for a fresh link, then retry.")
+                if size + _declared_size(source) > FRAME_SOURCE_MAX_BYTES:
+                    raise ToolError("The source video exceeds the 200 MiB limit for this tool, which covers all sources together.")
                 with videos[-1].open("wb") as file:
                     async for chunk in source.aiter_bytes():
                         size += len(chunk)
@@ -1208,6 +1212,13 @@ def _require_file_host(
     raise ToolError(f"{purpose}: {reason}.")
 
 
+def _declared_size(response: httpx.Response) -> int:
+    """The body size the response declares, or 0 when it gives none we can trust (the streaming counters still apply)."""
+    value = response.headers.get("Content-Length", "")
+    encoded = response.headers.get("Content-Encoding", "identity") != "identity"   # decoded size may differ
+    return int(value) if value.isascii() and value.isdigit() and not encoded else 0
+
+
 async def _fetch_media_bytes(download_url: str, expected_prefix: str, max_bytes: int) -> tuple[bytes, str]:
     if max_bytes <= 0:
         raise ValueError("max_bytes must be greater than 0.")
@@ -1236,6 +1247,10 @@ async def _fetch_media_bytes(download_url: str, expected_prefix: str, max_bytes:
                 expected_prefix,
             )
 
+            if _declared_size(response) > max_bytes:
+                raise InlineMediaTooLargeError(
+                    f"Downloaded media is too large for inline MCP content ({_declared_size(response)} bytes > {max_bytes} bytes)."
+                )
             media = bytearray()
             async for chunk in response.aiter_bytes():
                 media.extend(chunk)
@@ -1274,21 +1289,28 @@ async def _project_to_tool_result(
     if status == "complete" and _can_inline_media(project_type, include_inline_downloads, max_inline_downloads):
         media_project_type = project_type
         assert media_project_type in {"image", "audio"}
+        # Fetch concurrently, each capped on its own, then apply the shared budget in order; a preview
+        # past the budget may be downloaded and then dropped, which the sequential loop avoided.
+        results = await asyncio.gather(*(
+            _fetch_media_bytes(url, expected_prefix=f"{media_project_type}/", max_bytes=max_bytes_per_download)
+            for url in download_urls[:max_inline_downloads]
+        ), return_exceptions=True)
         remaining_inline_bytes = DEFAULT_MEDIA_FETCH_MAX_BYTES
-        for index, download_url in enumerate(download_urls[:max_inline_downloads], start=1):
+        for index, result in enumerate(results, start=1):
             if remaining_inline_bytes <= 0:
                 content.append(TextContent(
                     type="text",
                     text="Inline preview limit reached. Use exact_download_urls for the remaining outputs.",
                 ))
                 break
-            try:
-                data, mime_type = await _fetch_media_bytes(
-                    download_url,
-                    expected_prefix=f"{media_project_type}/",
-                    max_bytes=min(max_bytes_per_download, remaining_inline_bytes),
+            if isinstance(result, BaseException) and not isinstance(result, Exception):
+                raise result
+            if isinstance(result, tuple) and len(result[0]) > remaining_inline_bytes:
+                result = InlineMediaTooLargeError(
+                    f"Downloaded media is too large for inline MCP content ({len(result[0])} bytes > {remaining_inline_bytes} bytes)."
                 )
-            except Exception as exc:
+            if isinstance(result, Exception):
+                exc = result
                 if distinct_id is not None:
                     await analytics.capture_mcp(
                         "media_inline_download_failed",
@@ -1307,6 +1329,7 @@ async def _project_to_tool_result(
                 )
                 continue
 
+            data, mime_type = result
             remaining_inline_bytes -= len(data)
             if media_project_type == "image":
                 content.append(_media_content("image", data, mime_type))
