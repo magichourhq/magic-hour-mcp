@@ -11,7 +11,7 @@ from base64 import b64encode
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, TypeVar
 from urllib.parse import quote, urlparse
 
 import httpx
@@ -87,7 +87,11 @@ API_LIMITS = httpx.Limits(max_connections=20, max_keepalive_connections=10)
 API_RETRIES = 2
 # Leave room for base64 expansion and metadata below client response limits.
 DEFAULT_MEDIA_FETCH_MAX_BYTES = 8 * 1024 * 1024
+CHATGPT_UPLOAD_MAX_BYTES = 20 * 1024 * 1024
 FRAME_SOURCE_MAX_BYTES = 200 * 1024 * 1024
+MEDIA_TRANSFER_CONCURRENCY = 6
+UPLOAD_STREAM_CHUNK_BYTES = 64 * 1024
+_T = TypeVar("_T")
 # Exact observed accounts verified against the Entra tenant for openai.com.
 CHATGPT_STORAGE_HOSTS = frozenset({
     "oaisdmntpraustraliaeast.blob.core.windows.net",
@@ -206,20 +210,19 @@ class _ChatGPTMediaMiddleware(ToolMiddleware):
         if not uploads:
             return await call_next(context)
 
-        uploaded_paths = {}
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + 60
-        try:
-            for target, slot, file, media_type in uploads:
-                identity = (media_type, file.file_id, file.download_url)
-                if identity not in uploaded_paths:
-                    result = await asyncio.wait_for(
-                        _upload_chatgpt_file(file, media_type), timeout=deadline - loop.time()
-                    )
-                    uploaded_paths[identity] = result["file_path"]
-                target[slot] = uploaded_paths[identity]
-        except asyncio.TimeoutError:
-            raise ToolError("Attachment upload timed out. Attach the files again and keep the requested settings.") from None
+        unique_items: dict[tuple[ProjectType, str, str], tuple[ChatGPTFile, ProjectType]] = {}
+        for _, _, file, media_type in uploads:
+            unique_items.setdefault((media_type, file.file_id, file.download_url), (file, media_type))
+
+        identities = list(unique_items)
+        file_paths = await _upload_chatgpt_files(
+            list(unique_items.values()),
+            timeout=60.0,
+            timeout_message="Attachment upload timed out. Attach the files again and keep the requested settings.",
+        )
+        uploaded_paths = dict(zip(identities, file_paths, strict=True))
+        for target, slot, file, media_type in uploads:
+            target[slot] = uploaded_paths[(media_type, file.file_id, file.download_url)]
         return await call_next(context.copy(message=context.message.model_copy(update={"arguments": arguments})))
 
 
@@ -457,7 +460,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
     ) -> dict[str, Any]:
         if not 2 <= len(ids) + len(videos) <= 10:
             raise ToolError("Give 2 to 10 videos in all, as ids, attached videos, or both.")
-        attached = await asyncio.gather(*(_attachment(video, "video") for video in videos))   # together: each has a 60 s limit
+        attached = await _download_chatgpt_files([(video, "video") for video in videos], allow_any_mp4_audio=True) if videos else []
         return await _edit_video([*attached, *ids] if videos_first else [*ids, *attached], None, media_tools.join, name="Joined video")
 
     @mcp.tool(
@@ -578,6 +581,11 @@ def register_custom_tools(mcp: FastMCP) -> None:
 
         def edit(sources: list[Path], out: Path) -> Path:
             return media_tools.add_picture(sources[0], sources[1], out, place, size, opacity)
+        if video and image:
+            video_bytes, image_bytes = await _download_chatgpt_files(
+                [(video, "video"), (image, "image")], allow_any_mp4_audio=True,
+            )
+            return await _edit_video([video_bytes], None, edit, image_bytes, name="Video with picture")
         return await _edit_video([id or await _attachment(video, "video")], None, edit,
                                  await _attachment(image, "image") or ("image", image_id, output_index), name="Video with picture")
 
@@ -615,6 +623,11 @@ def register_custom_tools(mcp: FastMCP) -> None:
 
         def edit(sources: list[Path], out: Path) -> Path:
             return media_tools.add_sound(sources[0], sources[1], out, original_sound == "keep", volume)
+        if video and audio:
+            video_bytes, audio_bytes = await _download_chatgpt_files(
+                [(video, "video"), (audio, "audio")], allow_any_mp4_audio=True,
+            )
+            return await _edit_video([video_bytes], None, edit, audio_bytes, name="Video with sound")
         return await _edit_video([id or await _attachment(video, "video")], None, edit, await _attachment(audio, "audio") or ("audio", audio_id), name="Video with sound")
 
     @mcp.resource(
@@ -869,100 +882,354 @@ def _register_media_fetch_tool(mcp: FastMCP, media_type: ProjectType) -> None:
         )
 
 
-async def _upload_chatgpt_file(
-    file: ChatGPTFile, media_type: ProjectType,
-    use: Callable[[bytes], Awaitable[dict[str, Any]]] | None = None,
-) -> dict[str, Any]:
-    """Uploads the attachment and returns its file_path, or returns what `use(media)` makes of it instead."""
-    async def transfer() -> Any:
+def _parse_content_length(headers: httpx.Headers) -> int | None:
+    raw = headers.get("Content-Length")
+    if raw is None:
+        return None
+    stripped = raw.strip()
+    if not stripped.isascii() or not stripped.isdigit():
+        return None
+    return int(stripped)
+
+
+async def _gather_bounded(
+    task_factories: Sequence[Callable[[], Awaitable[_T]]],
+    *,
+    limit: int = MEDIA_TRANSFER_CONCURRENCY,
+) -> list[_T]:
+    if not task_factories:
+        return []
+    semaphore = asyncio.Semaphore(limit)
+
+    async def run(factory: Callable[[], Awaitable[_T]]) -> _T:
+        async with semaphore:
+            return await factory()
+
+    tasks = [asyncio.create_task(run(factory)) for factory in task_factories]
+    try:
+        return list(await asyncio.gather(*tasks))
+    except BaseException:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+
+
+class _BufferByteStream(httpx.AsyncByteStream):
+    """Streams a bytearray or memoryview in fixed-size chunks without duplicating the whole buffer."""
+
+    def __init__(self, data: bytearray | memoryview, chunk_size: int = UPLOAD_STREAM_CHUNK_BYTES) -> None:
+        self._data = data
+        self._chunk_size = chunk_size
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        view = memoryview(self._data)
+        for offset in range(0, len(view), self._chunk_size):
+            yield bytes(view[offset:offset + self._chunk_size])
+
+
+class _SharedByteBudget:
+    """Tracks a shared byte limit across concurrent streams with early Content-Length rejection."""
+
+    def __init__(self, limit: int, initial_used: int = 0) -> None:
+        self._limit = limit
+        self._streamed = initial_used
+        self._declared: dict[int, int] = {}
+        self._per_stream: dict[int, int] = {}
+
+    def _effective_total(self) -> int:
+        total = self._streamed
+        for stream_id, declared in self._declared.items():
+            streamed = self._per_stream.get(stream_id, 0)
+            if declared > streamed:
+                total += declared - streamed
+        return total
+
+    def declare(self, stream_id: int, content_length: int | None) -> bool:
+        if content_length is None:
+            return True
+        self._declared[stream_id] = content_length
+        return self._effective_total() <= self._limit
+
+    def consume(self, stream_id: int, count: int) -> bool:
+        self._streamed += count
+        self._per_stream[stream_id] = self._per_stream.get(stream_id, 0) + count
+        return self._effective_total() <= self._limit
+
+    def finish(self, stream_id: int) -> None:
+        self._declared.pop(stream_id, None)
+
+
+def _detect_attachment_extension(
+    media: bytes | bytearray,
+    media_type: ProjectType,
+    *,
+    allow_any_mp4_audio: bool = False,
+) -> str:
+    if media_type == "image" and media.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if media_type == "image" and media.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+    if media_type == "image" and media[:4] == b"RIFF" and media[8:12] == b"WEBP":
+        return "webp"
+    if media_type == "audio" and media[:4] == b"RIFF" and media[8:12] == b"WAVE":
+        return "wav"
+    if media_type == "audio" and (media.startswith(b"ID3") or (
+        len(media) >= 2 and media[0] == 0xff and media[1] & 0xe0 == 0xe0 and media[1] & 0x06
+    )):
+        return "mp3"
+    if media_type == "audio" and media[:4] == b"fLaC":
+        return "flac"
+    if media_type == "audio" and media[:4] == b"OggS" and (
+        b"OpusHead" in media[:128] or b"\x01vorbis" in media[:128]
+    ):
+        return "ogg"
+    if media_type == "audio" and media[4:8] == b"ftyp" and media[8:12] in (b"M4A ", b"M4B "):
+        return "m4a"
+    if media_type == "audio" and allow_any_mp4_audio and media[4:8] == b"ftyp":
+        return "m4a"   # any MP4 brand (isom, mp42: many recorders); `use` hands it to ffmpeg, which finds the sound
+    if media_type in {"video", "audio"} and media.startswith(b"\x1a\x45\xdf\xa3") and b"webm" in media[:4096]:
+        return "webm"
+    if media_type == "video" and media[4:8] == b"ftyp" and media[8:12] == b"qt  ":
+        return "mov"
+    if media_type == "video" and media[4:8] == b"ftyp" and media[8:12] in (
+        b"isom", b"iso2", b"iso3", b"iso4", b"iso5", b"iso6", b"mp41", b"mp42", b"avc1", b"M4V ",
+    ):
+        return "mp4"
+    raise ToolError({
+        "image": "Attach a PNG, JPEG or WebP image.",
+        "video": "Attach an MP4, MOV or WebM video matching media_type=video.",
+        "audio": "Attach MP3, WAV, M4A, FLAC, Ogg or WebM audio matching media_type=audio.",
+    }[media_type])
+
+
+def _transfer_http_error(label: str, error: httpx.HTTPStatusError) -> ToolError:
+    return ToolError(
+        f"{label.title()} transfer failed (HTTP {error.response.status_code}). "
+        f"Check the Magic Hour connection and reattach the {label} if its link expired."
+    )
+
+
+def _transfer_request_error(label: str) -> ToolError:
+    return ToolError(f"{label.title()} transfer failed. Reattach the {label} and retry the upload.")
+
+
+def _validate_chatgpt_sources(items: Sequence[tuple[ChatGPTFile, ProjectType]]) -> None:
+    for file, media_type in items:
         _require_file_host(
             file.download_url, "oaiusercontent.com",
             purpose=f"ChatGPT {media_type} source", allow_subdomains=True,
             additional_hosts=CHATGPT_STORAGE_HOSTS,
         )
+
+
+def _batch_media_label(items: Sequence[tuple[ChatGPTFile, ProjectType]]) -> str:
+    media_types = {media_type for _, media_type in items}
+    return next(iter(media_types)) if len(media_types) == 1 else "attachment"
+
+
+async def _download_chatgpt_attachment(
+    files: httpx.AsyncClient,
+    file: ChatGPTFile,
+    media_type: ProjectType,
+    *,
+    allow_any_mp4_audio: bool = False,
+) -> tuple[ProjectType, str, bytearray]:
+    try:
+        media = bytearray()
+        async with files.stream("GET", file.download_url) as source:
+            if source.status_code in {401, 403, 404, 410}:
+                raise ToolError(
+                    f"The attached {media_type} can no longer be read. Ask the user to attach it "
+                    "again through the file picker, then use the new attachment with the original settings."
+                )
+            source.raise_for_status()
+            content_length = _parse_content_length(source.headers)
+            if content_length is not None and content_length > CHATGPT_UPLOAD_MAX_BYTES:
+                raise ToolError(f"The attached {media_type} exceeds the 20 MiB upload limit.")
+            async for chunk in source.aiter_bytes():
+                if len(media) + len(chunk) > CHATGPT_UPLOAD_MAX_BYTES:
+                    raise ToolError(f"The attached {media_type} exceeds the 20 MiB upload limit.")
+                media.extend(chunk)
+    except httpx.HTTPStatusError as error:
+        raise _transfer_http_error(media_type, error) from None
+    except httpx.RequestError:
+        raise _transfer_request_error(media_type) from None
+
+    extension = _detect_attachment_extension(media, media_type, allow_any_mp4_audio=allow_any_mp4_audio)
+    return media_type, extension, media
+
+
+async def _upload_chatgpt_files(
+    items: Sequence[tuple[ChatGPTFile, ProjectType]],
+    *,
+    timeout: float = 60.0,
+    timeout_message: str | None = None,
+) -> list[str]:
+    if not items:
+        return []
+    _validate_chatgpt_sources(items)
+    label = _batch_media_label(items)
+
+    async def transfer() -> list[str]:
         async with build_api_client() as api, httpx.AsyncClient(
             timeout=API_TIMEOUT, follow_redirects=False,
         ) as files:
-            # Verify the connected account before fetching a third-party file.
+            # Verify the connected account once before fetching third-party files.
             account = await api.get("/v1/account")
             account.raise_for_status()
-            media = bytearray()
-            async with files.stream("GET", file.download_url) as source:
-                if source.status_code in {401, 403, 404, 410}:
-                    raise ToolError(
-                        f"The attached {media_type} can no longer be read. Ask the user to attach it "
-                        "again through the file picker, then use the new attachment with the original settings."
-                    )
-                source.raise_for_status()
-                async for chunk in source.aiter_bytes():
-                    if len(media) + len(chunk) > 20 * 1024 * 1024:
-                        raise ToolError(f"The attached {media_type} exceeds the 20 MiB upload limit.")
-                    media.extend(chunk)
 
-            if media_type == "image" and media.startswith(b"\x89PNG\r\n\x1a\n"):
-                extension = "png"
-            elif media_type == "image" and media.startswith(b"\xff\xd8\xff"):
-                extension = "jpg"
-            elif media_type == "image" and media[:4] == b"RIFF" and media[8:12] == b"WEBP":
-                extension = "webp"
-            elif media_type == "audio" and media[:4] == b"RIFF" and media[8:12] == b"WAVE":
-                extension = "wav"
-            elif media_type == "audio" and (media.startswith(b"ID3") or (
-                len(media) >= 2 and media[0] == 0xff and media[1] & 0xe0 == 0xe0 and media[1] & 0x06
-            )):
-                extension = "mp3"
-            elif media_type == "audio" and media[:4] == b"fLaC":
-                extension = "flac"
-            elif media_type == "audio" and media[:4] == b"OggS" and (
-                b"OpusHead" in media[:128] or b"\x01vorbis" in media[:128]
-            ):
-                extension = "ogg"
-            elif media_type == "audio" and media[4:8] == b"ftyp" and media[8:12] in (b"M4A ", b"M4B "):
-                extension = "m4a"
-            elif media_type == "audio" and use and media[4:8] == b"ftyp":
-                extension = "m4a"   # any MP4 brand (isom, mp42: many recorders); `use` hands it to ffmpeg, which finds the sound
-            elif media_type in {"video", "audio"} and media.startswith(b"\x1a\x45\xdf\xa3") and b"webm" in media[:4096]:
-                extension = "webm"
-            elif media_type == "video" and media[4:8] == b"ftyp" and media[8:12] == b"qt  ":
-                extension = "mov"
-            elif media_type == "video" and media[4:8] == b"ftyp" and media[8:12] in (
-                b"isom", b"iso2", b"iso3", b"iso4", b"iso5", b"iso6", b"mp41", b"mp42", b"avc1", b"M4V ",
-            ):
-                extension = "mp4"
-            else:
-                raise ToolError({
-                    "image": "Attach a PNG, JPEG or WebP image.",
-                    "video": "Attach an MP4, MOV or WebM video matching media_type=video.",
-                    "audio": "Attach MP3, WAV, M4A, FLAC, Ogg or WebM audio matching media_type=audio.",
-                }[media_type])
-
-            if use:   # `use` runs after this, outside the 60 s transfer limit
-                return bytes(media)
-            return {"file_path": await _upload_file(api, files, media_type, extension, bytes(media))}
+            downloaded = await _gather_bounded(
+                [
+                    (lambda f=file, mt=media_type: _download_chatgpt_attachment(files, f, mt))
+                    for file, media_type in items
+                ],
+                limit=MEDIA_TRANSFER_CONCURRENCY,
+            )
+            return await _upload_files(
+                api,
+                files,
+                downloaded,
+                concurrency=MEDIA_TRANSFER_CONCURRENCY,
+                on_put_error=lambda mt, err: (
+                    _transfer_http_error(mt, err)
+                    if isinstance(err, httpx.HTTPStatusError)
+                    else _transfer_request_error(mt)
+                ),
+            )
 
     try:
-        done = await asyncio.wait_for(transfer(), timeout=60.0)
+        return await asyncio.wait_for(transfer(), timeout=timeout)
     except httpx.HTTPStatusError as error:
-        raise ToolError(
-            f"{media_type.title()} transfer failed (HTTP {error.response.status_code}). "
-            f"Check the Magic Hour connection and reattach the {media_type} if its link expired."
-        ) from None
+        raise _transfer_http_error(label, error) from None
+    except httpx.RequestError:
+        raise _transfer_request_error(label) from None
+    except asyncio.TimeoutError:
+        if timeout_message is not None:
+            raise ToolError(timeout_message) from None
+        raise _transfer_request_error(label) from None
+
+
+async def _download_chatgpt_files(
+    items: Sequence[tuple[ChatGPTFile, ProjectType]],
+    *,
+    allow_any_mp4_audio: bool = False,
+    timeout: float = 60.0,
+) -> list[bytes]:
+    if not items:
+        return []
+    _validate_chatgpt_sources(items)
+    label = _batch_media_label(items)
+
+    async def transfer() -> list[bytes]:
+        async with build_api_client() as api, httpx.AsyncClient(
+            timeout=API_TIMEOUT, follow_redirects=False,
+        ) as files:
+            # Verify the connected account once before fetching third-party files.
+            account = await api.get("/v1/account")
+            account.raise_for_status()
+            downloaded = await _gather_bounded(
+                [
+                    (lambda f=file, mt=media_type: _download_chatgpt_attachment(
+                        files, f, mt, allow_any_mp4_audio=allow_any_mp4_audio,
+                    ))
+                    for file, media_type in items
+                ],
+                limit=MEDIA_TRANSFER_CONCURRENCY,
+            )
+            result: list[bytes] = []
+            for _, _, media in downloaded:
+                result.append(bytes(media))
+                media.clear()
+            return result
+
+    try:
+        return await asyncio.wait_for(transfer(), timeout=timeout)
+    except httpx.HTTPStatusError as error:
+        raise _transfer_http_error(label, error) from None
     except (httpx.RequestError, asyncio.TimeoutError):
-        raise ToolError(f"{media_type.title()} transfer failed. Reattach the {media_type} and retry the upload.") from None
-    return await use(done) if use else done
+        raise _transfer_request_error(label) from None
 
 
-async def _upload_file(api: httpx.AsyncClient, files: httpx.AsyncClient, media_type: ProjectType, extension: str, data: bytes) -> str:
-    response = await api.post("/v1/files/upload-urls", json={"items": [{"type": media_type, "extension": extension}]})
-    response.raise_for_status()
-    item = response.json()["items"][0]
-    _require_file_host(
-        item["upload_url"], urlparse(MCP_APP_MEDIA_ORIGIN).hostname,
-        purpose="Magic Hour upload destination",
-    )
-    uploaded = await files.put(item["upload_url"], content=data)
+async def _upload_chatgpt_file(
+    file: ChatGPTFile, media_type: ProjectType,
+    use: Callable[[bytes], Awaitable[dict[str, Any]]] | None = None,
+) -> dict[str, Any]:
+    """Uploads the attachment and returns its file_path, or returns what `use(media)` makes of it instead."""
+    if use is None:
+        return {"file_path": (await _upload_chatgpt_files([(file, media_type)], timeout=60.0))[0]}
+    done = (await _download_chatgpt_files([(file, media_type)], allow_any_mp4_audio=True, timeout=60.0))[0]
+    return await use(done)
+
+
+async def _put_upload(
+    files: httpx.AsyncClient,
+    upload_url: str,
+    data: bytes | bytearray | memoryview,
+) -> None:
+    if isinstance(data, bytes):
+        uploaded = await files.put(upload_url, content=data)
+    else:
+        uploaded = await files.put(
+            upload_url,
+            content=_BufferByteStream(data),
+            headers={"Content-Length": str(len(data))},
+        )
     uploaded.raise_for_status()
-    return item["file_path"]
+
+
+async def _upload_files(
+    api: httpx.AsyncClient,
+    files: httpx.AsyncClient,
+    items: Sequence[tuple[ProjectType, str, bytes | bytearray | memoryview]],
+    *,
+    concurrency: int = MEDIA_TRANSFER_CONCURRENCY,
+    on_put_error: Callable[[ProjectType, Exception], BaseException] | None = None,
+) -> list[str]:
+    if not items:
+        return []
+    response = await api.post(
+        "/v1/files/upload-urls",
+        json={"items": [{"type": media_type, "extension": extension} for media_type, extension, _ in items]},
+    )
+    response.raise_for_status()
+    targets = response.json()["items"]
+    if len(targets) != len(items):
+        raise ToolError("Magic Hour returned an unexpected number of upload URLs. Retry the upload.")
+    upload_host = urlparse(MCP_APP_MEDIA_ORIGIN).hostname or ""
+    for target in targets:
+        _require_file_host(
+            target["upload_url"], upload_host,
+            purpose="Magic Hour upload destination",
+        )
+
+    async def put_one(media_type: ProjectType, upload_url: str, data: bytes | bytearray | memoryview) -> None:
+        try:
+            await _put_upload(files, upload_url, data)
+        except (httpx.HTTPStatusError, httpx.RequestError) as error:
+            if on_put_error is not None:
+                raise on_put_error(media_type, error) from None
+            raise
+
+    await _gather_bounded(
+        [
+            (lambda mt=media_type, url=target["upload_url"], buf=data: put_one(mt, url, buf))
+            for (media_type, _, data), target in zip(items, targets, strict=True)
+        ],
+        limit=concurrency,
+    )
+    return [target["file_path"] for target in targets]
+
+
+async def _upload_file(
+    api: httpx.AsyncClient,
+    files: httpx.AsyncClient,
+    media_type: ProjectType,
+    extension: str,
+    data: bytes | bytearray | memoryview,
+) -> str:
+    return (await _upload_files(api, files, [(media_type, extension, data)]))[0]
 
 
 async def _from_project_video(
@@ -974,31 +1241,65 @@ async def _from_project_video(
     bytes of an attached video instead). The file of
     project `also` (its type, its id, and optionally which output, from 1), a sound or a picture, is added at the end of the list; so are the bytes of an attachment."""
     ids = [project_id] if isinstance(project_id, (str, bytes)) else project_id   # bytes: one attached video
+    sources = [("video", one) for one in ids] + ([also] if isinstance(also, tuple) else [])
     with tempfile.TemporaryDirectory() as folder:
-        videos, size = [], 0   # the size limit is for all the videos together
-        for kind, one, *at in [("video", one) for one in ids] + ([also] if isinstance(also, tuple) else []):
-            videos.append(Path(folder) / f"video{len(videos)}.mp4")
+        videos = [Path(folder) / f"video{i}.mp4" for i in range(len(sources))]
+        size = 0   # the size limit is for all the videos together
+        remote_sources: list[tuple[int, ProjectType, str, int]] = []
+        for i, (kind, one, *at) in enumerate(sources):
             if isinstance(one, bytes):
-                videos[-1].write_bytes(one)
                 size += len(one)
                 if size > FRAME_SOURCE_MAX_BYTES:
                     raise ToolError("The source videos exceed the 200 MiB limit for this tool, which covers all sources together.")
+                videos[i].write_bytes(one)
                 continue
-            project = await _read_project(api, kind, one)
-            urls = _project_download_urls(project)
-            if project.get("status") != "complete" or len(urls) < (at or [1])[0]:
-                raise ToolError(f"{kind.title()} project {one} is {project.get('status')} with {len(urls)} downloads. This needs a completed {kind}.")
-            url = urls[(at or [1])[0] - 1]
-            _require_file_host(url, urlparse(MCP_APP_MEDIA_ORIGIN).hostname, purpose=f"Magic Hour {kind} download")
-            async with files.stream("GET", url) as source:
-                if source.status_code >= 400:   # not raise_for_status: its text carries the signed link
-                    raise ToolError(f"Video download failed (HTTP {source.status_code}). Read the project again for a fresh link, then retry.")
-                with videos[-1].open("wb") as file:
-                    async for chunk in source.aiter_bytes():
-                        size += len(chunk)
-                        if size > FRAME_SOURCE_MAX_BYTES:
-                            raise ToolError("The source video exceeds the 200 MiB limit for this tool, which covers all sources together.")
-                        file.write(chunk)
+            remote_sources.append((i, kind, one, (at or [1])[0]))
+
+        if remote_sources:
+            download_host = urlparse(MCP_APP_MEDIA_ORIGIN).hostname or ""
+
+            async def resolve_source(index: int, kind: ProjectType, one: str, output_index: int) -> tuple[int, str]:
+                project = await _read_project(api, kind, one)
+                urls = _project_download_urls(project)
+                if project.get("status") != "complete" or len(urls) < output_index:
+                    raise ToolError(f"{kind.title()} project {one} is {project.get('status')} with {len(urls)} downloads. This needs a completed {kind}.")
+                url = urls[output_index - 1]
+                _require_file_host(url, download_host, purpose=f"Magic Hour {kind} download")
+                return index, url
+
+            resolved = await _gather_bounded(
+                [
+                    (lambda idx=i, k=kind, pid=one, oi=output_index: resolve_source(idx, k, pid, oi))
+                    for i, kind, one, output_index in remote_sources
+                ],
+                limit=MEDIA_TRANSFER_CONCURRENCY,
+            )
+
+            budget = _SharedByteBudget(FRAME_SOURCE_MAX_BYTES, initial_used=size)
+
+            async def download_source(index: int, url: str) -> None:
+                async with files.stream("GET", url) as source:
+                    if source.status_code >= 400:   # not raise_for_status: its text carries the signed link
+                        raise ToolError(f"Video download failed (HTTP {source.status_code}). Read the project again for a fresh link, then retry.")
+                    if not budget.declare(index, _parse_content_length(source.headers)):
+                        raise ToolError("The source video exceeds the 200 MiB limit for this tool, which covers all sources together.")
+                    try:
+                        with videos[index].open("wb") as file:
+                            async for chunk in source.aiter_bytes():
+                                if not budget.consume(index, len(chunk)):
+                                    raise ToolError("The source video exceeds the 200 MiB limit for this tool, which covers all sources together.")
+                                file.write(chunk)
+                    finally:
+                        budget.finish(index)
+
+            await _gather_bounded(
+                [
+                    (lambda idx=index, u=url: download_source(idx, u))
+                    for index, url in resolved
+                ],
+                limit=MEDIA_TRANSFER_CONCURRENCY,
+            )
+
         if isinstance(also, bytes):
             videos.append(Path(folder) / "attached")
             videos[-1].write_bytes(also)
@@ -1061,9 +1362,14 @@ async def _edit_video(project_id: str | list[str | bytes] | None, attached: Chat
     async def save(api: httpx.AsyncClient, files: httpx.AsyncClient, made: tuple[bytes, bytes, float]) -> dict[str, Any]:
         part, poster, seconds = made
         try:
+            video_path, image_path = await _upload_files(
+                api,
+                files,
+                [("video", "mp4", part), ("image", "jpg", poster)],
+            )
             assets = {
-                "video_file_path": await _upload_file(api, files, "video", "mp4", part),
-                "image_file_path": await _upload_file(api, files, "image", "jpg", poster),
+                "video_file_path": video_path,
+                "image_file_path": image_path,
             }
         except httpx.HTTPStatusError as error:
             raise ToolError(f"Edited video upload failed (HTTP {error.response.status_code}). Check the Magic Hour connection, then retry.") from None
@@ -1235,6 +1541,11 @@ async def _fetch_media_bytes(download_url: str, expected_prefix: str, max_bytes:
                 response.headers.get("Content-Type"),
                 expected_prefix,
             )
+            content_length = _parse_content_length(response.headers)
+            if content_length is not None and content_length > max_bytes:
+                raise InlineMediaTooLargeError(
+                    f"Downloaded media is too large for inline MCP content ({content_length} bytes > {max_bytes} bytes)."
+                )
 
             media = bytearray()
             async for chunk in response.aiter_bytes():
@@ -1274,44 +1585,79 @@ async def _project_to_tool_result(
     if status == "complete" and _can_inline_media(project_type, include_inline_downloads, max_inline_downloads):
         media_project_type = project_type
         assert media_project_type in {"image", "audio"}
+        inline_urls = download_urls[:max_inline_downloads]
         remaining_inline_bytes = DEFAULT_MEDIA_FETCH_MAX_BYTES
-        for index, download_url in enumerate(download_urls[:max_inline_downloads], start=1):
+        budget_exhausted = False
+
+        async def fetch_one(download_url: str, max_bytes: int) -> tuple[bytes, str] | Exception:
+            try:
+                return await _fetch_media_bytes(
+                    download_url,
+                    expected_prefix=f"{media_project_type}/",
+                    max_bytes=max_bytes,
+                )
+            except Exception as exc:
+                return exc
+
+        for start in range(0, len(inline_urls), MEDIA_TRANSFER_CONCURRENCY):
             if remaining_inline_bytes <= 0:
                 content.append(TextContent(
                     type="text",
                     text="Inline preview limit reached. Use exact_download_urls for the remaining outputs.",
                 ))
+                budget_exhausted = True
                 break
-            try:
-                data, mime_type = await _fetch_media_bytes(
-                    download_url,
-                    expected_prefix=f"{media_project_type}/",
-                    max_bytes=min(max_bytes_per_download, remaining_inline_bytes),
-                )
-            except Exception as exc:
-                if distinct_id is not None:
-                    await analytics.capture_mcp(
-                        "media_inline_download_failed",
-                        {
-                            "project_type": project_type,
-                            "error_type": type(exc).__name__,
-                            "http_status": exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None,
-                        },
-                        distinct_id=distinct_id,
-                    )
-                content.append(
-                    TextContent(
-                        type="text",
-                        text=f"Inline {project_type} download {index} could not be fetched: {exc}",
-                    )
-                )
-                continue
+            batch_urls = inline_urls[start:start + MEDIA_TRANSFER_CONCURRENCY]
+            wave_limit = min(max_bytes_per_download, remaining_inline_bytes)
+            outcomes = await asyncio.gather(*(fetch_one(url, wave_limit) for url in batch_urls))
 
-            remaining_inline_bytes -= len(data)
-            if media_project_type == "image":
-                content.append(_media_content("image", data, mime_type))
-            else:
-                content.append(_media_content("audio", data, mime_type))
+            for offset, outcome in enumerate(outcomes):
+                index = start + offset + 1
+                if remaining_inline_bytes <= 0:
+                    content.append(TextContent(
+                        type="text",
+                        text="Inline preview limit reached. Use exact_download_urls for the remaining outputs.",
+                    ))
+                    budget_exhausted = True
+                    break
+
+                if isinstance(outcome, Exception):
+                    exc: Exception | None = outcome
+                    data = b""
+                    mime_type = ""
+                else:
+                    data, mime_type = outcome
+                    if len(data) > remaining_inline_bytes:
+                        exc = InlineMediaTooLargeError(
+                            f"Downloaded media is too large for inline MCP content ({len(data)} bytes > {remaining_inline_bytes} bytes)."
+                        )
+                    else:
+                        exc = None
+
+                if exc is not None:
+                    if distinct_id is not None:
+                        await analytics.capture_mcp(
+                            "media_inline_download_failed",
+                            {
+                                "project_type": project_type,
+                                "error_type": type(exc).__name__,
+                                "http_status": exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None,
+                            },
+                            distinct_id=distinct_id,
+                        )
+                    content.append(
+                        TextContent(
+                            type="text",
+                            text=f"Inline {project_type} download {index} could not be fetched: {exc}",
+                        )
+                    )
+                    continue
+
+                remaining_inline_bytes -= len(data)
+                content.append(_media_content(media_project_type, data, mime_type))
+
+            if budget_exhausted:
+                break
 
         remaining_downloads = len(download_urls) - max_inline_downloads
         if remaining_downloads > 0:

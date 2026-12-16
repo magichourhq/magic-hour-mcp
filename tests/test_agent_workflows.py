@@ -155,9 +155,11 @@ class AgentWorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((result["id"], result["status"]), ("job-2", "queued"))   # "queued" starts the result card
         saved = self.jobs["job-2"]
         self.assertEqual(saved["path"], "/v1/video-import")
-        self.assertEqual(saved["payload"]["assets"], {"video_file_path": "api-assets/test/0.mp4", "image_file_path": "api-assets/test/0.jpg"})
+        self.assertEqual(saved["payload"]["assets"], {"video_file_path": "api-assets/test/0.mp4", "image_file_path": "api-assets/test/1.jpg"})
         self.assertAlmostEqual(saved["payload"]["end_seconds"], 0.5, delta=0.1)   # the length of the kept part
-        self.assertTrue(self.uploads["/0.jpg"].startswith(b"\xff\xd8\xff"))   # the poster, from the kept part
+        self.assertTrue(self.uploads["/1.jpg"].startswith(b"\xff\xd8\xff"))   # the poster, from the kept part
+        upload_url_calls = [r for r in self.requests if r == ("POST", "https://api.example.test/v1/files/upload-urls")]
+        self.assertEqual(len(upload_url_calls), 1)   # video and poster share one upload-urls request
         attachment = {"download_url": "https://files.oaiusercontent.com/file-1?sig=test", "file_id": "file-1"}
         attached = data(await self.caller.call_tool("trim_video", {"video": attachment, "end_seconds": 0.5}))
         self.assertEqual(self.jobs[attached["id"]]["path"], "/v1/video-import")   # an attached video is saved the same way
