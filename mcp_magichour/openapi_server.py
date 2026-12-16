@@ -344,38 +344,40 @@ def register_custom_tools(mcp: FastMCP) -> None:
         name="get_last_frame",
         title="Get last frame of video",
         description=(
-            "Takes the last frame of a completed Magic Hour video project and uploads it as an image to the "
-            "connected account. Returns file_path, usable as the start image of create_video_from_image to "
-            "continue the video from where it ends. Does not generate media or spend credits."
+            "Takes the last frame of a completed Magic Hour video project (id) or of a video attached in ChatGPT "
+            "(video, up to 20 MiB) and uploads it as an image to the connected account. Returns file_path, "
+            "usable as the start image of create_video_from_image to continue the video from where it ends. "
+            "Does not generate media or spend credits."
         ),
+        meta={"openai/fileParams": ["video"]},
         annotations=ToolAnnotations(
             title="Get last frame of video", readOnlyHint=False,
             destructiveHint=False, idempotentHint=False, openWorldHint=False,
         ),
     )
-    async def get_last_frame(
-        id: Annotated[str, Field(min_length=1, description="ID of a completed video project on the connected account.")],
-    ) -> dict[str, str]:
-        return await _frame_file_path(id, media_tools.last_frame)
+    async def get_last_frame(id: VideoProjectId = None, video: AttachedVideo = None) -> dict[str, str]:
+        _one_video(id, video)
+        return await _frame_file_path(id or await _attachment(video, "video"), media_tools.last_frame)
 
     @mcp.tool(
         name="get_first_frame",
         title="Get first frame of video",
         description=(
-            "Takes the first frame of a completed Magic Hour video project and uploads it as an image to the "
-            "connected account. Returns file_path, usable wherever a tool takes an image: for example to edit "
-            "the frame and animate the result, or as the end image of create_video_from_image so a new clip "
-            "ends where this video starts. Does not generate media or spend credits."
+            "Takes the first frame of a completed Magic Hour video project (id) or of a video attached in "
+            "ChatGPT (video, up to 20 MiB) and uploads it as an image to the connected account. Returns "
+            "file_path, usable wherever a tool takes an image: for example to edit the frame and animate the "
+            "result, or as the end image of create_video_from_image so a new clip ends where this video "
+            "starts. Does not generate media or spend credits."
         ),
+        meta={"openai/fileParams": ["video"]},
         annotations=ToolAnnotations(
             title="Get first frame of video", readOnlyHint=False,
             destructiveHint=False, idempotentHint=False, openWorldHint=False,
         ),
     )
-    async def get_first_frame(
-        id: Annotated[str, Field(min_length=1, description="ID of a completed video project on the connected account.")],
-    ) -> dict[str, str]:
-        return await _frame_file_path(id, media_tools.first_frame)
+    async def get_first_frame(id: VideoProjectId = None, video: AttachedVideo = None) -> dict[str, str]:
+        _one_video(id, video)
+        return await _frame_file_path(id or await _attachment(video, "video"), media_tools.first_frame)
 
     @mcp.tool(
         name="trim_video",
@@ -971,7 +973,7 @@ async def _from_project_video(
     `video` is one file for one id, and a list of files, in order, for a list of ids (an id may be the
     bytes of an attached video instead). The file of
     project `also` (its type, its id, and optionally which output, from 1), a sound or a picture, is added at the end of the list; so are the bytes of an attachment."""
-    ids = [project_id] if isinstance(project_id, str) else project_id
+    ids = [project_id] if isinstance(project_id, (str, bytes)) else project_id   # bytes: one attached video
     with tempfile.TemporaryDirectory() as folder:
         videos, size = [], 0   # the size limit is for all the videos together
         for kind, one, *at in [("video", one) for one in ids] + ([also] if isinstance(also, tuple) else []):
@@ -1007,7 +1009,7 @@ async def _from_project_video(
             raise ToolError(f"Could not read {' or '.join(dict.fromkeys('an attachment' if isinstance(name, bytes) else f'project {name}' for name in names))}.") from None
 
 
-async def _frame_file_path(project_id: str, take: Callable[[Path, Path], Path]) -> dict[str, str]:
+async def _frame_file_path(project_id: str | bytes, take: Callable[[Path, Path], Path]) -> dict[str, str]:
     async with build_api_client() as api, httpx.AsyncClient(timeout=API_TIMEOUT, follow_redirects=False) as files:
         data = await _from_project_video(api, files, project_id, lambda video, folder: take(video, folder / "frame.jpg").read_bytes())
         try:

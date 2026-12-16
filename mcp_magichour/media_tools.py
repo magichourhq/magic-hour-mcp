@@ -82,9 +82,14 @@ def probe(file: Path) -> dict:
             "fps": float(fps[1]) if fps else 0.0, "sar": int(sar[1]) / int(sar[2]) if sar and int(sar[1]) and int(sar[2]) else 1.0}
 
 
+# A frame as shown: an attached camera file can have pixels that are not square. The width is capped because the pixel
+# ratio is a header field: a 130 KB 3840x2160 file marked 8:1 made a 30720 px wide frame and took 3.9 GB.
+SHOWN = "scale='min(iw*sar,8192)':ih"
+
+
 def last_frame(video: Path, out: Path) -> Path:
     # no -frames:v 1: each frame of the last second overwrites `out`, so the true last frame is the one kept
-    grab = ["-i", str(video), "-update", "1", "-q:v", "2", str(out)]
+    grab = ["-i", str(video), "-vf", SHOWN, "-update", "1", "-q:v", "2", str(out)]
     try:
         _ffmpeg(["-sseof", "-1", *grab])
     except RuntimeError:
@@ -98,7 +103,7 @@ def last_frame(video: Path, out: Path) -> Path:
 
 def first_frame(video: Path, out: Path) -> Path:
     """The end frame of a clip made to fit before this one."""
-    _ffmpeg(["-i", str(video), "-frames:v", "1", "-q:v", "2", str(out)])
+    _ffmpeg(["-i", str(video), "-vf", SHOWN, "-frames:v", "1", "-q:v", "2", str(out)])
     return out
 
 
