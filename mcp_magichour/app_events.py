@@ -56,7 +56,7 @@ async def capture_app_event(request: Request) -> Response:
     return Response(
         status_code=202,
         headers={"Cache-Control": "no-store"},
-        background=BackgroundTask(analytics.capture, event, properties),
+        background=BackgroundTask(analytics.capture_and_flush, event, properties),
     )
 
 
