@@ -431,10 +431,13 @@ def register_custom_tools(mcp: FastMCP) -> None:
         name="join_videos",
         title="Join videos",
         description=(
-            "Joins completed Magic Hour video projects end to end, with hard cuts, in the order given, and saves "
-            "the result as a new video project on the connected account. Every clip is fitted to the first "
-            "clip's shape and frame rate. The sources are not changed. Does not generate media or spend credits."
+            "Joins videos end to end, with hard cuts, and saves the result as a new video project on the connected "
+            "account. The videos are completed Magic Hour video projects (ids), videos attached in ChatGPT "
+            "(videos, up to 20 MiB each), or both: 2 to 10 in all, the projects first unless videos_first. Every "
+            "clip is fitted to the first clip's shape and frame rate. The sources are not changed. Does not "
+            "generate media or spend credits."
         ),
+        meta={"openai/fileParams": ["videos"]},
         app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
         annotations=ToolAnnotations(
             title="Join videos", readOnlyHint=False,
@@ -442,11 +445,18 @@ def register_custom_tools(mcp: FastMCP) -> None:
         ),
     )
     async def join_videos(
-        ids: Annotated[list[Annotated[str, Field(min_length=1)]], Field(min_length=2, max_length=10, description=(
+        ids: Annotated[list[Annotated[str, Field(min_length=1)]], Field(max_length=10, description=(
             "IDs of completed video projects on the connected account, in playing order. Up to 200 MiB in all."
-        ))],
+        ))] = [],
+        videos: Annotated[list[ChatGPTFile], Field(max_length=5, description=(
+            "Native ChatGPT video attachments, each containing download_url and file_id, in playing order."
+        ))] = [],
+        videos_first: Annotated[bool, Field(description="The attached videos play before the projects.")] = False,
     ) -> dict[str, Any]:
-        return await _edit_video(ids, None, media_tools.join)
+        if not 2 <= len(ids) + len(videos) <= 10:
+            raise ToolError("Give 2 to 10 videos in all, as ids, attached videos, or both.")
+        attached = [await _attachment(video, "video") for video in videos]
+        return await _edit_video([*attached, *ids] if videos_first else [*ids, *attached], None, media_tools.join)
 
     @mcp.tool(
         name="create_title_card",
