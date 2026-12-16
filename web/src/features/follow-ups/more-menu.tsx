@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import type { FollowUp } from "./follow-ups";
+import type { CardAction } from "./follow-ups";
 import "./more-menu.css";
 
 function Chevron({ up }: { up: boolean }) {
@@ -22,10 +22,9 @@ function nextFocusIndex(key: string, current: number, count: number): number | n
   }
 }
 
-export function MoreMenu({ items, disabled, onSelect }: {
-  items: FollowUp[];
+export function MoreMenu({ items, disabled }: {
+  items: CardAction[];
   disabled: boolean;
-  onSelect: (item: FollowUp) => void;
 }) {
   const [open, setOpen] = useState(false);
   const menuId = useId();
@@ -72,10 +71,10 @@ export function MoreMenu({ items, disabled, onSelect }: {
     buttonRef.current?.focus();
   };
 
-  const selectItem = (item: FollowUp) => {
+  const selectItem = (item: CardAction) => {
     if (disabled) return;
     closeAndFocusButton();
-    onSelect(item);
+    item.onClick();
   };
 
   const onButtonKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
