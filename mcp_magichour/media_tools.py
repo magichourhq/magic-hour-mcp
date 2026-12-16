@@ -288,16 +288,20 @@ PICTURE_PLACES = {"top_left": ("{m}", "{m}"), "top_right": ("W-w-{m}", "{m}"), "
 
 
 def add_picture(video: Path, picture: Path, out: Path, place: str = "top_right", size: float = 0.15, opacity: float = 1.0) -> Path:
-    """A picture (a logo; a clear background stays clear) on a video, for its whole length. size: the share of the
+    """A picture (a logo; a clear background stays clear, an animation repeats) on a video, for its whole length. size: the share of the
     video's width and height the picture fits in. Keeps the sound."""
     info = probe(video)
     if not info["width"]:
         raise ValueError("This file has no picture.")
     x, y = (p.format(m=round(min(info["width"], info["height"]) * 0.03)) for p in PICTURE_PLACES[place])   # a gap to the edges
-    box = f"{max(2, round(info['width'] * size))}:{max(2, round(info['height'] * size))}"
-    # looped, with shortest=1: a single frame is dropped when the video starts a moment after 0 s
-    graph = (f"[1:v]format=rgba,scale={box}:force_original_aspect_ratio=decrease,colorchannelmixer=aa={opacity:.2f},loop=-1:1[p];"
-             f"[0:v][p]overlay={x}:{y}:shortest=1,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p[v]")
+    w, h = max(2, round(info["width"] * size)), max(2, round(info["height"] * size))
+    # square pixels first, or the picture is stretched with the video. premultiply: no dark edge from the clear pixels' hidden color.
+    # No side under 2 px: a 3000x40 banner scaled to 26x0 failed. Looped whole (an animation plays on), with shortest=1:
+    # a single frame is dropped when the video starts a moment after 0 s
+    graph = ("[0:v]scale=trunc(iw*sar/2)*2:ih,setsar=1[b];[1:v]format=rgba,premultiply=inplace=1,"
+             f"scale=w='max(2,min({w},iw*{h}/ih))':h='max(2,min({h},ih*{w}/iw))',unpremultiply=inplace=1,"
+             f"colorchannelmixer=aa={opacity:.2f},loop=-1:32767[p];"
+             f"[b][p]overlay={x}:{y}:shortest=1,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p[v]")
     _ffmpeg(["-i", str(video), "-i", str(picture), "-filter_complex", graph, "-map", "[v]", "-map", "0:a:0?", "-c:v", "libx264", "-crf", "18", "-c:a", "aac", str(out)])
     return out
 

@@ -505,7 +505,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         description=(
             "Puts the picture of a completed Magic Hour image project (a logo, a watermark, a sticker) on a completed "
             "video project, for the whole video, and saves the result as a new video project on the connected "
-            "account. A clear background stays clear. The sources are not changed. Does not generate media or "
+            "account. A clear background stays clear and an animated picture repeats. The sources are not changed. Does not generate media or "
             "spend credits. For words, use add_text_to_video."
         ),
         app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
@@ -517,6 +517,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
     async def add_picture_to_video(
         id: Annotated[str, Field(min_length=1, description="ID of a completed video project on the connected account.")],
         image_id: Annotated[str, Field(min_length=1, description="ID of a completed image project on the connected account.")],
+        output_index: Annotated[int, Field(ge=1, description="Which picture of the image project, from 1, when it has several.")] = 1,
         place: Literal["top_left", "top_right", "bottom_left", "bottom_right", "center"] = "top_right",
         size: Annotated[float, Field(ge=0.02, le=1, description=(
             "The share of the video's width and height the picture fits in; 0.15 is a small corner logo."
@@ -524,7 +525,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         opacity: Annotated[float, Field(ge=0.05, le=1, description="1 is solid; about 0.5 for a watermark.")] = 1,
     ) -> dict[str, Any]:
         return await _edit_video(
-            [id], None, lambda sources, out: media_tools.add_picture(sources[0], sources[1], out, place, size, opacity), ("image", image_id),
+            [id], None, lambda sources, out: media_tools.add_picture(sources[0], sources[1], out, place, size, opacity), ("image", image_id, output_index),
         )
 
     @mcp.tool(
@@ -900,22 +901,23 @@ async def _upload_file(api: httpx.AsyncClient, files: httpx.AsyncClient, media_t
 
 async def _from_project_video(
     api: httpx.AsyncClient, files: httpx.AsyncClient, project_id: str | list[str], make: Callable[[Any, Path], Any],
-    also: tuple[ProjectType, str] | None = None,
+    also: tuple | None = None,
 ) -> Any:
     """Downloads completed video projects and returns what `make(video, folder)` builds from them.
     `video` is one file for one id, and a list of files, in order, for a list of ids. The file of
-    project `also` (its type, its id), a sound or a picture, is added at the end of the list."""
+    project `also` (its type, its id, and optionally which output, from 1), a sound or a picture, is added at the end of the list."""
     ids = [project_id] if isinstance(project_id, str) else project_id
     with tempfile.TemporaryDirectory() as folder:
         videos, size = [], 0   # the size limit is for all the videos together
-        for kind, one in [("video", one) for one in ids] + ([also] if also else []):
+        for kind, one, *at in [("video", one) for one in ids] + ([also] if also else []):
             project = await _read_project(api, kind, one)
             urls = _project_download_urls(project)
-            if project.get("status") != "complete" or not urls:
+            if project.get("status") != "complete" or len(urls) < (at or [1])[0]:
                 raise ToolError(f"{kind.title()} project {one} is {project.get('status')} with {len(urls)} downloads. This needs a completed {kind}.")
-            _require_file_host(urls[0], urlparse(MCP_APP_MEDIA_ORIGIN).hostname, purpose=f"Magic Hour {kind} download")
+            url = urls[(at or [1])[0] - 1]
+            _require_file_host(url, urlparse(MCP_APP_MEDIA_ORIGIN).hostname, purpose=f"Magic Hour {kind} download")
             videos.append(Path(folder) / f"video{len(videos)}.mp4")
-            async with files.stream("GET", urls[0]) as source:
+            async with files.stream("GET", url) as source:
                 if source.status_code >= 400:   # not raise_for_status: its text carries the signed link
                     raise ToolError(f"Video download failed (HTTP {source.status_code}). Read the project again for a fresh link, then retry.")
                 with videos[-1].open("wb") as file:
@@ -927,7 +929,7 @@ async def _from_project_video(
         try:
             return await asyncio.to_thread(make, videos if isinstance(project_id, list) else videos[0], Path(folder))
         except RuntimeError:
-            raise ToolError(f"Could not read project {' or '.join([*ids, *(also or ())[1:]])}.") from None
+            raise ToolError(f"Could not read project {' or '.join([*ids, *(also or ())[1:2]])}.") from None
 
 
 async def _frame_file_path(project_id: str, take: Callable[[Path, Path], Path]) -> dict[str, str]:
@@ -953,7 +955,7 @@ AttachedVideo = Annotated[ChatGPTFile, Field(description="Native ChatGPT video a
 
 
 async def _edit_video(project_id: str | list[str] | None, attached: ChatGPTFile | None, edit: Callable[[Any, Path], Any],
-                      also: tuple[ProjectType, str] | None = None) -> dict[str, Any]:
+                      also: tuple | None = None) -> dict[str, Any]:
     """Saves what `edit(source, out)` writes, from a video project or an attachment, as a new video project.
     A list of project ids gives `edit` a list of files, with the file of project `also` (its type, its id) last."""
     if bool(project_id) == bool(attached):
