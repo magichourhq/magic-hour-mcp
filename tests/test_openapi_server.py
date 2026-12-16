@@ -1,3 +1,4 @@
+import asyncio
 import json
 import re
 import unittest
@@ -467,6 +468,47 @@ class OpenApiServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(structured_content["downloads"], [{"url": "https://videos.magichour.ai/id/output.wav?sig=123"}])
         self.assertNotIn("expires_at", structured_content["downloads"][0])
         self.assertEqual(structured_content["download_expiration_metadata"][0]["expires_at"], "2026-07-04T15:23:44.751Z")
+
+
+class SharedApiClientTests(unittest.IsolatedAsyncioTestCase):
+    """Against a real loopback HTTP server that counts accepted TCP connections."""
+
+    async def asyncSetUp(self):
+        self.connections = 0
+
+        async def serve(reader, writer):
+            self.connections += 1
+            while True:
+                try:
+                    path = (await reader.readuntil(b"\r\n\r\n")).split()[1]
+                except asyncio.IncompleteReadError:
+                    break
+                body = json.dumps({"id": "acc-1", "email": None, "tier": "free", "credits": 10, "subscription": None,
+                                   "auto_reload": {"status": "disabled"}} if path == b"/v1/account" else
+                                  {"id": "p1", "status": "complete", "downloads": []}).encode()
+                writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body))
+            writer.close()
+
+        server = await asyncio.start_server(serve, "127.0.0.1", 0)
+        self.addAsyncCleanup(server.wait_closed)
+        self.addCleanup(server.close)
+        base_url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        self.enterContext(patch.dict("os.environ", {"MAGIC_HOUR_API_BASE_URL": base_url}))
+        self.mcp = create_mcp()
+        from mcp_magichour.openapi_auth import _authorization_header
+        self.addCleanup(_authorization_header.reset, _authorization_header.set("Bearer synthetic-test-token"))
+
+    async def test_openapi_tools_work_after_a_lifespan_restart(self):
+        for _ in range(2):
+            async with Client(self.mcp) as caller:
+                result = await caller.call_tool("get_account_info", {})
+                self.assertEqual(result.structured_content["id"], "acc-1")
+
+    async def test_repeated_custom_tool_calls_reuse_one_connection(self):
+        async with Client(self.mcp) as caller:
+            for _ in range(5):
+                await caller.call_tool("wait_for_video_project", {"id": "p1", "poll_interval_seconds": 0})
+        self.assertEqual(self.connections, 1)
 
 
 if __name__ == "__main__":

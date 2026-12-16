@@ -9,7 +9,7 @@ import re
 import tempfile
 from base64 import b64encode
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import quote, urlparse
@@ -238,6 +238,19 @@ def build_api_client() -> httpx.AsyncClient:
     )
 
 
+def build_files_client() -> httpx.AsyncClient:
+    """For media hosts: no Magic Hour credentials, no redirects."""
+    return httpx.AsyncClient(timeout=API_TIMEOUT, follow_redirects=False, headers={"User-Agent": MCP_USER_AGENT})
+
+
+_POOLED: dict[str, httpx.AsyncClient] = {}   # the open lifespan's clients, by name
+
+
+def _pooled(name: str, build: Callable[[], httpx.AsyncClient]) -> Any:
+    """`async with` this: the lifespan's pooled client, or a one-off client outside a lifespan."""
+    return nullcontext(_POOLED[name]) if name in _POOLED else build()
+
+
 def create_mcp() -> FastMCP:
     """Create a server and API client for one application lifecycle."""
     spec_path = os.getenv("MAGIC_HOUR_OPENAPI_PATH", str(DEFAULT_OPENAPI_PATH))
@@ -247,10 +260,19 @@ def create_mcp() -> FastMCP:
 
     @asynccontextmanager
     async def api_client_lifespan(_: FastMCP) -> AsyncIterator[None]:
-        try:
-            yield
-        finally:
-            await client.aclose()
+        # Connections live for one lifespan, so none outlives the event loop that opened it.
+        previous = dict(_POOLED)
+        async with build_files_client() as files:
+            _POOLED.update(api=client, files=files)
+            try:
+                yield
+            finally:
+                _POOLED.clear()
+                _POOLED.update(previous)
+                # OpenAPI tools hold `client`, so close its connections but keep it usable.
+                for transport in (client._transport, *client._mounts.values()):
+                    if transport is not None:
+                        await transport.aclose()
 
     mcp = FastMCP.from_openapi(
         openapi_spec=spec,
@@ -675,7 +697,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
     ) -> dict[str, str]:
         options = {"credit_shortfall": credit_shortfall, "pack_count": pack_count}
         body = {"type": "credit_pack"} | {name: value for name, value in options.items() if value is not None}
-        async with build_api_client() as client:
+        async with _pooled("api", build_api_client) as client:
             response = await client.post("/v1/account/checkout", json=body, headers={"Authorization": current_authorization_header()})
             response.raise_for_status()
             return {"checkout_url": response.json()["checkout_url"]}
@@ -830,7 +852,7 @@ def _register_media_fetch_tool(mcp: FastMCP, media_type: ProjectType) -> None:
     ):
         urls: list[str] = []
         if project_id:
-            async with build_api_client() as client:
+            async with _pooled("api", build_api_client) as client:
                 project = await _read_project(client, media_type, project_id)
             urls = _project_download_urls(project) if project.get("status") == "complete" else []
             if not urls:
@@ -885,9 +907,7 @@ async def _upload_chatgpt_file(
             purpose=f"ChatGPT {media_type} source", allow_subdomains=True,
             additional_hosts=CHATGPT_STORAGE_HOSTS,
         )
-        async with build_api_client() as api, httpx.AsyncClient(
-            timeout=API_TIMEOUT, follow_redirects=False,
-        ) as files:
+        async with _pooled("api", build_api_client) as api, _pooled("files", build_files_client) as files:
             # Verify the connected account before fetching a third-party file.
             account = await api.get("/v1/account")
             account.raise_for_status()
@@ -1019,7 +1039,7 @@ async def _from_project_video(
 
 
 async def _frame_file_path(project_id: str | bytes, take: Callable[[Path, Path], Path]) -> dict[str, str]:
-    async with build_api_client() as api, httpx.AsyncClient(timeout=API_TIMEOUT, follow_redirects=False) as files:
+    async with _pooled("api", build_api_client) as api, _pooled("files", build_files_client) as files:
         data = await _from_project_video(api, files, project_id, lambda video, folder: take(video, folder / "frame.jpg").read_bytes())
         try:
             return {"file_path": await _upload_file(api, files, "image", "jpg", data)}
@@ -1090,13 +1110,13 @@ async def _edit_video(project_id: str | list[str | bytes] | None, attached: Chat
                 made = await asyncio.to_thread(make, video, Path(folder))
             except RuntimeError:
                 raise ToolError("Could not read the attached video.") from None
-        async with build_api_client() as api, httpx.AsyncClient(timeout=API_TIMEOUT, follow_redirects=False) as files:
+        async with _pooled("api", build_api_client) as api, _pooled("files", build_files_client) as files:
             return await save(api, files, made)
 
     try:
         if attached:
             return await _upload_chatgpt_file(attached, "video", from_attachment)
-        async with build_api_client() as api, httpx.AsyncClient(timeout=API_TIMEOUT, follow_redirects=False) as files:
+        async with _pooled("api", build_api_client) as api, _pooled("files", build_files_client) as files:
             return await save(api, files, await _from_project_video(api, files, project_id, make, also))
     except ValueError as error:   # a start and end that select nothing
         raise ToolError(str(error)) from None
@@ -1116,7 +1136,7 @@ async def _wait_for_project(
 
     async def poll() -> dict[str, Any]:
         nonlocal last_project
-        async with build_api_client() as client:
+        async with _pooled("api", build_api_client) as client:
             while True:
                 try:
                     last_project = await _read_project(client, project_type, project_id)
@@ -1233,9 +1253,7 @@ async def _fetch_media_bytes(download_url: str, expected_prefix: str, max_bytes:
     except ToolError:
         raise ValueError(f"download_url must use {MCP_APP_MEDIA_ORIGIN}.") from None
 
-    async with httpx.AsyncClient(
-        timeout=API_TIMEOUT, follow_redirects=False, headers={"User-Agent": MCP_USER_AGENT}
-    ) as client:
+    async with _pooled("files", build_files_client) as client:
         async with client.stream("GET", download_url) as response:
             if response.status_code == 403:
                 project_type = expected_prefix.removesuffix("/")
