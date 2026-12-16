@@ -57,7 +57,7 @@ class APIErrorRecoveryMiddleware(Middleware):
                                 "If that call fails, link https://magichour.ai/pricing#credit-pack. "
                                 "If the user asks about a subscription, show https://magichour.ai/pricing. "
                                 "Ask them to use the same Magic Hour account and return here to continue. "
-                                "A credit purchase does not unlock subscription-only models or resolutions. "
+                                "A qualifying pack purchase or successful Auto Reload unlocks premium models and resolutions in the web editor only. API and MCP plan limits still apply. "
                                 "When the user asks to continue, refresh get_account_info and recheck the "
                                 "original request's eligibility; balance alone is not proof. Preserve supplied "
                                 "media and explicit settings. Do not purchase, change plans or retry "
