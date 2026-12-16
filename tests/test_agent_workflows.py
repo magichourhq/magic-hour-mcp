@@ -49,9 +49,9 @@ class AgentWorkflowTests(unittest.IsolatedAsyncioTestCase):
             if request.url.host == "files.oaiusercontent.com":   # a ChatGPT attachment
                 return httpx.Response(200, content=VIDEO, headers={"Content-Type": "video/mp4"})
             if request.url.host == "videos.magichour.ai":
-                self.assertEqual(str(request.url), DOWNLOAD)
+                self.assertIn(str(request.url), (DOWNLOAD, DOWNLOAD + "&image=1"))
                 self.assertNotIn("authorization", request.headers)
-                return httpx.Response(200, content=VIDEO, headers={"Content-Type": "video/mp4"})
+                return httpx.Response(200, content=IMAGE if str(request.url).endswith("&image=1") else VIDEO)
             self.assertEqual(request.url.host, "api.example.test", "Unexpected network target")
             path = request.url.path
             if path == "/v1/account":
@@ -87,7 +87,8 @@ class AgentWorkflowTests(unittest.IsolatedAsyncioTestCase):
                 job["polls"] += 1
                 result = {"id": project_id, "status": status, "credits_charged": 1}
                 if status == "complete":
-                    result["downloads"] = [{"url": DOWNLOAD, "expires_at": "2030-01-01T00:00:00Z"}]
+                    url = DOWNLOAD + "&image=1" if "/image-projects/" in path else DOWNLOAD   # an image project holds a picture
+                    result["downloads"] = [{"url": url, "expires_at": "2030-01-01T00:00:00Z"}]
                 elif status == "error":
                     result["error"] = {"code": "TEST_ERROR", "message": "Synthetic provider failure"}
                 return httpx.Response(200, json=result)

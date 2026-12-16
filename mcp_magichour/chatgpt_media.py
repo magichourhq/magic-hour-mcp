@@ -118,7 +118,7 @@ def with_curated_voices(tool: Tool, context: MiddlewareContext[Any] | CallToolRe
 
 
 def attachment_fields(tool_name: str) -> list[str]:
-    if tool_name == "upload_chatgpt_image":
+    if tool_name in {"upload_chatgpt_image", "add_picture_to_video"}:
         return ["image"]
     if tool_name == "upload_chatgpt_media":
         return ["file"]

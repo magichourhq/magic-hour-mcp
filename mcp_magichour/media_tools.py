@@ -295,6 +295,19 @@ def add_picture(video: Path, picture: Path, out: Path, place: str = "top_right",
         raise ValueError("This file has no picture.")
     x, y = (p.format(m=round(min(info["width"], info["height"]) * 0.03)) for p in PICTURE_PLACES[place])   # a gap to the edges
     w, h = max(2, round(info["width"] * size)), max(2, round(info["height"] * size))
+    from PIL import Image
+    try:
+        with Image.open(picture) as shown:   # reads the header only
+            (wide, high), frames = shown.size, getattr(shown, "n_frames", 1)
+    except Image.DecompressionBombError:   # Pillow's own refusal, far past the limit below
+        raise ValueError("The picture is too large. The largest this tool takes is 4096x4096.") from None
+    except OSError:
+        raise ValueError("The picture could not be read.") from None
+    # ffmpeg holds the picture, and every frame of an animation at its shown size, in memory: a 0.8 MiB 16000x16000 PNG took 3.9 GB
+    if wide * high > 4096 * 4096:
+        raise ValueError(f"The picture is {wide}x{high}. The largest this tool takes is 4096x4096.")
+    if frames * w * h * 4 > 256 * 2**20:
+        raise ValueError(f"The animated picture has {frames} frames, too many to show this large. Use a smaller size.")
     # square pixels first, or the picture is stretched with the video. premultiply: no dark edge from the clear pixels' hidden color.
     # No side under 2 px: a 3000x40 banner scaled to 26x0 failed. Looped whole (an animation plays on), with shortest=1:
     # a single frame is dropped when the video starts a moment after 0 s
