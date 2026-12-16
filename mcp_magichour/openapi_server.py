@@ -503,11 +503,13 @@ def register_custom_tools(mcp: FastMCP) -> None:
         name="add_picture_to_video",
         title="Add picture to video",
         description=(
-            "Puts the picture of a completed Magic Hour image project (a logo, a watermark, a sticker) on a completed "
-            "video project, for the whole video, and saves the result as a new video project on the connected "
-            "account. A clear background stays clear and an animated picture repeats. The sources are not changed. Does not generate media or "
+            "Puts a picture (a logo, a watermark, a sticker) on a completed video project, for the whole video, and "
+            "saves the result as a new video project on the connected account. The picture is a completed Magic "
+            "Hour image project (image_id) or a PNG, JPEG or WebP attached in ChatGPT (image, up to 20 MiB). "
+            "A clear background stays clear and an animated picture repeats. The sources are not changed. Does not generate media or "
             "spend credits. For words, use add_text_to_video."
         ),
+        meta={"openai/fileParams": ["image"]},
         app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
         annotations=ToolAnnotations(
             title="Add picture to video", readOnlyHint=False,
@@ -516,7 +518,8 @@ def register_custom_tools(mcp: FastMCP) -> None:
     )
     async def add_picture_to_video(
         id: Annotated[str, Field(min_length=1, description="ID of a completed video project on the connected account.")],
-        image_id: Annotated[str, Field(min_length=1, description="ID of a completed image project on the connected account.")],
+        image_id: Annotated[str | None, Field(min_length=1, description="ID of a completed image project on the connected account. Use this or image.")] = None,
+        image: Annotated[ChatGPTFile, Field(description="Native ChatGPT image attachment containing download_url and file_id. Use this or image_id.")] = None,
         output_index: Annotated[int, Field(ge=1, description="Which picture of the image project, from 1, when it has several.")] = 1,
         place: Literal["top_left", "top_right", "bottom_left", "bottom_right", "center"] = "top_right",
         size: Annotated[float, Field(ge=0.02, le=1, description=(
@@ -524,9 +527,14 @@ def register_custom_tools(mcp: FastMCP) -> None:
         ))] = 0.15,
         opacity: Annotated[float, Field(ge=0.05, le=1, description="1 is solid; about 0.5 for a watermark.")] = 1,
     ) -> dict[str, Any]:
-        return await _edit_video(
-            [id], None, lambda sources, out: media_tools.add_picture(sources[0], sources[1], out, place, size, opacity), ("image", image_id, output_index),
-        )
+        if bool(image_id) == bool(image):
+            raise ToolError("Give either image_id, for a Magic Hour image project, or image, for a ChatGPT attachment.")
+
+        def edit(sources: list[Path], out: Path) -> Path:
+            return media_tools.add_picture(sources[0], sources[1], out, place, size, opacity)
+        if image:
+            return await _upload_chatgpt_file(image, "image", lambda media: _edit_video([id], None, edit, media))
+        return await _edit_video([id], None, edit, ("image", image_id, output_index))
 
     @mcp.tool(
         name="add_sound_to_video",
@@ -901,15 +909,15 @@ async def _upload_file(api: httpx.AsyncClient, files: httpx.AsyncClient, media_t
 
 async def _from_project_video(
     api: httpx.AsyncClient, files: httpx.AsyncClient, project_id: str | list[str], make: Callable[[Any, Path], Any],
-    also: tuple | None = None,
+    also: tuple | bytes | None = None,
 ) -> Any:
     """Downloads completed video projects and returns what `make(video, folder)` builds from them.
     `video` is one file for one id, and a list of files, in order, for a list of ids. The file of
-    project `also` (its type, its id, and optionally which output, from 1), a sound or a picture, is added at the end of the list."""
+    project `also` (its type, its id, and optionally which output, from 1), a sound or a picture, is added at the end of the list; so are the bytes of an attachment."""
     ids = [project_id] if isinstance(project_id, str) else project_id
     with tempfile.TemporaryDirectory() as folder:
         videos, size = [], 0   # the size limit is for all the videos together
-        for kind, one, *at in [("video", one) for one in ids] + ([also] if also else []):
+        for kind, one, *at in [("video", one) for one in ids] + ([also] if isinstance(also, tuple) else []):
             project = await _read_project(api, kind, one)
             urls = _project_download_urls(project)
             if project.get("status") != "complete" or len(urls) < (at or [1])[0]:
@@ -926,10 +934,13 @@ async def _from_project_video(
                         if size > FRAME_SOURCE_MAX_BYTES:
                             raise ToolError("The source video exceeds the 200 MiB limit for this tool, which covers all sources together.")
                         file.write(chunk)
+        if isinstance(also, bytes):
+            videos.append(Path(folder) / "attached")
+            videos[-1].write_bytes(also)
         try:
             return await asyncio.to_thread(make, videos if isinstance(project_id, list) else videos[0], Path(folder))
         except RuntimeError:
-            raise ToolError(f"Could not read project {' or '.join([*ids, *(also or ())[1:2]])}.") from None
+            raise ToolError(f"Could not read project {' or '.join([*ids, *(also[1:2] if isinstance(also, tuple) else ['the attachment'] if also else [])])}.") from None
 
 
 async def _frame_file_path(project_id: str, take: Callable[[Path, Path], Path]) -> dict[str, str]:
@@ -955,7 +966,7 @@ AttachedVideo = Annotated[ChatGPTFile, Field(description="Native ChatGPT video a
 
 
 async def _edit_video(project_id: str | list[str] | None, attached: ChatGPTFile | None, edit: Callable[[Any, Path], Any],
-                      also: tuple | None = None) -> dict[str, Any]:
+                      also: tuple | bytes | None = None) -> dict[str, Any]:
     """Saves what `edit(source, out)` writes, from a video project or an attachment, as a new video project.
     A list of project ids gives `edit` a list of files, with the file of project `also` (its type, its id) last."""
     if bool(project_id) == bool(attached):
