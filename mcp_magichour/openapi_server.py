@@ -265,7 +265,7 @@ def create_mcp() -> FastMCP:
             # Called by the video edit tools; kept out of the tool list for when the spec gains this route.
             RouteMap(pattern=r"^/v1/video-import$", mcp_type=MCPType.EXCLUDE),
             *[
-                RouteMap(methods=["POST"], pattern=f"^{re.escape(path)}$", mcp_type=MCPType.TOOL, mcp_tags={"read-operation"})
+                RouteMap(methods=["GET", "POST"], pattern=f"^{re.escape(path)}$", mcp_type=MCPType.TOOL, mcp_tags={"read-operation"})
                 for path in GENERATION_ESTIMATE_PATHS
             ],
             RouteMap(methods=["POST"], pattern=r".*", mcp_type=MCPType.TOOL, mcp_tags={"write-operation"}),
@@ -696,8 +696,8 @@ def register_custom_tools(mcp: FastMCP) -> None:
     )
     async def wait_for_video_project(
         id: Annotated[str, Field(description="Existing project ID returned by the matching creation tool. Reuse this ID after a wait timeout.")],
-        poll_interval_seconds: Annotated[float, Field(description="Seconds between status checks. Must be finite and nonnegative; values below 0.5 use 0.5 seconds.")] = 2.0,
-        timeout_seconds: Annotated[float, Field(description="Maximum seconds for this wait call, finite and greater than zero. Timeout does not cancel the project or start another generation.")] = 300.0,
+        poll_interval_seconds: Annotated[float, Field(ge=0, description="Seconds between status checks. Must be finite and nonnegative; values below 0.5 use 0.5 seconds.")] = 2.0,
+        timeout_seconds: Annotated[float, Field(gt=0, description="Maximum seconds for this wait call, finite and greater than zero. Timeout does not cancel the project or start another generation.")] = 300.0,
         include_inline_downloads: Annotated[bool, Field(description="Reserved for compatibility. Video waits return download links, never inline video, regardless of this value.")] = False,
         max_inline_downloads: Annotated[int, Field(description="Reserved for compatibility. Video waits do not inline downloads; leave at zero.")] = 0,
     ) -> ToolResult:
@@ -732,11 +732,11 @@ def register_custom_tools(mcp: FastMCP) -> None:
     )
     async def wait_for_image_project(
         id: Annotated[str, Field(description="Existing project ID returned by the matching creation tool. Reuse this ID after a wait timeout.")],
-        poll_interval_seconds: Annotated[float, Field(description="Seconds between status checks. Must be finite and nonnegative; values below 0.5 use 0.5 seconds.")] = 2.0,
-        timeout_seconds: Annotated[float, Field(description="Maximum seconds for this wait call, finite and greater than zero. Timeout does not cancel the project or start another generation.")] = 180.0,
+        poll_interval_seconds: Annotated[float, Field(ge=0, description="Seconds between status checks. Must be finite and nonnegative; values below 0.5 use 0.5 seconds.")] = 2.0,
+        timeout_seconds: Annotated[float, Field(gt=0, description="Maximum seconds for this wait call, finite and greater than zero. Timeout does not cancel the project or start another generation.")] = 180.0,
         include_inline_downloads: Annotated[bool, Field(description="Whether to include image or audio previews for completed projects. Download URLs remain available if preview fetching fails.")] = True,
         max_inline_downloads: Annotated[int, Field(description="Maximum number of previews to include. Zero or negative disables previews; previews share an 8 MiB total limit.")] = 4,
-        max_bytes_per_download: Annotated[int, Field(description="Positive maximum raw bytes per preview, capped by the remaining 8 MiB total budget. Larger outputs remain available by URL.")] = DEFAULT_MEDIA_FETCH_MAX_BYTES,
+        max_bytes_per_download: Annotated[int, Field(gt=0, description="Positive maximum raw bytes per preview, capped by the remaining 8 MiB total budget. Larger outputs remain available by URL.")] = DEFAULT_MEDIA_FETCH_MAX_BYTES,
     ) -> ToolResult:
         return await _wait_for_project_result(
             "image",
@@ -770,11 +770,11 @@ def register_custom_tools(mcp: FastMCP) -> None:
     )
     async def wait_for_audio_project(
         id: Annotated[str, Field(description="Existing project ID returned by the matching creation tool. Reuse this ID after a wait timeout.")],
-        poll_interval_seconds: Annotated[float, Field(description="Seconds between status checks. Must be finite and nonnegative; values below 0.5 use 0.5 seconds.")] = 2.0,
-        timeout_seconds: Annotated[float, Field(description="Maximum seconds for this wait call, finite and greater than zero. Timeout does not cancel the project or start another generation.")] = 180.0,
+        poll_interval_seconds: Annotated[float, Field(ge=0, description="Seconds between status checks. Must be finite and nonnegative; values below 0.5 use 0.5 seconds.")] = 2.0,
+        timeout_seconds: Annotated[float, Field(gt=0, description="Maximum seconds for this wait call, finite and greater than zero. Timeout does not cancel the project or start another generation.")] = 180.0,
         include_inline_downloads: Annotated[bool, Field(description="Whether to include image or audio previews for completed projects. Download URLs remain available if preview fetching fails.")] = True,
         max_inline_downloads: Annotated[int, Field(description="Maximum number of previews to include. Zero or negative disables previews; previews share an 8 MiB total limit.")] = 4,
-        max_bytes_per_download: Annotated[int, Field(description="Positive maximum raw bytes per preview, capped by the remaining 8 MiB total budget. Larger outputs remain available by URL.")] = DEFAULT_MEDIA_FETCH_MAX_BYTES,
+        max_bytes_per_download: Annotated[int, Field(gt=0, description="Positive maximum raw bytes per preview, capped by the remaining 8 MiB total budget. Larger outputs remain available by URL.")] = DEFAULT_MEDIA_FETCH_MAX_BYTES,
     ) -> ToolResult:
         return await _wait_for_project_result(
             "audio",
@@ -819,7 +819,7 @@ def _register_media_fetch_tool(mcp: FastMCP, media_type: ProjectType) -> None:
     )
     async def fetch_download(
         download_url: Annotated[str | None, Field(description="Exact signed HTTPS URL from a completed project, including all query parameters. Optional when using project_id.")] = None,
-        max_bytes: Annotated[int, Field(description="Positive maximum inline download bytes, capped at 8388608 bytes (8 MiB). Larger files return an original-file download link.")] = DEFAULT_MEDIA_FETCH_MAX_BYTES,
+        max_bytes: Annotated[int, Field(gt=0, description="Positive maximum inline download bytes, capped at 8388608 bytes (8 MiB). Larger files return an original-file download link.")] = DEFAULT_MEDIA_FETCH_MAX_BYTES,
         project_id: Annotated[str | None, Field(description="Existing completed project ID. Use it to refresh a signed URL with the connected account, including after it expires.")] = None,
         output_index: Annotated[int | None, Field(ge=1, description="One-based output position when starting with a project ID. Defaults to the first output when no earlier URL identifies an output.")] = None,
     ):
@@ -869,6 +869,27 @@ def _register_media_fetch_tool(mcp: FastMCP, media_type: ProjectType) -> None:
         )
 
 
+_M4A_FTYP_BRANDS = frozenset({b"M4A ", b"M4B "})
+_IMAGE_FTYP_BRANDS = frozenset({b"avif", b"heic", b"heix", b"mif1"})
+_MP4_FTYP_BRANDS = frozenset({
+    b"isom", b"iso2", b"iso3", b"iso4", b"iso5", b"iso6",
+    b"mp41", b"mp42", b"avc1", b"M4V ", b"dash", b"av01", b"hev1", b"hvc1",
+})
+
+
+def _ftyp_brands(media: bytes | bytearray) -> tuple[bytes, set[bytes]] | None:
+    if len(media) < 12 or media[4:8] != b"ftyp":
+        return None
+    major = bytes(media[8:12])
+    brands = {major}
+    box_size = int.from_bytes(media[:4], "big")
+    if box_size >= 20:
+        end = min(box_size, len(media), 4096)
+        for offset in range(16, end - 3, 4):
+            brands.add(bytes(media[offset:offset + 4]))
+    return major, brands
+
+
 async def _upload_chatgpt_file(
     file: ChatGPTFile, media_type: ProjectType,
     use: Callable[[bytes], Awaitable[dict[str, Any]]] | None = None,
@@ -899,6 +920,7 @@ async def _upload_chatgpt_file(
                         raise ToolError(f"The attached {media_type} exceeds the 20 MiB upload limit.")
                     media.extend(chunk)
 
+            ftyp = _ftyp_brands(media)
             if media_type == "image" and media.startswith(b"\x89PNG\r\n\x1a\n"):
                 extension = "png"
             elif media_type == "image" and media.startswith(b"\xff\xd8\xff"):
@@ -917,16 +939,19 @@ async def _upload_chatgpt_file(
                 b"OpusHead" in media[:128] or b"\x01vorbis" in media[:128]
             ):
                 extension = "ogg"
-            elif media_type == "audio" and media[4:8] == b"ftyp" and media[8:12] in (b"M4A ", b"M4B "):
+            elif media_type == "audio" and ftyp is not None and ftyp[1] & _M4A_FTYP_BRANDS:
                 extension = "m4a"
-            elif media_type == "audio" and use and media[4:8] == b"ftyp":
+            elif media_type == "audio" and use and ftyp is not None and ftyp[0] not in _IMAGE_FTYP_BRANDS:
                 extension = "m4a"   # any MP4 brand (isom, mp42: many recorders); `use` hands it to ffmpeg, which finds the sound
             elif media_type in {"video", "audio"} and media.startswith(b"\x1a\x45\xdf\xa3") and b"webm" in media[:4096]:
                 extension = "webm"
-            elif media_type == "video" and media[4:8] == b"ftyp" and media[8:12] == b"qt  ":
+            elif media_type == "video" and ftyp is not None and ftyp[0] == b"qt  ":
                 extension = "mov"
-            elif media_type == "video" and media[4:8] == b"ftyp" and media[8:12] in (
-                b"isom", b"iso2", b"iso3", b"iso4", b"iso5", b"iso6", b"mp41", b"mp42", b"avc1", b"M4V ",
+            elif (
+                media_type == "video"
+                and ftyp is not None
+                and ftyp[0] not in (_M4A_FTYP_BRANDS | _IMAGE_FTYP_BRANDS)
+                and ftyp[1] & _MP4_FTYP_BRANDS
             ):
                 extension = "mp4"
             else:
@@ -1198,7 +1223,7 @@ def _require_file_host(
         reason = f"unsupported host {parsed.hostname!r}; expected {hostname!r}"
     elif port not in (None, 443):
         reason = "port 443 is required"
-    elif parsed.username or parsed.password:
+    elif parsed.username is not None or parsed.password is not None:
         reason = "URL credentials are not supported"
     elif parsed.fragment:
         reason = "URL fragments are not supported"
@@ -1212,9 +1237,14 @@ async def _fetch_media_bytes(download_url: str, expected_prefix: str, max_bytes:
     if max_bytes <= 0:
         raise ValueError("max_bytes must be greater than 0.")
     max_bytes = min(max_bytes, DEFAULT_MEDIA_FETCH_MAX_BYTES)
-    parsed_url = urlparse(download_url)
-    if parsed_url.scheme != "https" or parsed_url.hostname != urlparse(MCP_APP_MEDIA_ORIGIN).hostname:
-        raise ValueError(f"download_url must use {MCP_APP_MEDIA_ORIGIN}.")
+    try:
+        _require_file_host(
+            download_url,
+            urlparse(MCP_APP_MEDIA_ORIGIN).hostname or "",
+            purpose="Download",
+        )
+    except ToolError:
+        raise ValueError(f"download_url must use {MCP_APP_MEDIA_ORIGIN}.") from None
 
     async with httpx.AsyncClient(
         timeout=API_TIMEOUT, follow_redirects=False, headers={"User-Agent": MCP_USER_AGENT}

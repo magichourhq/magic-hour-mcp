@@ -456,11 +456,9 @@ FREE_DURATION_GUIDANCE = {
 
 HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
 GENERATION_ESTIMATE_PATHS = (
-    "/v1/estimate",
-    "/v1/ai-image-generator/estimate",
-    "/v1/ai-image-editor/estimate",
-    "/v1/image-to-video/estimate",
-    "/v1/text-to-video/estimate",
+    "/v1/estimate/audio",
+    "/v1/estimate/image",
+    "/v1/estimate/video",
 )
 PROJECT_DETAIL_PATHS = {f"/v1/{asset}-projects/{{id}}" for asset in PROJECT_TAG_TO_ASSET.values()}
 GENERIC_ACTION_REPLACEMENTS = {"do": "perform", "get": "retrieve", "run": "execute"}
@@ -677,8 +675,8 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
             "endpoint with that id to retrieve detected faces before doing individual face swaps."
         )
 
-    is_estimate = method == "POST" and path in GENERATION_ESTIMATE_PATHS
-    if is_estimate:
+    is_estimate = path in GENERATION_ESTIMATE_PATHS
+    if method == "POST" and is_estimate:
         additions.append(
             "Read-only preflight: returns cost and eligibility, not generated media. "
             "Does not create a project or spend credits. An estimate is a snapshot, not a reservation; "
@@ -784,7 +782,7 @@ def customize_openapi_component(route: Any, component: Any) -> None:
     method = str(getattr(route, "method", "")).upper()
     path = str(getattr(route, "path", ""))
     route_tags = set(getattr(route, "tags", []) or [])
-    is_estimate = method == "POST" and path in GENERATION_ESTIMATE_PATHS
+    is_estimate = path in GENERATION_ESTIMATE_PATHS
 
     if isinstance(component, Tool):
         read_only = method == "GET" or is_estimate
@@ -821,5 +819,5 @@ def customize_openapi_component(route: Any, component: Any) -> None:
         tags.add("write-operation")
     if path == "/v1/files/upload-urls":
         tags.add("upload")
-    if route_tags.intersection(PROJECT_TAG_TO_ASSET) and not is_estimate:
+    if is_generation:
         tags.add("generation")

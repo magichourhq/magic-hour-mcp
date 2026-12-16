@@ -200,10 +200,13 @@ class UnsupportedResolutionMiddleware(Middleware):
         return await call_next(context)
 
 
+_LOCAL_ASSET_PATH_FIELDS = frozenset({"file_path", "initial_image_path", "new_face"})
+
+
 def _has_local_asset_path(value: object) -> bool:
     if isinstance(value, dict):
         for field, item in value.items():
-            if field == "file_path" or field.endswith(("_file_path", "_file_paths")):
+            if field in _LOCAL_ASSET_PATH_FIELDS or field.endswith(("_file_path", "_file_paths")):
                 paths = item if isinstance(item, list) else [item]
                 if any(
                     isinstance(path, str) and path.startswith(("/", "./", "../", "~/", "file:", "sandbox:"))
@@ -257,14 +260,7 @@ def install_structured_tool_errors(mcp: FastMCP, tool_name_replacements: dict[st
             jsonschema.validate(request.params.arguments or {}, schema)
         except jsonschema.ValidationError as error:
             file_fields = attachment_fields(request.params.name)
-            detail_error = error
-            if file_fields and error.validator == "anyOf":
-                # Preserve the missing-assets error for clients still using file paths.
-                detail_error = next(
-                    (option for option in error.context
-                     if option.validator == "required" and option.validator_value == ["assets"]),
-                    error,
-                )
+            detail_error = _unwrap_media_validation_error(error, file_fields)
             detail, data = _validation_detail(detail_error)
             if request.params.name in {"upload_chatgpt_image", "upload_chatgpt_media"}:
                 field = file_fields[0]
@@ -314,6 +310,49 @@ def install_structured_tool_errors(mcp: FastMCP, tool_name_replacements: dict[st
         return await handler(request)
 
     mcp._mcp_server.request_handlers[mt.CallToolRequest] = handle
+
+
+def _unwrap_media_validation_error(
+    error: jsonschema.ValidationError, file_fields: list[str]
+) -> jsonschema.ValidationError:
+    if not file_fields or not error.context:
+        return error
+    if error.validator == "anyOf":
+        # Prefer a missing required field inside assets when assets was supplied,
+        # otherwise preserve the missing-assets error for clients using file paths.
+        nested_asset_error = next(
+            (
+                option
+                for option in error.context
+                if option.validator == "required" and list(option.absolute_path) == ["assets"]
+            ),
+            None,
+        )
+        if nested_asset_error is not None:
+            return nested_asset_error
+        return next(
+            (
+                option
+                for option in error.context
+                if option.validator == "required" and option.validator_value == ["assets"]
+            ),
+            error,
+        )
+    if error.validator == "oneOf":
+        return next(
+            (
+                option
+                for option in error.context
+                if option.validator == "required"
+                and isinstance(option.validator_value, list)
+                and not any(
+                    isinstance(field, str) and field.endswith("_index")
+                    for field in option.validator_value
+                )
+            ),
+            error,
+        )
+    return error
 
 
 def _parse_stringified_attachments(tool_name: str, arguments: dict[str, object]) -> dict[str, object]:

@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 from fastmcp import Client
 
+from mcp_magichour.chatgpt_media import ChatGPTFile
 from mcp_magichour.openapi_server import (
     _project_download_guidance_text,
     _fetch_media_bytes,
@@ -15,11 +16,14 @@ from mcp_magichour.openapi_server import (
     _project_structured_content_for_agent,
     _project_to_tool_result,
     _resolve_media_mime_type,
+    _upload_chatgpt_file,
     app,
     create_mcp,
     load_openapi_spec,
     mcp,
 )
+from mcp.shared.exceptions import McpError
+from fastmcp.exceptions import ToolError
 
 
 class OpenApiServerTests(unittest.IsolatedAsyncioTestCase):
@@ -237,6 +241,151 @@ class OpenApiServerTests(unittest.IsolatedAsyncioTestCase):
     async def test_media_fetch_rejects_non_magic_hour_url(self):
         with self.assertRaisesRegex(ValueError, "download_url must use https://videos.magichour.ai"):
             await _fetch_media_bytes("https://example.test/output.mp4", "video/", 1024)
+
+    async def test_media_fetch_rejects_ports_credentials_fragments_and_malformed_urls(self):
+        bad_urls = (
+            "http://videos.magichour.ai/output.png",
+            "https://videos.magichour.ai:8443/output.png",
+            "https://user:pass@videos.magichour.ai/output.png",
+            "https://@videos.magichour.ai/output.png",
+            "https://user:pass@videos.magichour.ai:8443/output.png",
+            "https://videos.magichour.ai/output.png#fragment",
+            "https://videos.magichour.ai:notaport/output.png",
+            "https://videos.magichour.ai:99999/output.png",
+        )
+        with patch("mcp_magichour.openapi_server.httpx.AsyncClient") as client_cls:
+            for url in bad_urls:
+                with self.subTest(url=url):
+                    with self.assertRaisesRegex(ValueError, r"^download_url must use https://videos\.magichour\.ai\.$"):
+                        await _fetch_media_bytes(url, "image/", 1024)
+            client_cls.assert_not_called()
+
+    async def test_wait_and_fetch_helpers_enforce_numeric_schema_bounds(self):
+        tools = {tool.name: tool for tool in await mcp.list_tools()}
+        for name in ("wait_for_video_project", "wait_for_image_project", "wait_for_audio_project"):
+            props = tools[name].parameters["properties"]
+            self.assertEqual(props["poll_interval_seconds"]["minimum"], 0)
+            self.assertEqual(props["timeout_seconds"]["exclusiveMinimum"], 0)
+        for name in ("wait_for_image_project", "wait_for_audio_project"):
+            self.assertEqual(tools[name].parameters["properties"]["max_bytes_per_download"]["exclusiveMinimum"], 0)
+        for name in ("fetch_image_download", "fetch_audio_download", "fetch_video_download"):
+            self.assertEqual(tools[name].parameters["properties"]["max_bytes"]["exclusiveMinimum"], 0)
+
+        invalid_calls = (
+            ("wait_for_video_project", {"id": "v1", "poll_interval_seconds": -0.1}, "minimum"),
+            ("wait_for_video_project", {"id": "v1", "timeout_seconds": 0}, "exclusiveMinimum"),
+            ("wait_for_image_project", {"id": "i1", "max_bytes_per_download": 0}, "exclusiveMinimum"),
+            ("wait_for_audio_project", {"id": "a1", "max_bytes_per_download": -10}, "exclusiveMinimum"),
+            ("fetch_image_download", {"download_url": "https://videos.magichour.ai/a.png", "max_bytes": 0}, "exclusiveMinimum"),
+            ("fetch_video_download", {"download_url": "https://videos.magichour.ai/a.mp4", "max_bytes": -1}, "exclusiveMinimum"),
+        )
+        with patch("mcp_magichour.openapi_server._wait_for_project") as wait_fn, patch(
+            "mcp_magichour.openapi_server._fetch_media_bytes"
+        ) as fetch_fn:
+            async with Client(mcp) as caller:
+                for tool_name, arguments, constraint in invalid_calls:
+                    with self.subTest(tool=tool_name, arguments=arguments):
+                        with self.assertRaises(McpError) as raised:
+                            await caller.call_tool(tool_name, arguments)
+                        self.assertEqual(raised.exception.error.code, -32602)
+                        self.assertIn(constraint, raised.exception.error.message)
+            wait_fn.assert_not_called()
+            fetch_fn.assert_not_called()
+
+    async def test_upload_chatgpt_file_sniffs_ftyp_compatible_brands(self):
+        def ftyp_box(major: bytes, compat: list[bytes], trailer: bytes = b"") -> bytes:
+            size = 16 + 4 * len(compat)
+            return size.to_bytes(4, "big") + b"ftyp" + major + b"\x00\x00\x02\x00" + b"".join(compat) + trailer
+
+        accepted = (
+            ("m4a with major isom and compat M4A", "audio", ftyp_box(b"isom", [b"isom", b"iso2", b"M4A "]), "m4a"),
+            ("m4a with major mp42 and compat M4B", "audio", ftyp_box(b"mp42", [b"M4B ", b"mp42", b"isom"]), "m4a"),
+            ("mp4 with major dash and compat iso6/mp41", "video", ftyp_box(b"dash", [b"iso6", b"mp41"]), "mp4"),
+            ("mp4 with major av01", "video", ftyp_box(b"av01", [b"av01", b"isom"]), "mp4"),
+            ("mp4 with major hev1", "video", ftyp_box(b"hev1", [b"hev1", b"mp41"]), "mp4"),
+            ("mp4 with major hvc1", "video", ftyp_box(b"hvc1", [b"hvc1", b"mp42"]), "mp4"),
+        )
+        rejected = (
+            ("m4a major rejected as video despite isom compat", "video", ftyp_box(b"M4A ", [b"M4A ", b"isom", b"iso2"])),
+            ("video mp4 rejected as audio without M4A compat", "audio", ftyp_box(b"isom", [b"isom", b"iso2", b"avc1"])),
+            ("M4A bytes outside ftyp box ignored for audio", "audio", ftyp_box(b"isom", [b"isom"], trailer=b"mdatM4A ")),
+            ("heic still image rejected as video", "video", ftyp_box(b"heic", [b"mif1", b"heic", b"hev1"])),
+        )
+        orig_client = httpx.AsyncClient
+
+        async def run_upload(media_type: str, payload: bytes):
+            requested: list[tuple[str, str]] = []
+
+            def handler(request: httpx.Request) -> httpx.Response:
+                if request.url.host == "api.example.test" and request.url.path == "/v1/account":
+                    return httpx.Response(200, json={"id": "acc"})
+                if request.url.host == "api.example.test" and request.url.path == "/v1/files/upload-urls":
+                    item = json.loads(request.content)["items"][0]
+                    requested.append((item["type"], item["extension"]))
+                    return httpx.Response(
+                        200,
+                        json={
+                            "items": [
+                                {
+                                    "upload_url": f"https://videos.magichour.ai/u.{item['extension']}",
+                                    "file_path": f"api-assets/u.{item['extension']}",
+                                }
+                            ]
+                        },
+                    )
+                if request.url.host == "videos.magichour.ai" and request.method == "PUT":
+                    return httpx.Response(200)
+                if request.url.host == "files.oaiusercontent.com":
+                    return httpx.Response(200, content=payload)
+                return httpx.Response(500)
+
+            transport = httpx.MockTransport(handler)
+            with patch(
+                "mcp_magichour.openapi_server.build_api_client",
+                lambda: orig_client(base_url="https://api.example.test", transport=transport),
+            ), patch(
+                "mcp_magichour.openapi_server.httpx.AsyncClient",
+                lambda *args, **kwargs: orig_client(transport=transport),
+            ):
+                result = await _upload_chatgpt_file(
+                    ChatGPTFile(download_url="https://files.oaiusercontent.com/file?sig=1", file_id="file-1"),
+                    media_type,
+                )
+            return result, requested
+
+        for label, media_type, payload, expected_ext in accepted:
+            with self.subTest(label=label):
+                result, requested = await run_upload(media_type, payload)
+                self.assertEqual(requested, [(media_type, expected_ext)])
+                self.assertEqual(result, {"file_path": f"api-assets/u.{expected_ext}"})
+
+        for label, media_type, payload in rejected:
+            with self.subTest(label=label):
+                with self.assertRaises(ToolError):
+                    await run_upload(media_type, payload)
+
+    async def test_live_mcp_tool_tags_distinguish_estimates_reads_deletes_and_generations(self):
+        tools = {tool.name: tool for tool in await mcp.list_tools()}
+        for name in ("estimate_image", "estimate_video", "estimate_audio"):
+            with self.subTest(tool=name):
+                self.assertIn("read-operation", tools[name].tags)
+                self.assertNotIn("generation", tools[name].tags)
+                self.assertNotIn("write-operation", tools[name].tags)
+                self.assertTrue(tools[name].annotations.readOnlyHint)
+        for name in (
+            "voices_list",
+            "list_video_projects",
+            "get_video_project",
+            "get_image_project",
+            "get_audio_project",
+            "delete_video_project",
+            "delete_image_project",
+            "delete_audio_project",
+        ):
+            with self.subTest(tool=name):
+                self.assertNotIn("generation", tools[name].tags)
+        self.assertIn("generation", tools["create_video_from_text"].tags)
+        self.assertIn("write-operation", tools["create_video_from_text"].tags)
 
     async def test_fetch_refreshes_only_the_same_output_of_the_existing_project(self):
         old = "https://videos.magichour.ai/p/second.png?sig=old"

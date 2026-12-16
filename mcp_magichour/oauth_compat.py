@@ -23,6 +23,7 @@ from .openapi_auth import AuthError, current_authorization_header
 # it returns a Magic Hour API key as the access token. This app is only the protected resource.
 AUTHORIZATION_SERVER_URL = "https://magichour.ai"
 OAUTH_SECURITY_SCHEMES = [{"type": "oauth2", "scopes": []}]
+MAX_UNAUTHENTICATED_POST_BYTES = 256 * 1024
 
 
 @dataclass(frozen=True)
@@ -75,9 +76,16 @@ class OAuthCompatibilityServer:
 class MCPBearerChallengeMiddleware:
     """Preserve HTTP auth challenges while allowing public MCP discovery."""
 
-    def __init__(self, app: Any, oauth_server: OAuthCompatibilityServer) -> None:
+    def __init__(
+        self,
+        app: Any,
+        oauth_server: OAuthCompatibilityServer,
+        *,
+        max_unauthenticated_post_bytes: int = MAX_UNAUTHENTICATED_POST_BYTES,
+    ) -> None:
         self.app = app
         self.oauth_server = oauth_server
+        self.max_unauthenticated_post_bytes = max_unauthenticated_post_bytes
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         if scope["type"] != "http":
@@ -101,25 +109,30 @@ class MCPBearerChallengeMiddleware:
 
             # Discovery stays public, but protected calls need an HTTP challenge:
             # a tool-level error alone does not start OAuth in standard MCP clients.
-            request = Request(scope, receive)
-            body = await request.body()
-            try:
-                message = json.loads(body)
-            except (ValueError, UnicodeDecodeError):
-                message = None
-
-            body_replayed = False
-
-            async def replay_body():
-                nonlocal body_replayed
-                if body_replayed:
-                    return await receive()
-                body_replayed = True
-                return {"type": "http.request", "body": body, "more_body": False}
-
-            if not isinstance(message, dict) or message.get("method") != "tools/call":
-                await self.app(scope, replay_body, send)
+            # Cap the buffered sniff body so unauthenticated POSTs cannot exhaust memory.
+            body, disconnected = await _read_bounded_body(
+                scope, receive, self.max_unauthenticated_post_bytes
+            )
+            if disconnected:
                 return
+            if body is not None:
+                try:
+                    message = json.loads(body)
+                except (ValueError, UnicodeDecodeError, RecursionError):
+                    message = None
+
+                body_replayed = False
+
+                async def replay_body():
+                    nonlocal body_replayed
+                    if body_replayed:
+                        return await receive()
+                    body_replayed = True
+                    return {"type": "http.request", "body": body, "more_body": False}
+
+                if not _requires_bearer_auth(message):
+                    await self.app(scope, replay_body, send)
+                    return
 
         if scheme.lower() != "bearer" or not token.strip():
             if (
@@ -158,6 +171,19 @@ class _OAuthListedTool(Tool):
 class MCPToolOAuthMiddleware(Middleware):
     """Advertise OAuth during discovery and challenge unauthenticated tool calls."""
 
+    def __init__(self, *, settings: OAuthSettings | None = None) -> None:
+        self.settings = settings or OAuthSettings.from_env()
+        _validate_settings(self.settings)
+
+    def _issuer_url(self) -> str | None:
+        if self.settings.issuer_url:
+            return self.settings.issuer_url.rstrip("/")
+        try:
+            request = get_http_request()
+        except RuntimeError:
+            return None
+        return str(request.base_url).rstrip("/")
+
     async def on_list_tools(self, context: MiddlewareContext, call_next: Any):
         tools = await call_next(context)
         return [
@@ -184,13 +210,14 @@ class MCPToolOAuthMiddleware(Middleware):
                 cause = cause.__cause__ or cause.__context__
             else:
                 raise
-            issuer = (
-                OAuthSettings.from_env().issuer_url or str(get_http_request().base_url)
-            ).rstrip("/")
-            challenge = (
-                f'Bearer resource_metadata="{issuer}/.well-known/oauth-protected-resource", '
-                'error="invalid_token", error_description="Authentication required"'
-            )
+            issuer = self._issuer_url()
+            meta = None
+            if issuer:
+                challenge = (
+                    f'Bearer resource_metadata="{issuer}/.well-known/oauth-protected-resource", '
+                    'error="invalid_token", error_description="Authentication required"'
+                )
+                meta = {"mcp/www_authenticate": [challenge]}
             return ToolResult(
                 content=[TextContent(
                     type="text",
@@ -200,9 +227,58 @@ class MCPToolOAuthMiddleware(Middleware):
                         else "Authentication required (HTTP 401). Reconnect Magic Hour."
                     ),
                 )],
-                meta={"mcp/www_authenticate": [challenge]},
+                meta=meta,
                 is_error=True,
             )
+
+
+def _requires_bearer_auth(message: Any) -> bool:
+    if isinstance(message, dict):
+        return message.get("method") == "tools/call"
+    if isinstance(message, list):
+        return any(
+            isinstance(item, dict) and item.get("method") == "tools/call"
+            for item in message
+        )
+    return False
+
+
+async def _read_bounded_body(
+    scope: Mapping[str, Any], receive: Any, max_bytes: int
+) -> tuple[bytes | None, bool]:
+    """Read up to max_bytes of an HTTP request body.
+
+    Returns (body, disconnected); body is None when the request exceeds max_bytes.
+    """
+    content_length = next(
+        (
+            value.decode("latin-1").strip()
+            for name, value in scope.get("headers", [])
+            if name.lower() == b"content-length"
+        ),
+        None,
+    )
+    if content_length is not None:
+        try:
+            if int(content_length) > max_bytes:
+                return None, False
+        except ValueError:
+            pass
+
+    chunks = bytearray()
+    while True:
+        event = await receive()
+        event_type = event.get("type")
+        if event_type == "http.disconnect":
+            return bytes(chunks), True
+        if event_type != "http.request":
+            continue
+        chunk = event.get("body", b"")
+        if len(chunks) + len(chunk) > max_bytes:
+            return None, False
+        chunks.extend(chunk)
+        if not event.get("more_body", False):
+            return bytes(chunks), False
 
 
 def _accepts_html(scope: Mapping[str, Any]) -> bool:

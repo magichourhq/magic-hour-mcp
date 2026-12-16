@@ -16,6 +16,9 @@ _SECRET_KEYS = {
     "authorization",
     "fileid",
     "filename",
+    "initialimagepath",
+    "newface",
+    "originalface",
     "password",
     "prompt",
     "secret",
@@ -31,7 +34,7 @@ def _safe_tool_arguments(value: Any) -> Any:
             normalized_key = re.sub(r"[^a-z0-9]", "", str(key).lower())
             if (
                 normalized_key in _SECRET_KEYS
-                or normalized_key.endswith(("url", "urls", "filepath", "filepaths"))
+                or normalized_key.endswith(("url", "urls", "filepath", "filepaths", "imagepath", "imagepaths"))
             ):
                 safe[str(key)] = "[redacted]"
             else:

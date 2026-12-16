@@ -3,9 +3,11 @@ import unittest
 from unittest.mock import patch
 
 import httpx
+import jsonschema
 from fastmcp import Client
 
-from mcp_magichour.openapi_server import app, create_mcp
+from mcp_magichour.mcp_errors import _unwrap_media_validation_error, _validation_detail
+from mcp_magichour.openapi_server import app, create_mcp, mcp
 
 
 class MCPErrorTests(unittest.IsolatedAsyncioTestCase):
@@ -94,6 +96,32 @@ class MCPErrorTests(unittest.IsolatedAsyncioTestCase):
                 {"items": [{"type": "video", "extension": ".mp4"}]},
                 "does not match",
             ),
+            (
+                "multi-asset missing nested required audio_file_path",
+                "create_talking_photo",
+                {"assets": {"image_file_path": "photo.png"}, "start_seconds": 0, "end_seconds": 5},
+                "'audio_file_path' is a required property at $.assets.audio_file_path.",
+            ),
+            (
+                "reference oneOf missing file_path",
+                "create_video_from_text",
+                {"end_seconds": 5, "style": {"prompt": "hi"}, "references": [{"name": "hero"}]},
+                "'file_path' is a required property at $.references[0].file_path.",
+            ),
+            (
+                "face_mappings oneOf missing new_face",
+                "swap_face_in_video",
+                {
+                    "assets": {
+                        "video_source": "file",
+                        "video_file_path": "video.mp4",
+                        "face_mappings": [{"original_face": "face-1"}],
+                    },
+                    "start_seconds": 0,
+                    "end_seconds": 5,
+                },
+                "'new_face' is a required property at $.assets.face_mappings[0].new_face.",
+            ),
         ]
 
         for label, tool, arguments, expected_message in cases:
@@ -102,6 +130,21 @@ class MCPErrorTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(payload["error"]["code"], -32602)
                 self.assertIn(f"Invalid arguments for tool {tool!r}", payload["error"]["message"])
                 self.assertIn(expected_message, payload["error"]["message"])
+
+    async def test_unwrap_media_validation_error_unwraps_raw_anyof_missing_asset_field(self):
+        tool = await mcp.get_tool("create_talking_photo")
+        schema = {"additionalProperties": False, **tool.parameters}
+        validator = jsonschema.Draft202012Validator(schema)
+        raw_error = next(
+            validator.iter_errors(
+                {"assets": {"image_file_path": "photo.png"}, "start_seconds": 0, "end_seconds": 5}
+            )
+        )
+        self.assertEqual(raw_error.validator, "anyOf")
+        unwrapped = _unwrap_media_validation_error(raw_error, ["image", "audio"])
+        detail, data = _validation_detail(unwrapped)
+        self.assertEqual(detail, "'audio_file_path' is a required property at $.assets.audio_file_path.")
+        self.assertEqual(data["field_path"], ["assets", "audio_file_path"])
 
 
 class LocalAssetRecoveryTests(unittest.IsolatedAsyncioTestCase):
@@ -170,6 +213,31 @@ class LocalAssetRecoveryTests(unittest.IsolatedAsyncioTestCase):
                             "style": {"prompt": "Keep identity"}}),
             ("ai_voice_cloner_create_audio", {"assets": {"audio_file_path": "file:///mnt/data/voice.wav"},
                                              "style": {"prompt": "Hello"}}),
+            (
+                "restyle_video",
+                {
+                    "start_seconds": 0,
+                    "end_seconds": 2,
+                    "width": 1024,
+                    "height": 704,
+                    "style": {"art_style": "Studio Ghibli", "version": "v3", "model": "default"},
+                    "assets": {
+                        "video_source": "file",
+                        "video_file_path": "api-assets/video.mp4",
+                        "initial_image_path": "/mnt/data/reference.png",
+                    },
+                },
+            ),
+            (
+                "swap_face_in_photo",
+                {
+                    "assets": {
+                        "target_file_path": "api-assets/target.png",
+                        "face_swap_mode": "individual-faces",
+                        "face_mappings": [{"original_face": "face-1", "new_face": "/mnt/data/face.png"}],
+                    },
+                },
+            ),
         ]
         for tool, arguments in cases:
             with self.subTest(tool=tool):

@@ -7,6 +7,7 @@ from unittest.mock import patch
 from mcp_magichour.openapi_policies import (
     API_TOOL_METADATA,
     ASPECT_RATIO_GUIDANCE,
+    GENERATION_ESTIMATE_PATHS,
     apply_magic_hour_policies,
     customize_openapi_component,
     normalize_mcp_tool_name,
@@ -170,6 +171,45 @@ class OpenApiPolicyTests(unittest.TestCase):
         self.assertIn("magic-hour", component.tags)
         self.assertIn("write-operation", component.tags)
         self.assertIn("generation", component.tags)
+
+    def test_non_generation_project_routes_are_not_tagged_as_generation(self):
+        self.assertEqual(
+            GENERATION_ESTIMATE_PATHS,
+            ("/v1/estimate/audio", "/v1/estimate/image", "/v1/estimate/video"),
+        )
+        non_generation_cases = (
+            ("GET", "/v1/estimate/image", ["Image Projects"], True),
+            ("GET", "/v1/estimate/video", ["Video Projects"], True),
+            ("GET", "/v1/estimate/audio", ["Audio Projects"], True),
+            ("GET", "/v1/voices", ["Audio Projects"], False),
+            ("GET", "/v1/video-projects", ["Video Projects"], False),
+            ("GET", "/v1/video-projects/{id}", ["Video Projects"], False),
+            ("DELETE", "/v1/video-projects/{id}", ["Video Projects"], False),
+            ("GET", "/v1/image-projects/{id}", ["Image Projects"], False),
+            ("DELETE", "/v1/image-projects/{id}", ["Image Projects"], False),
+            ("GET", "/v1/audio-projects/{id}", ["Audio Projects"], False),
+            ("DELETE", "/v1/audio-projects/{id}", ["Audio Projects"], False),
+        )
+        for route_method, route_path, route_tags, is_estimate in non_generation_cases:
+            with self.subTest(method=route_method, path=route_path):
+                class Route:
+                    method = route_method
+                    path = route_path
+                    tags = route_tags
+
+                class Component:
+                    def __init__(self):
+                        self.tags = set()
+
+                component = Component()
+                customize_openapi_component(Route(), component)
+                self.assertIn("magic-hour", component.tags)
+                self.assertNotIn("generation", component.tags)
+                self.assertNotIn("write-operation", component.tags)
+                if is_estimate:
+                    self.assertIn("read-operation", component.tags)
+                else:
+                    self.assertNotIn("read-operation", component.tags)
 
     def test_unknown_project_post_gets_group_policy_without_endpoint_specific_config(self):
         spec = {
