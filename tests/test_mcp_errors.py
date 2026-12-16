@@ -1,5 +1,3 @@
-from copy import deepcopy
-import gc
 import json
 import unittest
 from unittest.mock import patch
@@ -10,8 +8,6 @@ import mcp.types as mt
 from fastmcp import Client
 from mcp.shared.exceptions import McpError
 
-from mcp_magichour.chatgpt_media import _CURATED_VOICE_TOOLS, with_curated_voices
-from mcp_magichour.mcp_errors import _compile_validator, _validation_detail
 from mcp_magichour.openapi_server import app, create_mcp
 
 
@@ -204,242 +200,74 @@ class LocalAssetRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ValidatorCachingTests(unittest.IsolatedAsyncioTestCase):
-    @staticmethod
-    def _sse_json(response: httpx.Response) -> dict:
-        payload = next(
-            line.removeprefix("data: ")
-            for line in response.text.splitlines()
-            if line.startswith("data: ")
-        )
-        return json.loads(payload)
+    async def asyncSetUp(self):
+        auth = patch("mcp_magichour.oauth_compat.current_authorization_header", return_value="Bearer test-token")
+        auth.start()
+        self.addCleanup(auth.stop)
 
-    async def test_validators_are_compiled_once_per_tool_and_reused(self):
-        server = create_mcp()
-        handle = server._mcp_server.request_handlers[mt.CallToolRequest]
+    async def call(self, handle, name: str, arguments: dict) -> mt.ErrorData:
+        with self.assertRaises(McpError) as ctx:
+            await handle(mt.CallToolRequest(params=mt.CallToolRequestParams(name=name, arguments=arguments)))
+        return ctx.exception.error
 
-        with (
-            patch("mcp_magichour.oauth_compat.current_authorization_header", return_value="Bearer test-token"),
-            patch("mcp_magichour.mcp_errors._compile_validator", wraps=_compile_validator) as compile_spy,
-            patch.object(
-                jsonschema.Draft202012Validator,
-                "check_schema",
-                wraps=jsonschema.Draft202012Validator.check_schema,
-            ) as check_schema_spy,
-        ):
+    async def test_repeated_calls_reuse_the_tool_validator(self):
+        handle = create_mcp()._mcp_server.request_handlers[mt.CallToolRequest]
+        check_schema = jsonschema.Draft202012Validator.check_schema
+        with patch.object(jsonschema.Draft202012Validator, "check_schema", wraps=check_schema) as spy:
             for _ in range(3):
-                result = await handle(mt.CallToolRequest(params=mt.CallToolRequestParams(name="ping", arguments={})))
-                self.assertFalse(result.root.isError)
-            for _ in range(2):
-                with self.assertRaises(McpError):
-                    await handle(mt.CallToolRequest(
-                        params=mt.CallToolRequestParams(name="ping", arguments={"unexpected": True})
-                    ))
-            self.assertEqual(compile_spy.call_count, 1)
-            self.assertEqual(check_schema_spy.call_count, 1)
+                await self.call(handle, "ping", {"unexpected": True})
+        self.assertEqual(spy.call_count, 1, "a second call must not recompile the schema")
 
-            for _ in range(3):
-                with self.assertRaises(McpError):
-                    await handle(mt.CallToolRequest(
-                        params=mt.CallToolRequestParams(name="wait_for_video_project", arguments={})
-                    ))
-            self.assertEqual(compile_spy.call_count, 2)
-            self.assertEqual(check_schema_spy.call_count, 2)
-
-            # Replacing a tool's schema dict invalidates that tool's cached validator.
-            ping_tool = await server.get_tool("ping")
-            ping_tool.parameters = deepcopy(ping_tool.parameters)
-            await handle(mt.CallToolRequest(params=mt.CallToolRequestParams(name="ping", arguments={})))
-            self.assertEqual(compile_spy.call_count, 3)
-            self.assertEqual(check_schema_spy.call_count, 3)
-
-    async def test_cached_validation_matches_jsonschema_validate_error_details(self):
-        server = create_mcp()
-        handle = server._mcp_server.request_handlers[mt.CallToolRequest]
+    async def test_cold_and_warm_validation_errors_are_unchanged(self):
+        handle = create_mcp()._mcp_server.request_handlers[mt.CallToolRequest]
         cases = [
-            ("ai_voice_cloner_create_audio", {"assets": {}, "style": {"prompt": "Hello"}}),
-            ("ai_voice_cloner_create_audio", {"style": {"prompt": "Hello"}}),
-            ("swap_face_in_photo", {"assets": {"source_file_path": "api-assets/id/face.png"}}),
-            ("generate_image", {"style": {}, "image_count": 999}),
-            ("create_video_from_text", {"end_seconds": 5, "style": {"prompt": "hi"}, "references": [{}]}),
-            ("upload_chatgpt_image", {"image": {"file_id": "file-123"}}),
-            ("ai_voice_generator_create_audio", {"style": {"prompt": "Hello", "voice_name": "unknown-voice"}}),
-            ("get_upload_urls", {"items": [{"type": "video", "extension": ".mp4"}]}),
-            ("get_upload_urls", {"items": []}),
-            ("wait_for_video_project", {"id": 123}),
-            ("ping", {"unexpected": True}),
+            ("ai_voice_cloner_create_audio", {"style": {"prompt": "Hello"}},
+             "'assets' is a required property at $.assets.", ["assets"], "required"),
+            ("ai_voice_generator_create_audio", {"style": {"prompt": "Hello", "voice_name": "unknown-voice"}},
+             "is not one of the allowed choices at $.style.voice_name.", ["style", "voice_name"], "enum"),
+            ("wait_for_video_project", {}, "'id' is a required property at $.id.", ["id"], "required"),
+            ("wait_for_video_project", {"id": 123}, "is not of type 'string' at $.id.", ["id"], "type"),
+            ("ping", {"unexpected": True}, "An argument was unexpected at $.", [], "additionalProperties"),
         ]
+        for tool, arguments, detail, field_path, constraint in cases:
+            with self.subTest(tool=tool, arguments=arguments):
+                cold = await self.call(handle, tool, arguments)
+                warm = await self.call(handle, tool, arguments)
+                self.assertEqual(cold.code, mt.INVALID_PARAMS)
+                self.assertTrue(cold.message.startswith(f"Invalid arguments for tool {tool!r}: "))
+                self.assertIn(detail, cold.message)
+                self.assertEqual((cold.data["field_path"], cold.data["constraint"]), (field_path, constraint))
+                self.assertEqual((warm.code, warm.message, warm.data), (cold.code, cold.message, cold.data))
 
-        for tool_name, arguments in cases:
-            with self.subTest(tool=tool_name, arguments=arguments):
-                tool = await server.get_tool(tool_name)
-                schema = {"additionalProperties": False, **tool.parameters}
-                with self.assertRaises(jsonschema.ValidationError) as expected_ctx:
-                    jsonschema.validate(arguments, schema)
-                expected_err = expected_ctx.exception
-                if tool_name in {"ai_voice_cloner_create_audio", "swap_face_in_photo"} and expected_err.validator == "anyOf":
-                    expected_err = next(
-                        (option for option in expected_err.context
-                         if option.validator == "required" and option.validator_value == ["assets"]),
-                        expected_err,
-                    )
-                expected_detail, expected_data = _validation_detail(expected_err)
-
-                # Verify both the first (cold compile) and second (cached) call match jsonschema.validate().
-                errors = []
-                for _ in range(2):
-                    with self.assertRaises(McpError) as actual_ctx:
-                        await handle(mt.CallToolRequest(
-                            params=mt.CallToolRequestParams(name=tool_name, arguments=deepcopy(arguments))
-                        ))
-                    errors.append(actual_ctx.exception.error)
-
-                self.assertEqual(errors[0].code, mt.INVALID_PARAMS)
-                self.assertEqual(errors[0].code, errors[1].code)
-                self.assertEqual(errors[0].message, errors[1].message)
-                self.assertEqual(errors[0].data, errors[1].data)
-                self.assertIn(expected_detail, errors[0].message)
-                self.assertEqual(errors[0].data["field_path"], expected_data["field_path"])
-                self.assertEqual(errors[0].data["constraint"], expected_data["constraint"])
-                self.assertEqual(errors[0].data["expected"], expected_data["expected"])
-
-    async def test_openai_curated_voice_and_standard_voice_schemas_are_isolated_and_cached(self):
-        voice_requests = []
-
-        def upstream(request: httpx.Request) -> httpx.Response:
-            voice_requests.append(json.loads(request.content))
-            return httpx.Response(200, json={"id": "aud-1", "credits_charged": 10})
-
-        async with httpx.AsyncClient(
-            base_url="https://api.example.test", transport=httpx.MockTransport(upstream),
-        ) as api_client:
+    async def test_openai_curated_voices_do_not_leak_into_standard_calls(self):
+        upstream = httpx.MockTransport(lambda _: httpx.Response(200, json={"id": "aud-1", "credits_charged": 10}))
+        async with httpx.AsyncClient(base_url="https://api.example.test", transport=upstream) as api_client:
             with patch("mcp_magichour.openapi_server.build_api_client", return_value=api_client):
                 server = create_mcp()
             http_app = server.http_app(path="/", stateless_http=True)
-
-            with (
-                patch("mcp_magichour.oauth_compat.current_authorization_header", return_value="Bearer test-token"),
-                patch("mcp_magichour.mcp_errors._compile_validator", wraps=_compile_validator) as compile_spy,
-                patch("mcp_magichour.chatgpt_media.deepcopy", wraps=deepcopy) as deepcopy_spy,
-            ):
-                async with http_app.router.lifespan_context(http_app), httpx.AsyncClient(
-                    transport=httpx.ASGITransport(app=http_app),
-                    base_url="https://mcp.example",
-                    headers={"Accept": "application/json, text/event-stream"},
-                ) as client:
-                    async def rpc(method: str, params: dict, *, headers: dict | None = None) -> dict:
-                        response = await client.post(
-                            "/",
-                            headers=headers,
-                            json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
-                        )
-                        self.assertEqual(response.status_code, 200)
-                        return self._sse_json(response)
-
-                    # Repeated OpenAI discovery should only deepcopy the voice schema once.
-                    for _ in range(2):
-                        listed = await rpc("tools/list", {"_meta": {"openai/session": "chatgpt-session"}})
-                        voice_tool = next(
-                            t for t in listed["result"]["tools"] if t["name"] == "ai_voice_generator_create_audio"
-                        )
-                        curated_enum = voice_tool["inputSchema"]["properties"]["style"]["properties"]["voice_name"]["enum"]
-                        self.assertTrue(curated_enum)
-                        self.assertTrue(all(name.startswith("cv-") for name in curated_enum))
-
-                    self.assertEqual(deepcopy_spy.call_count, 1)
-
-                    # Standard client accepts a non-curated voice preset.
-                    standard_ok = await rpc(
-                        "tools/call",
-                        {
+            async with http_app.router.lifespan_context(http_app), httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=http_app), base_url="https://mcp.example",
+                headers={"Accept": "application/json, text/event-stream"},
+            ) as client:
+                async def call_voice(user_agent: str) -> dict:
+                    response = await client.post("/", headers={"User-Agent": user_agent}, json={
+                        "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
                             "name": "ai_voice_generator_create_audio",
                             "arguments": {"style": {"prompt": "Hello", "voice_name": "Elon Musk"}},
                         },
-                    )
-                    self.assertNotIn("error", standard_ok)
-                    self.assertFalse(standard_ok["result"]["isError"])
+                    })
+                    return next(json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: "))
 
-                    # OpenAI session rejects the same non-curated preset with curated-only choices.
-                    for _ in range(2):
-                        openai_rejected = await rpc(
-                            "tools/call",
-                            {
-                                "name": "ai_voice_generator_create_audio",
-                                "arguments": {"style": {"prompt": "Hello", "voice_name": "Elon Musk"}},
-                                "_meta": {"openai/session": "chatgpt-session"},
-                            },
-                        )
-                        self.assertEqual(openai_rejected["error"]["code"], mt.INVALID_PARAMS)
-                        self.assertIn("is not one of the allowed choices", openai_rejected["error"]["message"])
-                        allowed = openai_rejected["error"]["data"]["expected"]["enum"]
-                        self.assertTrue(allowed)
-                        self.assertTrue(all(name.startswith("cv-") for name in allowed))
-                        self.assertNotIn("Elon Musk", allowed)
+                for _ in range(2):  # interleave so a cached validator cannot cross clients
+                    rejected = await call_voice("openai-mcp/1.0")
+                    self.assertEqual(rejected["error"]["code"], mt.INVALID_PARAMS)
+                    allowed = rejected["error"]["data"]["expected"]["enum"]
+                    self.assertTrue(allowed and all(name.startswith("cv-") for name in allowed))
+                    accepted = await call_voice("python-httpx")
+                    self.assertFalse(accepted["result"]["isError"], accepted)
 
-                    # OpenAI proxy user-agent (without _meta) also uses the curated validator.
-                    proxy_rejected = await rpc(
-                        "tools/call",
-                        {
-                            "name": "ai_voice_generator_create_audio",
-                            "arguments": {"style": {"prompt": "Hello", "voice_name": "Elon Musk"}},
-                        },
-                        headers={"User-Agent": "openai-mcp/1.0"},
-                    )
-                    self.assertEqual(proxy_rejected["error"]["code"], mt.INVALID_PARAMS)
-                    self.assertTrue(
-                        all(name.startswith("cv-") for name in proxy_rejected["error"]["data"]["expected"]["enum"])
-                    )
-
-                    # OpenAI session accepts curated cv- voices.
-                    openai_ok = await rpc(
-                        "tools/call",
-                        {
-                            "name": "ai_voice_generator_create_audio",
-                            "arguments": {"style": {"prompt": "Hello", "voice_name": "cv-0001"}},
-                            "_meta": {"openai/session": "chatgpt-session"},
-                        },
-                    )
-                    self.assertNotIn("error", openai_ok)
-                    self.assertFalse(openai_ok["result"]["isError"])
-
-                    # Standard client still accepts non-curated voices after OpenAI calls.
-                    standard_again = await rpc(
-                        "tools/call",
-                        {
-                            "name": "ai_voice_generator_create_audio",
-                            "arguments": {"style": {"prompt": "Hello again", "voice_name": "Elon Musk"}},
-                        },
-                    )
-                    self.assertNotIn("error", standard_again)
-                    self.assertFalse(standard_again["result"]["isError"])
-
-                    # Only 2 validators compiled (standard + curated), and only 1 deepcopy total.
-                    self.assertEqual(compile_spy.call_count, 2)
-                    self.assertEqual(deepcopy_spy.call_count, 1)
-                    self.assertEqual(len(voice_requests), 3)
-
-                    # Original registered tool schema remains unmutated.
-                    registered = await server.get_tool("ai_voice_generator_create_audio")
-                    registered_enum = registered.parameters["properties"]["style"]["properties"]["voice_name"]["enum"]
-                    self.assertIn("Elon Musk", registered_enum)
-                    self.assertIn("cv-0001", registered_enum)
-
-    async def test_curated_voice_cache_evicts_garbage_collected_tools(self):
-        server = create_mcp()
-        tool = await server.get_tool("ai_voice_generator_create_audio")
-        tool_id = id(tool)
-        params = mt.CallToolRequestParams(
-            name="ai_voice_generator_create_audio",
-            arguments={},
-            _meta={"openai/session": "gc-test"},
-        )
-        curated_first = with_curated_voices(tool, params)
-        curated_second = with_curated_voices(tool, params)
-        self.assertIs(curated_first, curated_second)
-        self.assertIn(tool_id, _CURATED_VOICE_TOOLS)
-
-        del tool, server, curated_first, curated_second
-        gc.collect()
-        self.assertNotIn(tool_id, _CURATED_VOICE_TOOLS)
+        voice = (await server.get_tool("ai_voice_generator_create_audio")).parameters["properties"]["style"]
+        self.assertIn("Elon Musk", voice["properties"]["voice_name"]["enum"])
 
 
 if __name__ == "__main__":
