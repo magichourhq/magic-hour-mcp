@@ -518,7 +518,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
     )
     async def add_picture_to_video(
         id: Annotated[str, Field(min_length=1, description="ID of a completed video project on the connected account.")],
-        image_id: Annotated[str | None, Field(min_length=1, description="ID of a completed image project on the connected account. Use this or image.")] = None,
+        image_id: Annotated[str | None, Field(description="ID of a completed image project on the connected account. Use this or image.")] = None,
         image: Annotated[ChatGPTFile, Field(description="Native ChatGPT image attachment containing download_url and file_id. Use this or image_id.")] = None,
         output_index: Annotated[int, Field(ge=1, description="Which picture of the image project, from 1, when it has several.")] = 1,
         place: Literal["top_left", "top_right", "bottom_left", "bottom_right", "center"] = "top_right",
