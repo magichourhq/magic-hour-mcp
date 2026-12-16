@@ -253,6 +253,7 @@ export default function App() {
   const { toolOutput, selectedOutput, comparedOutputs, previewRevision, pendingRead, feedback } = result;
   const activeRead = useRef<ResultState["pendingRead"]>(null);
   const [trackingRevision, setTrackingRevision] = useState(0);
+  const handledRevision = useRef(0);
   const [canFullscreen, setCanFullscreen] = useState(false);
   const [openingDraft, setOpeningDraft] = useState(false);
   const [draftFeedback, setDraftFeedback] = useState<string | null>(null);
@@ -406,8 +407,8 @@ export default function App() {
       if (activeRead.current !== request) return true;
       if (!canReadProject) throw new Error("Project recovery unavailable");
       const response = await app.callServerTool({
-        name: `wait_for_${projectType}_project`,
-        arguments: { id, timeout_seconds: 5, include_inline_downloads: false, max_inline_downloads: 0 },
+        name: `get_${projectType}_project`,
+        arguments: { id },
         _meta: { [UI_READ_ORIGIN]: readOrigin },
       });
       if (activeRead.current !== request) return true;
@@ -448,12 +449,15 @@ export default function App() {
   };
 
   const trackProject = useEffectEvent(async (action: "resume" | "check" | "pause") => {
-    if (!canReadProject || (action !== "resume" && (!waitingForResult || feedback))) return "stop";
+    // Mount and tab-return resumes read only waiting projects; a Check status click (new revision) always reads.
+    const manual = action === "resume" && handledRevision.current !== trackingRevision;
+    if (!canReadProject || (!manual && !waitingForResult) || (action !== "resume" && feedback)) return "stop";
     if (action === "pause") {
       setResult((current) => ({ ...current, feedback: { message: "This is taking longer than expected. You can keep checking this result.", action: "status", label: "Continue checking" } }));
       return "stop";
     }
     if (activeRead.current) return "busy";
+    handledRevision.current = trackingRevision;
     await readProject();
     return "checked";
   });
