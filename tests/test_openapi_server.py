@@ -116,6 +116,41 @@ class OpenApiServerTests(unittest.IsolatedAsyncioTestCase):
                     [item["expires_at"] for item in expected],
                 )
 
+    async def test_card_status_read_uses_get_project_and_keeps_ui_read_origin(self):
+        from uuid import uuid4
+
+        from mcp_magichour.openapi_auth import BearerPassthroughAuth, _authorization_header
+        from mcp_magichour.project_result_app import UI_READ_ORIGIN
+
+        origin = str(uuid4())
+        seen = []
+        body = {
+            "id": "vid-1", "name": "Clip", "status": "rendering", "type": "TEXT_TO_VIDEO", "created_at": "2026-01-01T00:00:00Z",
+            "width": 512, "height": 512, "enabled": True, "start_seconds": 0, "end_seconds": 5, "credits_charged": 1,
+            "fps": 30, "error": None, "downloads": [],
+        }
+
+        def upstream(request):
+            seen.append((request.method, request.url.path))
+            return httpx.Response(200, json=body)
+
+        token = _authorization_header.set("Bearer synthetic-test-token")
+        try:
+            async with httpx.AsyncClient(
+                base_url="https://api.example.test", auth=BearerPassthroughAuth(), transport=httpx.MockTransport(upstream),
+            ) as api:
+                with patch("mcp_magichour.openapi_server.build_api_client", return_value=api):
+                    server = create_mcp()
+                async with Client(server) as caller:
+                    result = await caller.call_tool("get_video_project", {"id": "vid-1"}, meta={UI_READ_ORIGIN: origin})
+        finally:
+            _authorization_header.reset(token)
+
+        self.assertEqual(seen, [("GET", "/v1/video-projects/vid-1")])
+        project = result.structured_content
+        self.assertEqual((project["id"], project["status"], project["project_type"]), ("vid-1", "rendering", "video"))
+        self.assertEqual(project[UI_READ_ORIGIN], origin)
+
     async def test_metadata_fits_claude_code_utf8_budget(self):
         from mcp_magichour.openapi_server import MCP_SERVER_INSTRUCTIONS
 
