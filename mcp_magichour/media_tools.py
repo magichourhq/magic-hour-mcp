@@ -54,17 +54,20 @@ def _ffmpeg(args: list[str], capture: bool = False) -> str:
 
 def probe(file: Path) -> dict:
     """Length, size and whether there is a sound track. With ffprobe when it exists, else from ffmpeg's own report.
-    The size is as shown: a phone video stored sideways with a rotation flag reports its turned width and height."""
+    The size is as shown: a phone video stored sideways with a rotation flag reports its turned width and height.
+    sar: how wide a pixel is shown, 1 for square pixels (a 1440x1080 video with sar 4/3 is shown 1920x1080)."""
     if shutil.which("ffprobe"):
-        raw = _run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height,avg_frame_rate:stream_side_data=rotation",
+        raw = _run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height,avg_frame_rate,sample_aspect_ratio:stream_side_data=rotation",
                     "-of", "json", str(file)], check=True, stdout=subprocess.PIPE).stdout
         data = json.loads(raw)
         video = next((s for s in data["streams"] if s["codec_type"] == "video"), {})   # a voice track has no picture
         turned = any(abs(d.get("rotation", 0)) % 180 == 90 for d in video.get("side_data_list", []))
         sides = (video.get("width", 0), video.get("height", 0))[::-1 if turned else 1]
         rate, per = map(float, video.get("avg_frame_rate", "0/1").split("/"))
+        wide, high = map(float, video.get("sample_aspect_ratio", "1:1").split(":"))   # "0:1" when the file does not say
         return {"seconds": float(data["format"].get("duration") or 0), "width": sides[0], "height": sides[1],
-                "audio": any(s["codec_type"] == "audio" for s in data["streams"]), "fps": rate / per if per else 0.0}
+                "audio": any(s["codec_type"] == "audio" for s in data["streams"]), "fps": rate / per if per else 0.0,
+                "sar": wide / high if wide and high else 1.0}
     report = _ffmpeg(["-i", str(file)], capture=True)
     duration = re.search(r"Duration: (\d+):(\d+):(\d+\.?\d*)", report)
     size = re.search(r"Video: .*? (\d{2,5})x(\d{2,5})", report)
@@ -74,8 +77,9 @@ def probe(file: Path) -> dict:
     turned = re.search(r"rotation of (-?\d+)", report)
     sides = ((int(size[1]), int(size[2])) if size else (0, 0))[::-1 if turned and abs(int(turned[1])) % 180 == 90 else 1]
     fps = re.search(r"Video: .*? (\d+\.?\d*) fps", report)
+    sar = re.search(r"Video: .*?SAR (\d+):(\d+)", report)
     return {"seconds": int(h) * 3600 + int(m) * 60 + float(sec), "width": sides[0], "height": sides[1], "audio": "Audio:" in report,
-            "fps": float(fps[1]) if fps else 0.0}
+            "fps": float(fps[1]) if fps else 0.0, "sar": int(sar[1]) / int(sar[2]) if sar and int(sar[1]) and int(sar[2]) else 1.0}
 
 
 def last_frame(video: Path, out: Path) -> Path:
@@ -180,12 +184,14 @@ def reframe(source: Path, aspect: str, out: Path, how: str = "auto", focus: floa
     if not info["width"]:
         raise ValueError("This file has no picture.")
     ratio = {"16:9": 16 / 9, "9:16": 9 / 16, "1:1": 1.0}[aspect]
+    info["width"] = round(info["width"] * info["sar"])   # as shown; the graph starts by making the pixels square
     long_side = (min if ratio == 1 else max)(info["width"], info["height"])   # a square from the long side would be scaled up
     if ratio >= 1:
         target = (long_side - long_side % 2, round(long_side / ratio / 2) * 2)
     else:
         target = (round(long_side * ratio / 2) * 2, long_side - long_side % 2)
     graph, way = frame_filter(info["width"], info["height"], *target, how, focus, color)
+    graph = f"scale=iw*sar:ih,setsar=1,{graph}"
     if out.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"):
         _ffmpeg(["-i", str(source), "-vf", graph, "-frames:v", "1", str(out)])
     else:
