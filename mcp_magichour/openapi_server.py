@@ -546,7 +546,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "video project on the connected account. The video is a completed Magic Hour video project (id) or "
             "a video attached in ChatGPT (video, up to 20 MiB). The sound is a completed Magic Hour "
             "audio project (audio_id) or an audio file attached in ChatGPT (audio, up to 20 MiB). "
-            "The picture is kept exactly; the sound is cut, or followed by silence, to fit the video's length. "
+            "An H.264 picture is kept exactly, any other is re-encoded; the sound is cut, or followed by silence, to fit the video's length. "
             "The sources are not changed. Does not generate media or spend credits."
         ),
         meta={"openai/fileParams": ["video", "audio"]},

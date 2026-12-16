@@ -206,7 +206,7 @@ def join_audio(files: list[Path], out: Path) -> Path:
 
 
 def add_sound(video: Path, sound: Path, out: Path, keep_own: bool = True, volume: float = 1.0) -> Path:
-    """`sound` laid on a video from its start, at `volume` (1 = as it is). The picture is copied as it is; the sound is
+    """`sound` laid on a video from its start, at `volume` (1 = as it is). An H.264 picture is copied as it is, any other is encoded as H.264; the sound is
     cut, or followed by silence, to the video's length. keep_own: the video's own sound stays, mixed with the new one."""
     info = probe(video)
     if not info["width"]:
@@ -214,9 +214,12 @@ def add_sound(video: Path, sound: Path, out: Path, keep_own: bool = True, volume
     new = f"[1:a]aresample=48000,aformat=channel_layouts=stereo,volume={volume:.3f},apad"
     if keep_own and info["audio"]:   # first_pts=0 and apad: own sound that starts late or ends early does not move or cut the new one
         new += "[new];[0:a]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,apad[own];[own][new]amix=inputs=2:normalize=0"
+    # an attached WebM or MOV can hold VP8 or ProRes, which MP4 cannot take, or VP9 or HEVC, which not every player shows
+    picture = (["-c:v", "copy"] if "Video: h264" in _ffmpeg(["-i", str(video)], capture=True)
+               else ["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p", "-c:v", "libx264", "-crf", "18"])
     # alimiter: sounds summed, or one raised by `volume`, would clip. -shortest: both sounds are endless, so the picture sets the length
     _ffmpeg(["-i", str(video), "-i", str(sound), "-filter_complex", f"{new},alimiter=limit=0.89:level=0[a]", "-map", "0:v:0", "-map", "[a]",
-             "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", str(out)])
+             *picture, "-c:a", "aac", "-b:a", "192k", "-shortest", str(out)])
     return out
 
 
