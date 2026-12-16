@@ -540,11 +540,13 @@ def register_custom_tools(mcp: FastMCP) -> None:
         name="add_sound_to_video",
         title="Add sound to video",
         description=(
-            "Lays the sound of a completed Magic Hour audio project (music, a voice) on a completed video project, "
-            "from the start of the video, and saves the result as a new video project on the connected account. "
+            "Lays a sound (music, a voice) on a completed video project, from the start of the video, and saves "
+            "the result as a new video project on the connected account. The sound is a completed Magic Hour "
+            "audio project (audio_id) or an audio file attached in ChatGPT (audio, up to 20 MiB). "
             "The picture is kept exactly; the sound is cut, or followed by silence, to fit the video's length. "
             "The sources are not changed. Does not generate media or spend credits."
         ),
+        meta={"openai/fileParams": ["audio"]},
         app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
         annotations=ToolAnnotations(
             title="Add sound to video", readOnlyHint=False,
@@ -553,15 +555,21 @@ def register_custom_tools(mcp: FastMCP) -> None:
     )
     async def add_sound_to_video(
         id: Annotated[str, Field(min_length=1, description="ID of a completed video project on the connected account.")],
-        audio_id: Annotated[str, Field(min_length=1, description="ID of a completed audio project on the connected account.")],
+        audio_id: Annotated[str | None, Field(description="ID of a completed audio project on the connected account. Use this or audio.")] = None,
+        audio: Annotated[ChatGPTFile, Field(description="Native ChatGPT audio attachment containing download_url and file_id. Use this or audio_id.")] = None,
         original_sound: Annotated[Literal["keep", "replace"], Field(description=(
             "keep mixes the new sound with the video's own; replace removes the video's own sound."
         ))] = "keep",
         volume: Annotated[float, Field(gt=0, le=4, description="Level of the new sound; 1 is as it is, about 0.25 for music under speech.")] = 1,
     ) -> dict[str, Any]:
-        return await _edit_video(
-            [id], None, lambda sources, out: media_tools.add_sound(sources[0], sources[1], out, original_sound == "keep", volume), ("audio", audio_id),
-        )
+        if bool(audio_id) == bool(audio):
+            raise ToolError("Give either audio_id, for a Magic Hour audio project, or audio, for a ChatGPT attachment.")
+
+        def edit(sources: list[Path], out: Path) -> Path:
+            return media_tools.add_sound(sources[0], sources[1], out, original_sound == "keep", volume)
+        if audio:
+            return await _upload_chatgpt_file(audio, "audio", lambda media: _edit_video([id], None, edit, media))
+        return await _edit_video([id], None, edit, ("audio", audio_id))
 
     @mcp.resource(
         MCP_APP_VIEW_URI,
