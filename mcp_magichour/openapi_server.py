@@ -49,7 +49,7 @@ from .chatgpt_media import (
 from .helper_schemas import PROJECT_WAIT_OUTPUT_SCHEMA
 from .openapi_auth import BearerPassthroughAuth, BearerPassthroughMiddleware, current_authorization_header
 from .mcp_errors import APIErrorRecoveryMiddleware, UnsupportedResolutionMiddleware, install_structured_tool_errors
-from .oauth_compat import MCPToolOAuthMiddleware, create_oauth_compatibility_app
+from .oauth_compat import MCPToolOAuthMiddleware, create_oauth_compatibility_app, install_oauth_list_tools
 from .openapi_policies import (
     GENERATION_ESTIMATE_PATHS,
     PROJECT_CONTENT_BLOCK_GUIDANCE,
@@ -280,8 +280,13 @@ def create_mcp() -> FastMCP:
     mcp.add_middleware(MCPToolOAuthMiddleware())
     mcp.add_middleware(UnsupportedResolutionMiddleware(image_model_resolutions(source_spec)))
     mcp.add_middleware(_ChatGPTMediaMiddleware())
-    install_structured_tool_errors(mcp, current_tool_replacements(source_spec))
+    install_structured_tool_errors(
+        mcp,
+        current_tool_replacements(source_spec),
+        strip_posthog_args=analytics.enabled,
+    )
     analytics.instrument_mcp(mcp)
+    install_oauth_list_tools(mcp)
     install_ui_read_origin(mcp)
     mcp.add_middleware(_ProjectResultCard())
     return mcp
