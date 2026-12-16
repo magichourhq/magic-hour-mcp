@@ -171,6 +171,15 @@ def _customize_openapi_tool(route: Any, component: Any) -> None:
 
 
 class _ChatGPTMediaMiddleware(ToolMiddleware):
+    def __init__(
+        self,
+        *,
+        api_client: _ClientLike | None = None,
+        media_client: _ClientLike | None = None,
+    ) -> None:
+        self._api_client = api_client
+        self._media_client = media_client
+
     async def on_list_tools(
         self, context: MiddlewareContext[mt.ListToolsRequest],
         call_next: CallNext[mt.ListToolsRequest, Sequence[Tool]],
@@ -214,7 +223,13 @@ class _ChatGPTMediaMiddleware(ToolMiddleware):
                 identity = (media_type, file.file_id, file.download_url)
                 if identity not in uploaded_paths:
                     result = await asyncio.wait_for(
-                        _upload_chatgpt_file(file, media_type), timeout=deadline - loop.time()
+                        _upload_chatgpt_file(
+                            file,
+                            media_type,
+                            api_client=self._api_client,
+                            media_client=self._media_client,
+                        ),
+                        timeout=deadline - loop.time(),
                     )
                     uploaded_paths[identity] = result["file_path"]
                 target[slot] = uploaded_paths[identity]
@@ -238,23 +253,139 @@ def build_api_client() -> httpx.AsyncClient:
     )
 
 
+def build_media_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        headers={"User-Agent": MCP_USER_AGENT},
+        timeout=API_TIMEOUT,
+        follow_redirects=False,
+        transport=httpx.AsyncHTTPTransport(retries=API_RETRIES, limits=API_LIMITS),
+    )
+
+
+def _running_loop() -> asyncio.AbstractEventLoop | None:
+    try:
+        return asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+
+
+class _PooledAsyncClient:
+    """Keep one pooled httpx.AsyncClient alive and reopen it after lifespan teardown."""
+
+    def __init__(
+        self,
+        factory: Callable[[], httpx.AsyncClient],
+        *,
+        initial: httpx.AsyncClient | None = None,
+    ) -> None:
+        self._factory = factory
+        self._client: httpx.AsyncClient | None = initial
+        self._loop: asyncio.AbstractEventLoop | None = _running_loop() if initial is not None else None
+
+    def ensure_open(self) -> httpx.AsyncClient:
+        loop = _running_loop()
+        if (
+            self._client is None
+            or self._client.is_closed
+            or (self._loop is not None and self._loop.is_closed())
+        ):
+            self._client = self._factory()
+            self._loop = loop
+        elif self._loop is None and loop is not None:
+            self._loop = loop
+        return self._client
+
+    @property
+    def is_closed(self) -> bool:
+        return self._client is None or self._client.is_closed
+
+    @property
+    def base_url(self) -> httpx.URL:
+        return self.ensure_open().base_url
+
+    @property
+    def headers(self) -> httpx.Headers:
+        return self.ensure_open().headers
+
+    def build_request(self, *args: Any, **kwargs: Any) -> httpx.Request:
+        return self.ensure_open().build_request(*args, **kwargs)
+
+    async def send(self, *args: Any, **kwargs: Any) -> httpx.Response:
+        return await self.ensure_open().send(*args, **kwargs)
+
+    async def request(self, *args: Any, **kwargs: Any) -> httpx.Response:
+        return await self.ensure_open().request(*args, **kwargs)
+
+    async def get(self, *args: Any, **kwargs: Any) -> httpx.Response:
+        return await self.ensure_open().get(*args, **kwargs)
+
+    async def post(self, *args: Any, **kwargs: Any) -> httpx.Response:
+        return await self.ensure_open().post(*args, **kwargs)
+
+    async def put(self, *args: Any, **kwargs: Any) -> httpx.Response:
+        return await self.ensure_open().put(*args, **kwargs)
+
+    def stream(self, *args: Any, **kwargs: Any) -> Any:
+        return self.ensure_open().stream(*args, **kwargs)
+
+    async def aclose(self) -> None:
+        client = self._client
+        self._client = None
+        self._loop = None
+        if client is not None and not client.is_closed:
+            await client.aclose()
+
+    async def __aenter__(self) -> _PooledAsyncClient:
+        self.ensure_open()
+        return self
+
+    async def __aexit__(self, *args: Any) -> None:
+        await self.aclose()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.ensure_open(), name)
+
+
+_ClientLike = _PooledAsyncClient | httpx.AsyncClient
+
+
+@asynccontextmanager
+async def _use_client(
+    client: _ClientLike | None,
+    factory: Callable[[], httpx.AsyncClient],
+) -> AsyncIterator[httpx.AsyncClient]:
+    if isinstance(client, _PooledAsyncClient):
+        yield client.ensure_open()
+    elif client is not None:
+        yield client
+    else:
+        async with factory() as transient:
+            yield transient
+
+
 def create_mcp() -> FastMCP:
-    """Create a server and API client for one application lifecycle."""
+    """Create a server with pooled HTTP clients that reopen across lifespans."""
     spec_path = os.getenv("MAGIC_HOUR_OPENAPI_PATH", str(DEFAULT_OPENAPI_PATH))
     source_spec = load_openapi_spec(spec_path)
     spec = apply_magic_hour_policies(source_spec)
-    client = build_api_client()
+    api_client = _PooledAsyncClient(lambda: build_api_client(), initial=build_api_client())
+    media_client = _PooledAsyncClient(lambda: build_media_client(), initial=build_media_client())
 
     @asynccontextmanager
     async def api_client_lifespan(_: FastMCP) -> AsyncIterator[None]:
+        api_client.ensure_open()
+        media_client.ensure_open()
         try:
             yield
         finally:
-            await client.aclose()
+            try:
+                await api_client.aclose()
+            finally:
+                await media_client.aclose()
 
     mcp = FastMCP.from_openapi(
         openapi_spec=spec,
-        client=client,
+        client=api_client,  # type: ignore[arg-type]
         lifespan=api_client_lifespan,
         name=MCP_SERVER_NAME,
         version=MCP_SERVER_VERSION,
@@ -274,12 +405,12 @@ def create_mcp() -> FastMCP:
         mcp_component_fn=_customize_openapi_tool,
     )
 
-    register_custom_tools(mcp)
+    register_custom_tools(mcp, api_client=api_client, media_client=media_client)
     mcp.add_middleware(ToolCallLoggingMiddleware())
-    mcp.add_middleware(APIErrorRecoveryMiddleware(client.base_url))
+    mcp.add_middleware(APIErrorRecoveryMiddleware(api_client.base_url))
     mcp.add_middleware(MCPToolOAuthMiddleware())
     mcp.add_middleware(UnsupportedResolutionMiddleware(image_model_resolutions(source_spec)))
-    mcp.add_middleware(_ChatGPTMediaMiddleware())
+    mcp.add_middleware(_ChatGPTMediaMiddleware(api_client=api_client, media_client=media_client))
     install_structured_tool_errors(mcp, current_tool_replacements(source_spec))
     analytics.instrument_mcp(mcp)
     install_ui_read_origin(mcp)
@@ -287,7 +418,12 @@ def create_mcp() -> FastMCP:
     return mcp
 
 
-def register_custom_tools(mcp: FastMCP) -> None:
+def register_custom_tools(
+    mcp: FastMCP,
+    *,
+    api_client: _ClientLike | None = None,
+    media_client: _ClientLike | None = None,
+) -> None:
     register_workflow_guidance(mcp)
 
     @mcp.tool(
@@ -313,7 +449,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "direct MCP callers must supply that file object, not a bare file ID, filename or local path."
         )),
     ) -> dict[str, str]:
-        return await _upload_chatgpt_file(image, "image")
+        return await _upload_chatgpt_file(image, "image", api_client=api_client, media_client=media_client)
 
     @mcp.tool(
         name="upload_chatgpt_media",
@@ -338,7 +474,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         file: Annotated[ChatGPTFile, Field(description="Native ChatGPT attachment object containing download_url and file_id.")],
         media_type: Annotated[ProjectType, Field(description="Actual input attachment kind: image, video or audio, not the desired output kind.")],
     ) -> dict[str, str]:
-        return await _upload_chatgpt_file(file, media_type)
+        return await _upload_chatgpt_file(file, media_type, api_client=api_client, media_client=media_client)
 
     @mcp.tool(
         name="get_last_frame",
@@ -357,7 +493,12 @@ def register_custom_tools(mcp: FastMCP) -> None:
     )
     async def get_last_frame(id: VideoProjectId = None, video: AttachedVideo = None) -> dict[str, str]:
         _one_video(id, video)
-        return await _frame_file_path(id or await _attachment(video, "video"), media_tools.last_frame)
+        return await _frame_file_path(
+            id or await _attachment(video, "video", api_client=api_client, media_client=media_client),
+            media_tools.last_frame,
+            api_client=api_client,
+            media_client=media_client,
+        )
 
     @mcp.tool(
         name="get_first_frame",
@@ -377,7 +518,12 @@ def register_custom_tools(mcp: FastMCP) -> None:
     )
     async def get_first_frame(id: VideoProjectId = None, video: AttachedVideo = None) -> dict[str, str]:
         _one_video(id, video)
-        return await _frame_file_path(id or await _attachment(video, "video"), media_tools.first_frame)
+        return await _frame_file_path(
+            id or await _attachment(video, "video", api_client=api_client, media_client=media_client),
+            media_tools.first_frame,
+            api_client=api_client,
+            media_client=media_client,
+        )
 
     @mcp.tool(
         name="trim_video",
@@ -401,7 +547,10 @@ def register_custom_tools(mcp: FastMCP) -> None:
         start_seconds: Annotated[float, Field(ge=0, description="Where the kept part starts, in seconds.")] = 0,
         end_seconds: Annotated[float | None, Field(gt=0, description="Where the kept part ends, in seconds. Omit to keep through the end.")] = None,
     ) -> dict[str, Any]:
-        return await _edit_video(id, video, lambda source, out: media_tools.trim(source, out, start_seconds, end_seconds), name="Trimmed video")
+        return await _edit_video(
+            id, video, lambda source, out: media_tools.trim(source, out, start_seconds, end_seconds),
+            name="Trimmed video", api_client=api_client, media_client=media_client,
+        )
 
     @mcp.tool(
         name="reframe_video",
@@ -427,7 +576,10 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "auto crops when that loses 20% or less of the picture, else fills."
         ))] = "auto",
     ) -> dict[str, Any]:
-        return await _edit_video(id, video, lambda source, out: media_tools.reframe(source, aspect_ratio, out, fit), name="Reframed video")
+        return await _edit_video(
+            id, video, lambda source, out: media_tools.reframe(source, aspect_ratio, out, fit),
+            name="Reframed video", api_client=api_client, media_client=media_client,
+        )
 
     @mcp.tool(
         name="join_videos",
@@ -457,8 +609,13 @@ def register_custom_tools(mcp: FastMCP) -> None:
     ) -> dict[str, Any]:
         if not 2 <= len(ids) + len(videos) <= 10:
             raise ToolError("Give 2 to 10 videos in all, as ids, attached videos, or both.")
-        attached = await asyncio.gather(*(_attachment(video, "video") for video in videos))   # together: each has a 60 s limit
-        return await _edit_video([*attached, *ids] if videos_first else [*ids, *attached], None, media_tools.join, name="Joined video")
+        attached = await asyncio.gather(
+            *(_attachment(video, "video", api_client=api_client, media_client=media_client) for video in videos)
+        )   # together: each has a 60 s limit
+        return await _edit_video(
+            [*attached, *ids] if videos_first else [*ids, *attached], None, media_tools.join,
+            name="Joined video", api_client=api_client, media_client=media_client,
+        )
 
     @mcp.tool(
         name="create_title_card",
@@ -489,7 +646,10 @@ def register_custom_tools(mcp: FastMCP) -> None:
             like = media_tools.probe(sources[0]) if sources else {"width": 0}
             size = (round(like["width"] * like["sar"]), like["height"]) if like["width"] else {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080)}[aspect_ratio]
             return media_tools.card([t.model_dump() for t in texts], out, seconds, size, background, like.get("fps") or 30)
-        return await _edit_video([like_id] if like_id else [], None, edit, name="Title card")
+        return await _edit_video(
+            [like_id] if like_id else [], None, edit,
+            name="Title card", api_client=api_client, media_client=media_client,
+        )
 
     @mcp.tool(
         name="add_text_to_video",
@@ -512,7 +672,10 @@ def register_custom_tools(mcp: FastMCP) -> None:
         id: VideoProjectId = None,
         video: AttachedVideo = None,
     ) -> dict[str, Any]:
-        return await _edit_video(id, video, lambda source, out: media_tools.add_text(source, [t.model_dump() for t in texts], out), name="Video with text")
+        return await _edit_video(
+            id, video, lambda source, out: media_tools.add_text(source, [t.model_dump() for t in texts], out),
+            name="Video with text", api_client=api_client, media_client=media_client,
+        )
 
     @mcp.tool(
         name="adjust_video_colors",
@@ -540,7 +703,10 @@ def register_custom_tools(mcp: FastMCP) -> None:
     ) -> dict[str, Any]:
         if (warmth, saturation, brightness, contrast) == (0, 1, 0, 1):
             raise ToolError("Give at least one change: warmth, saturation, brightness or contrast.")
-        return await _edit_video(id, video, lambda source, out: media_tools.recolor(source, out, warmth, saturation, brightness, contrast), name="Recolored video")
+        return await _edit_video(
+            id, video, lambda source, out: media_tools.recolor(source, out, warmth, saturation, brightness, contrast),
+            name="Recolored video", api_client=api_client, media_client=media_client,
+        )
 
     @mcp.tool(
         name="add_picture_to_video",
@@ -578,8 +744,15 @@ def register_custom_tools(mcp: FastMCP) -> None:
 
         def edit(sources: list[Path], out: Path) -> Path:
             return media_tools.add_picture(sources[0], sources[1], out, place, size, opacity)
-        return await _edit_video([id or await _attachment(video, "video")], None, edit,
-                                 await _attachment(image, "image") or ("image", image_id, output_index), name="Video with picture")
+        return await _edit_video(
+            [id or await _attachment(video, "video", api_client=api_client, media_client=media_client)],
+            None,
+            edit,
+            await _attachment(image, "image", api_client=api_client, media_client=media_client) or ("image", image_id, output_index),
+            name="Video with picture",
+            api_client=api_client,
+            media_client=media_client,
+        )
 
     @mcp.tool(
         name="add_sound_to_video",
@@ -615,7 +788,15 @@ def register_custom_tools(mcp: FastMCP) -> None:
 
         def edit(sources: list[Path], out: Path) -> Path:
             return media_tools.add_sound(sources[0], sources[1], out, original_sound == "keep", volume)
-        return await _edit_video([id or await _attachment(video, "video")], None, edit, await _attachment(audio, "audio") or ("audio", audio_id), name="Video with sound")
+        return await _edit_video(
+            [id or await _attachment(video, "video", api_client=api_client, media_client=media_client)],
+            None,
+            edit,
+            await _attachment(audio, "audio", api_client=api_client, media_client=media_client) or ("audio", audio_id),
+            name="Video with sound",
+            api_client=api_client,
+            media_client=media_client,
+        )
 
     @mcp.resource(
         MCP_APP_VIEW_URI,
@@ -670,7 +851,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
     ) -> dict[str, str]:
         options = {"credit_shortfall": credit_shortfall, "pack_count": pack_count}
         body = {"type": "credit_pack"} | {name: value for name, value in options.items() if value is not None}
-        async with build_api_client() as client:
+        async with _use_client(api_client, build_api_client) as client:
             response = await client.post("/v1/account/checkout", json=body, headers={"Authorization": current_authorization_header()})
             response.raise_for_status()
             return {"checkout_url": response.json()["checkout_url"]}
@@ -708,6 +889,8 @@ def register_custom_tools(mcp: FastMCP) -> None:
             timeout_seconds,
             include_inline_downloads=include_inline_downloads,
             max_inline_downloads=max_inline_downloads,
+            api_client=api_client,
+            media_client=media_client,
         )
 
     @mcp.tool(
@@ -746,6 +929,8 @@ def register_custom_tools(mcp: FastMCP) -> None:
             include_inline_downloads=include_inline_downloads,
             max_inline_downloads=max_inline_downloads,
             max_bytes_per_download=max_bytes_per_download,
+            api_client=api_client,
+            media_client=media_client,
         )
 
     @mcp.tool(
@@ -784,14 +969,22 @@ def register_custom_tools(mcp: FastMCP) -> None:
             include_inline_downloads=include_inline_downloads,
             max_inline_downloads=max_inline_downloads,
             max_bytes_per_download=max_bytes_per_download,
+            api_client=api_client,
+            media_client=media_client,
         )
 
-    _register_media_fetch_tool(mcp, "image")
-    _register_media_fetch_tool(mcp, "audio")
-    _register_media_fetch_tool(mcp, "video")
+    _register_media_fetch_tool(mcp, "image", api_client=api_client, media_client=media_client)
+    _register_media_fetch_tool(mcp, "audio", api_client=api_client, media_client=media_client)
+    _register_media_fetch_tool(mcp, "video", api_client=api_client, media_client=media_client)
 
 
-def _register_media_fetch_tool(mcp: FastMCP, media_type: ProjectType) -> None:
+def _register_media_fetch_tool(
+    mcp: FastMCP,
+    media_type: ProjectType,
+    *,
+    api_client: _ClientLike | None = None,
+    media_client: _ClientLike | None = None,
+) -> None:
     tool_name = f"fetch_{media_type}_download"
     title = f"Fetch {media_type.title()} Download"
     content_kind = f"inline MCP {media_type} content" if media_type != "video" else "an embedded MCP binary resource"
@@ -825,7 +1018,7 @@ def _register_media_fetch_tool(mcp: FastMCP, media_type: ProjectType) -> None:
     ):
         urls: list[str] = []
         if project_id:
-            async with build_api_client() as client:
+            async with _use_client(api_client, build_api_client) as client:
                 project = await _read_project(client, media_type, project_id)
             urls = _project_download_urls(project) if project.get("status") == "complete" else []
             if not urls:
@@ -847,7 +1040,12 @@ def _register_media_fetch_tool(mcp: FastMCP, media_type: ProjectType) -> None:
         if download_url is None:
             raise ToolError("Supply a project_id or an exact signed download URL.")
         try:
-            data, mime_type = await _fetch_media_bytes(download_url, expected_prefix=f"{media_type}/", max_bytes=max_bytes)
+            data, mime_type = await _fetch_media_bytes(
+                download_url,
+                expected_prefix=f"{media_type}/",
+                max_bytes=max_bytes,
+                client=media_client,
+            )
         except InlineMediaTooLargeError:
             content = [
                 TextContent(
@@ -872,6 +1070,9 @@ def _register_media_fetch_tool(mcp: FastMCP, media_type: ProjectType) -> None:
 async def _upload_chatgpt_file(
     file: ChatGPTFile, media_type: ProjectType,
     use: Callable[[bytes], Awaitable[dict[str, Any]]] | None = None,
+    *,
+    api_client: _ClientLike | None = None,
+    media_client: _ClientLike | None = None,
 ) -> dict[str, Any]:
     """Uploads the attachment and returns its file_path, or returns what `use(media)` makes of it instead."""
     async def transfer() -> Any:
@@ -880,9 +1081,7 @@ async def _upload_chatgpt_file(
             purpose=f"ChatGPT {media_type} source", allow_subdomains=True,
             additional_hosts=CHATGPT_STORAGE_HOSTS,
         )
-        async with build_api_client() as api, httpx.AsyncClient(
-            timeout=API_TIMEOUT, follow_redirects=False,
-        ) as files:
+        async with _use_client(api_client, build_api_client) as api, _use_client(media_client, build_media_client) as files:
             # Verify the connected account before fetching a third-party file.
             account = await api.get("/v1/account")
             account.raise_for_status()
@@ -1009,8 +1208,14 @@ async def _from_project_video(
             raise ToolError(f"Could not read {' or '.join(dict.fromkeys('an attachment' if isinstance(name, bytes) else f'project {name}' for name in names))}.") from None
 
 
-async def _frame_file_path(project_id: str | bytes, take: Callable[[Path, Path], Path]) -> dict[str, str]:
-    async with build_api_client() as api, httpx.AsyncClient(timeout=API_TIMEOUT, follow_redirects=False) as files:
+async def _frame_file_path(
+    project_id: str | bytes,
+    take: Callable[[Path, Path], Path],
+    *,
+    api_client: _ClientLike | None = None,
+    media_client: _ClientLike | None = None,
+) -> dict[str, str]:
+    async with _use_client(api_client, build_api_client) as api, _use_client(media_client, build_media_client) as files:
         data = await _from_project_video(api, files, project_id, lambda video, folder: take(video, folder / "frame.jpg").read_bytes())
         try:
             return {"file_path": await _upload_file(api, files, "image", "jpg", data)}
@@ -1036,15 +1241,33 @@ def _one_video(project_id: Any, attached: ChatGPTFile | None) -> None:
         raise ToolError("Give either id, for a Magic Hour video project, or video, for a ChatGPT attachment.")
 
 
-async def _attachment(file: ChatGPTFile | None, media_type: ProjectType) -> bytes | None:
+async def _attachment(
+    file: ChatGPTFile | None,
+    media_type: ProjectType,
+    *,
+    api_client: _ClientLike | None = None,
+    media_client: _ClientLike | None = None,
+) -> bytes | None:
     """The bytes of a ChatGPT attachment, checked as _upload_chatgpt_file checks them."""
     async def same(media: bytes) -> bytes:
         return media
-    return await _upload_chatgpt_file(file, media_type, same) if file else None
+    return (
+        await _upload_chatgpt_file(file, media_type, same, api_client=api_client, media_client=media_client)
+        if file
+        else None
+    )
 
 
-async def _edit_video(project_id: str | list[str | bytes] | None, attached: ChatGPTFile | None, edit: Callable[[Any, Path], Any],
-                      also: tuple | bytes | None = None, *, name: str) -> dict[str, Any]:
+async def _edit_video(
+    project_id: str | list[str | bytes] | None,
+    attached: ChatGPTFile | None,
+    edit: Callable[[Any, Path], Any],
+    also: tuple | bytes | None = None,
+    *,
+    name: str,
+    api_client: _ClientLike | None = None,
+    media_client: _ClientLike | None = None,
+) -> dict[str, Any]:
     """Saves what `edit(source, out)` writes, from a video project or an attachment, as a new video project.
     A list of project ids gives `edit` a list of files, with the file of project `also` (its type, its id) last."""
     if project_id != []:   # a title card has no source
@@ -1081,13 +1304,15 @@ async def _edit_video(project_id: str | list[str | bytes] | None, attached: Chat
                 made = await asyncio.to_thread(make, video, Path(folder))
             except RuntimeError:
                 raise ToolError("Could not read the attached video.") from None
-        async with build_api_client() as api, httpx.AsyncClient(timeout=API_TIMEOUT, follow_redirects=False) as files:
+        async with _use_client(api_client, build_api_client) as api, _use_client(media_client, build_media_client) as files:
             return await save(api, files, made)
 
     try:
         if attached:
-            return await _upload_chatgpt_file(attached, "video", from_attachment)
-        async with build_api_client() as api, httpx.AsyncClient(timeout=API_TIMEOUT, follow_redirects=False) as files:
+            return await _upload_chatgpt_file(
+                attached, "video", from_attachment, api_client=api_client, media_client=media_client,
+            )
+        async with _use_client(api_client, build_api_client) as api, _use_client(media_client, build_media_client) as files:
             return await save(api, files, await _from_project_video(api, files, project_id, make, also))
     except ValueError as error:   # a start and end that select nothing
         raise ToolError(str(error)) from None
@@ -1098,6 +1323,8 @@ async def _wait_for_project(
     project_id: str,
     poll_interval_seconds: float,
     timeout_seconds: float,
+    *,
+    api_client: _ClientLike | None = None,
 ) -> dict[str, Any]:
     if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
         raise ValueError("timeout_seconds must be finite and greater than 0.")
@@ -1107,7 +1334,7 @@ async def _wait_for_project(
 
     async def poll() -> dict[str, Any]:
         nonlocal last_project
-        async with build_api_client() as client:
+        async with _use_client(api_client, build_api_client) as client:
             while True:
                 try:
                     last_project = await _read_project(client, project_type, project_id)
@@ -1160,9 +1387,13 @@ async def _wait_for_project_result(
     include_inline_downloads: bool = False,
     max_inline_downloads: int = 0,
     max_bytes_per_download: int = DEFAULT_MEDIA_FETCH_MAX_BYTES,
+    api_client: _ClientLike | None = None,
+    media_client: _ClientLike | None = None,
 ) -> ToolResult:
     distinct_id = api_key_distinct_id(current_authorization_header().partition(" ")[2])
-    project = await _wait_for_project(project_type, project_id, poll_interval_seconds, timeout_seconds)
+    project = await _wait_for_project(
+        project_type, project_id, poll_interval_seconds, timeout_seconds, api_client=api_client,
+    )
     await analytics.capture_media_project_resolved(
         distinct_id=distinct_id,
         project_id=project_id,
@@ -1177,6 +1408,7 @@ async def _wait_for_project_result(
         max_inline_downloads=max_inline_downloads,
         max_bytes_per_download=max_bytes_per_download,
         distinct_id=distinct_id,
+        media_client=media_client,
     )
 
 
@@ -1208,7 +1440,13 @@ def _require_file_host(
     raise ToolError(f"{purpose}: {reason}.")
 
 
-async def _fetch_media_bytes(download_url: str, expected_prefix: str, max_bytes: int) -> tuple[bytes, str]:
+async def _fetch_media_bytes(
+    download_url: str,
+    expected_prefix: str,
+    max_bytes: int,
+    *,
+    client: _ClientLike | None = None,
+) -> tuple[bytes, str]:
     if max_bytes <= 0:
         raise ValueError("max_bytes must be greater than 0.")
     max_bytes = min(max_bytes, DEFAULT_MEDIA_FETCH_MAX_BYTES)
@@ -1216,10 +1454,8 @@ async def _fetch_media_bytes(download_url: str, expected_prefix: str, max_bytes:
     if parsed_url.scheme != "https" or parsed_url.hostname != urlparse(MCP_APP_MEDIA_ORIGIN).hostname:
         raise ValueError(f"download_url must use {MCP_APP_MEDIA_ORIGIN}.")
 
-    async with httpx.AsyncClient(
-        timeout=API_TIMEOUT, follow_redirects=False, headers={"User-Agent": MCP_USER_AGENT}
-    ) as client:
-        async with client.stream("GET", download_url) as response:
+    async with _use_client(client, build_media_client) as media_client:
+        async with media_client.stream("GET", download_url) as response:
             if response.status_code == 403:
                 project_type = expected_prefix.removesuffix("/")
                 raise httpx.HTTPStatusError(
@@ -1255,6 +1491,7 @@ async def _project_to_tool_result(
     max_inline_downloads: int,
     max_bytes_per_download: int,
     distinct_id: str | None = None,
+    media_client: _ClientLike | None = None,
 ) -> ToolResult:
     content: list[Any] = [
         TextContent(type="text", text=_project_status_text(project_type, project))
@@ -1287,6 +1524,7 @@ async def _project_to_tool_result(
                     download_url,
                     expected_prefix=f"{media_project_type}/",
                     max_bytes=min(max_bytes_per_download, remaining_inline_bytes),
+                    client=media_client,
                 )
             except Exception as exc:
                 if distinct_id is not None:

@@ -1,4 +1,6 @@
+import asyncio
 import json
+import os
 import re
 import unittest
 from base64 import b64encode
@@ -8,7 +10,14 @@ from unittest.mock import AsyncMock, patch
 import httpx
 from fastmcp import Client
 
+from mcp_magichour import media_tools
+from mcp_magichour.oauth_compat import create_oauth_compatibility_app
+from mcp_magichour.openapi_auth import BearerPassthroughAuth
 from mcp_magichour.openapi_server import (
+    API_LIMITS,
+    API_RETRIES,
+    API_TIMEOUT,
+    MCP_USER_AGENT,
     _project_download_guidance_text,
     _fetch_media_bytes,
     _project_status_text,
@@ -16,9 +25,11 @@ from mcp_magichour.openapi_server import (
     _project_to_tool_result,
     _resolve_media_mime_type,
     app,
+    build_media_client,
     create_mcp,
     load_openapi_spec,
     mcp,
+    middleware,
 )
 
 
@@ -422,6 +433,283 @@ class OpenApiServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(structured_content["downloads"], [{"url": "https://videos.magichour.ai/id/output.wav?sig=123"}])
         self.assertNotIn("expires_at", structured_content["downloads"][0])
         self.assertEqual(structured_content["download_expiration_metadata"][0]["expires_at"], "2026-07-04T15:23:44.751Z")
+
+
+class HttpClientPoolingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_build_media_client_applies_shared_pool_and_safety_settings(self):
+        async with build_media_client() as client:
+            self.assertEqual(client.headers["User-Agent"], MCP_USER_AGENT)
+            self.assertEqual(client.timeout, API_TIMEOUT)
+            self.assertFalse(client.follow_redirects)
+            self.assertIsNone(client.auth)
+            self.assertIsInstance(client._transport, httpx.AsyncHTTPTransport)
+            pool = client._transport._pool
+            self.assertEqual(pool._max_connections, API_LIMITS.max_connections)
+            self.assertEqual(pool._max_keepalive_connections, API_LIMITS.max_keepalive_connections)
+            self.assertEqual(pool._retries, API_RETRIES)
+
+    async def test_custom_tools_and_middleware_reuse_pooled_api_and_media_clients(self):
+        fixtures = Path(__file__).parent / "fixtures"
+        png_bytes = (fixtures / "agent-smoke.png").read_bytes()
+        mp4_bytes = (fixtures / "agent-smoke.mp4").read_bytes()
+        img_url = "https://videos.magichour.ai/demo/out.png?sig=1"
+        vid_url = "https://videos.magichour.ai/demo/out.mp4?sig=1"
+        attach_url = "https://files.oaiusercontent.com/file-1?sig=1"
+
+        def api_handler(request: httpx.Request) -> httpx.Response:
+            path = request.url.path
+            if path == "/v1/account":
+                return httpx.Response(200, json={
+                    "id": "acc-1", "email": None, "credits": 100, "tier": "pro",
+                    "subscription": None, "auto_reload": {"status": "disabled"},
+                })
+            if path == "/v1/account/checkout":
+                return httpx.Response(200, json={"checkout_url": "https://magichour.ai/checkout/1"})
+            if path == "/v1/video-projects/vid-1":
+                return httpx.Response(200, json={"id": "vid-1", "status": "complete", "downloads": [{"url": vid_url}]})
+            if path == "/v1/image-projects/img-1":
+                return httpx.Response(200, json={"id": "img-1", "status": "complete", "downloads": [{"url": img_url}]})
+            if path == "/v1/files/upload-urls":
+                items = json.loads(request.content)["items"]
+                return httpx.Response(200, json={"items": [
+                    {
+                        "upload_url": f"https://videos.magichour.ai/upload/{i}.{item['extension']}",
+                        "file_path": f"api-assets/test/{i}.{item['extension']}",
+                        "expires_at": "2030-01-01T00:00:00Z",
+                    }
+                    for i, item in enumerate(items)
+                ]})
+            if path in ("/v1/image-to-video", "/v1/video-import"):
+                return httpx.Response(200, json={"id": "job-new", "credits_charged": 1})
+            raise AssertionError(f"Unexpected API request: {request.method} {request.url}")
+
+        def media_handler(request: httpx.Request) -> httpx.Response:
+            self.assertNotIn("authorization", request.headers)
+            if request.method == "PUT":
+                return httpx.Response(200)
+            if str(request.url) in (img_url, attach_url):
+                return httpx.Response(200, content=png_bytes, headers={"Content-Type": "image/png"})
+            if str(request.url) == vid_url:
+                return httpx.Response(200, content=mp4_bytes, headers={"Content-Type": "video/mp4"})
+            raise AssertionError(f"Unexpected media request: {request.method} {request.url}")
+
+        api_clients: list[httpx.AsyncClient] = []
+        media_clients: list[httpx.AsyncClient] = []
+
+        def make_api() -> httpx.AsyncClient:
+            client = httpx.AsyncClient(
+                base_url="https://api.example.test",
+                auth=BearerPassthroughAuth(),
+                transport=httpx.MockTransport(api_handler),
+            )
+            api_clients.append(client)
+            return client
+
+        def make_media() -> httpx.AsyncClient:
+            client = httpx.AsyncClient(
+                headers={"User-Agent": MCP_USER_AGENT},
+                follow_redirects=False,
+                transport=httpx.MockTransport(media_handler),
+            )
+            media_clients.append(client)
+            return client
+
+        with patch("mcp_magichour.openapi_server.build_api_client", side_effect=make_api), \
+             patch("mcp_magichour.openapi_server.build_media_client", side_effect=make_media), \
+             patch("mcp_magichour.openapi_server.current_authorization_header", return_value="Bearer test-token"), \
+             patch("mcp_magichour.openapi_auth.current_authorization_header", return_value="Bearer test-token"), \
+             patch("mcp_magichour.oauth_compat.current_authorization_header", return_value="Bearer test-token"):
+            server = create_mcp()
+            async with Client(server) as caller:
+                await caller.call_tool("get_account_info", {})
+                for _ in range(2):
+                    await caller.call_tool("create_credit_checkout", {"pack_count": 1})
+                    await caller.call_tool("wait_for_video_project", {"id": "vid-1", "poll_interval_seconds": 0, "timeout_seconds": 5})
+                    await caller.call_tool("fetch_image_download", {"download_url": img_url})
+                    await caller.call_tool("fetch_image_download", {"project_id": "img-1"})
+                    await caller.call_tool("upload_chatgpt_image", {"image": {"download_url": attach_url, "file_id": "file-1"}})
+                await caller.call_tool("create_video_from_image", {
+                    "image": {"download_url": attach_url, "file_id": "file-1"},
+                    "end_seconds": 5,
+                })
+                if media_tools.have_ffmpeg():
+                    await caller.call_tool("get_first_frame", {"id": "vid-1"})
+                    await caller.call_tool("trim_video", {"id": "vid-1", "start_seconds": 0, "end_seconds": 0.5})
+
+                self.assertEqual(len(api_clients), 1)
+                self.assertEqual(len(media_clients), 1)
+                self.assertFalse(api_clients[0].is_closed)
+                self.assertFalse(media_clients[0].is_closed)
+
+        self.assertTrue(api_clients[0].is_closed)
+        self.assertTrue(media_clients[0].is_closed)
+
+    async def test_custom_tools_reuse_single_keepalive_tcp_connection(self):
+        stats = {"tcp_connections": 0, "http_requests": 0}
+
+        async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            stats["tcp_connections"] += 1
+            try:
+                while True:
+                    line = await reader.readline()
+                    if not line:
+                        break
+                    parts = line.decode("latin-1").strip().split()
+                    if len(parts) < 2:
+                        break
+                    path = parts[1]
+                    content_length = 0
+                    while True:
+                        header = await reader.readline()
+                        if header in (b"\r\n", b"\n", b""):
+                            break
+                        if header.lower().startswith(b"content-length:"):
+                            content_length = int(header.split(b":", 1)[1].strip())
+                    if content_length:
+                        await reader.readexactly(content_length)
+                    stats["http_requests"] += 1
+                    if path == "/v1/account":
+                        body = json.dumps({
+                            "id": "acc-1", "email": None, "credits": 100, "tier": "pro",
+                            "subscription": None, "auto_reload": {"status": "disabled"},
+                        }).encode()
+                    elif path == "/v1/account/checkout":
+                        body = json.dumps({"checkout_url": "https://magichour.ai/checkout/1"}).encode()
+                    elif path.startswith("/v1/video-projects/"):
+                        body = json.dumps({
+                            "id": "vid-1", "status": "complete",
+                            "downloads": [{"url": "https://videos.magichour.ai/out.mp4?sig=1"}],
+                        }).encode()
+                    else:
+                        body = b"{}"
+                    writer.write(
+                        f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {len(body)}\r\nConnection: keep-alive\r\n\r\n".encode("latin-1")
+                        + body
+                    )
+                    await writer.drain()
+            except (ConnectionResetError, BrokenPipeError, asyncio.IncompleteReadError):
+                pass
+            finally:
+                writer.close()
+                try:
+                    await writer.wait_closed()
+                except Exception:
+                    pass
+
+        loopback = await asyncio.start_server(handle, "127.0.0.1", 0)
+        port = loopback.sockets[0].getsockname()[1]
+        try:
+            with patch.dict(os.environ, {"MAGIC_HOUR_API_BASE_URL": f"http://127.0.0.1:{port}"}), \
+                 patch("mcp_magichour.openapi_server.current_authorization_header", return_value="Bearer test-token"), \
+                 patch("mcp_magichour.openapi_auth.current_authorization_header", return_value="Bearer test-token"), \
+                 patch("mcp_magichour.oauth_compat.current_authorization_header", return_value="Bearer test-token"):
+                server = create_mcp()
+                async with Client(server) as caller:
+                    await caller.call_tool("get_account_info", {})
+                    for _ in range(3):
+                        await caller.call_tool("wait_for_video_project", {"id": "vid-1", "poll_interval_seconds": 0, "timeout_seconds": 5})
+                        await caller.call_tool("create_credit_checkout", {"pack_count": 1})
+        finally:
+            loopback.close()
+            await loopback.wait_closed()
+
+        self.assertEqual(stats["http_requests"], 7)
+        self.assertEqual(stats["tcp_connections"], 1)
+
+    async def test_app_survives_multiple_lifespan_cycles(self):
+        img_url = "https://videos.magichour.ai/demo/out.png?sig=1"
+        png_bytes = (Path(__file__).parent / "fixtures" / "agent-smoke.png").read_bytes()
+
+        def api_handler(request: httpx.Request) -> httpx.Response:
+            path = request.url.path
+            if path == "/v1/account":
+                return httpx.Response(200, json={
+                    "id": "acc-1", "email": None, "credits": 100, "tier": "pro",
+                    "subscription": None, "auto_reload": {"status": "disabled"},
+                })
+            if path == "/v1/account/checkout":
+                return httpx.Response(200, json={"checkout_url": "https://magichour.ai/checkout/1"})
+            if path == "/v1/video-projects/vid-1":
+                return httpx.Response(200, json={"id": "vid-1", "status": "complete", "downloads": []})
+            if path == "/v1/image-projects/img-1":
+                return httpx.Response(200, json={"id": "img-1", "status": "complete", "downloads": [{"url": img_url}]})
+            raise AssertionError(f"Unexpected API request: {request.method} {request.url}")
+
+        def media_handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, content=png_bytes, headers={"Content-Type": "image/png"})
+
+        api_clients: list[httpx.AsyncClient] = []
+        media_clients: list[httpx.AsyncClient] = []
+
+        def make_api() -> httpx.AsyncClient:
+            client = httpx.AsyncClient(
+                base_url="https://api.example.test",
+                auth=BearerPassthroughAuth(),
+                transport=httpx.MockTransport(api_handler),
+            )
+            api_clients.append(client)
+            return client
+
+        def make_media() -> httpx.AsyncClient:
+            client = httpx.AsyncClient(
+                headers={"User-Agent": MCP_USER_AGENT},
+                follow_redirects=False,
+                transport=httpx.MockTransport(media_handler),
+            )
+            media_clients.append(client)
+            return client
+
+        async def call_rpc(http_client: httpx.AsyncClient, name: str, arguments: dict) -> dict:
+            response = await http_client.post(
+                "/",
+                json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}},
+            )
+            self.assertEqual(response.status_code, 200)
+            payload = next(
+                line.removeprefix("data: ")
+                for line in response.text.splitlines()
+                if line.startswith("data: ")
+            )
+            return json.loads(payload)["result"]
+
+        with patch("mcp_magichour.openapi_server.build_api_client", side_effect=make_api), \
+             patch("mcp_magichour.openapi_server.build_media_client", side_effect=make_media):
+            server = create_mcp()
+            test_app = create_oauth_compatibility_app(
+                server.http_app(path="/", middleware=list(middleware), stateless_http=True)
+            )
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=test_app),
+                base_url="https://mcp.example",
+                headers={
+                    "Accept": "application/json, text/event-stream",
+                    "Authorization": "Bearer test-token",
+                },
+            ) as http_client:
+                for cycle in range(2):
+                    async with test_app.router.lifespan_context(test_app):
+                        account = await call_rpc(http_client, "get_account_info", {})
+                        checkout = await call_rpc(http_client, "create_credit_checkout", {"pack_count": 1})
+                        waited = await call_rpc(http_client, "wait_for_video_project", {"id": "vid-1", "poll_interval_seconds": 0, "timeout_seconds": 5})
+                        fetched = await call_rpc(http_client, "fetch_image_download", {"project_id": "img-1"})
+                        for result in (account, checkout, waited, fetched):
+                            self.assertFalse(result["isError"], f"Cycle {cycle + 1} failed: {result}")
+                    self.assertTrue(api_clients[cycle].is_closed)
+                    self.assertTrue(media_clients[cycle].is_closed)
+
+            self.assertEqual(len(api_clients), 2)
+            self.assertEqual(len(media_clients), 2)
+
+            # Direct tool invocation after a prior lifespan exit lazily reopens instead of failing closed.
+            with patch("mcp_magichour.openapi_server.current_authorization_header", return_value="Bearer test-token"), \
+                 patch("mcp_magichour.openapi_auth.current_authorization_header", return_value="Bearer test-token"):
+                tool = await server.get_tool("fetch_image_download")
+                direct = await tool.run({"project_id": "img-1"})
+                self.assertEqual(direct.content[0].type, "image")
+                self.assertEqual(len(api_clients), 3)
+                self.assertEqual(len(media_clients), 3)
+                await api_clients[-1].aclose()
+                await media_clients[-1].aclose()
 
 
 if __name__ == "__main__":
