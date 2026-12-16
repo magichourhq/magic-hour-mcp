@@ -168,7 +168,9 @@ def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int]
             # apad + -shortest: the sound ends with the picture, or the next clip would start late and the picture freeze
             sound = ["-i", str(file), "-af", "apad", "-shortest"] if audio and info["audio"] else silent
             graph, _ = frame_filter(info["width"], info["height"], width, height)
-            _ffmpeg([*sound, "-vf", f"{graph},fps={infos[0]['fps'] or 24:.3f},format=yuv420p",
+            # -t: -shortest alone let the endless sound of a still 1080p card run 15 s past its 3 s picture
+            length = ["-t", f"{info['seconds']:.3f}"] if info["seconds"] else []
+            _ffmpeg([*sound, *length, "-vf", f"{graph},fps={infos[0]['fps'] or 24:.3f},format=yuv420p",
                      "-c:v", "libx264", "-crf", "18", "-c:a", "aac", "-ar", "48000", "-ac", "2", str(part)])
             parts.append(part)
         listing = Path(folder) / "parts.txt"
@@ -290,6 +292,23 @@ def add_text(video: Path, texts: list[dict], out: Path) -> Path:
     chain.append(f"[v{len(texts) - 1}]scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p[v]")   # x264 needs even sides
     _ffmpeg([*inputs, "-filter_complex", ";".join(chain), "-map", "[v]", "-map", "0:a:0?", "-c:v", "libx264", "-crf", "18", "-c:a", "aac", str(out)])
     return out
+
+
+def card(texts: list[dict], out: Path, seconds: float = 3.0, size: tuple[int, int] = (1920, 1080), color: str = "black",
+         fps: float = 30.0) -> Path:
+    """A still video of one color with words on it (texts as for add_text), with a silent sound track so it joins
+    with clips that have sound. size and fps: those of the clips it will join, since join follows its first clip."""
+    if not re.fullmatch(r"(#|0x)?[0-9A-Fa-f]{6}|[a-z]+", color):   # it goes into the filter graph as written
+        raise ValueError("background is a code like #1B2A4A or a name like black.")
+    blank = out.with_name("blank.mp4")
+    try:
+        _ffmpeg(["-f", "lavfi", "-i", f"color=c={color}:s={size[0] - size[0] % 2}x{size[1] - size[1] % 2}:r={fps:.3f}", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+                 "-t", f"{seconds:.2f}", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(blank)])   # -t, not -shortest: see join
+    except RuntimeError as error:
+        if "Cannot find color" not in str(error):
+            raise
+        raise ValueError(f"{color} is not a color name ffmpeg knows. Use a code like #1B2A4A.") from None
+    return add_text(blank, texts, out)
 
 
 PICTURE_PLACES = {"top_left": ("{m}", "{m}"), "top_right": ("W-w-{m}", "{m}"), "bottom_left": ("{m}", "H-h-{m}"),

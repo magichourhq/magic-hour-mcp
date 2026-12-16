@@ -449,6 +449,37 @@ def register_custom_tools(mcp: FastMCP) -> None:
         return await _edit_video(ids, None, media_tools.join)
 
     @mcp.tool(
+        name="create_title_card",
+        title="Create title card",
+        description=(
+            "Makes a short still video of one color with exact words on it, white letters with a black outline: "
+            "a title card, an end card, a chapter heading. Saves it as a new video project on the connected "
+            "account; join_videos can put it before or after other videos (give like_id so it matches them). Does "
+            "not generate media or spend credits."
+        ),
+        app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
+        annotations=ToolAnnotations(
+            title="Create title card", readOnlyHint=False,
+            destructiveHint=False, idempotentHint=False, openWorldHint=False,
+        ),
+    )
+    async def create_title_card(
+        texts: Annotated[list[VideoText], Field(min_length=1, max_length=20, description="The texts to draw.")],
+        seconds: Annotated[float, Field(ge=0.5, le=30, description="How long the card is.")] = 3,
+        aspect_ratio: Annotated[Literal["16:9", "9:16", "1:1"], Field(description="The card's shape, at 1080p, when like_id is not given.")] = "16:9",
+        like_id: Annotated[str | None, Field(description=(
+            "ID of a completed video project the card will be joined with. The card copies its size and frame "
+            "rate, so a joined video that starts with the card keeps them."
+        ))] = None,
+        background: Annotated[str, Field(max_length=20, description="A color name such as black or navy, or a code such as #1B2A4A.")] = "black",
+    ) -> dict[str, Any]:
+        def edit(sources: list[Path], out: Path) -> Path:
+            like = media_tools.probe(sources[0]) if sources else {"width": 0}
+            size = (round(like["width"] * like["sar"]), like["height"]) if like["width"] else {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080)}[aspect_ratio]
+            return media_tools.card([t.model_dump() for t in texts], out, seconds, size, background, like.get("fps") or 30)
+        return await _edit_video([like_id] if like_id else [], None, edit)
+
+    @mcp.tool(
         name="add_text_to_video",
         title="Add text to video",
         description=(
@@ -999,7 +1030,8 @@ async def _edit_video(project_id: str | list[str | bytes] | None, attached: Chat
                       also: tuple | bytes | None = None) -> dict[str, Any]:
     """Saves what `edit(source, out)` writes, from a video project or an attachment, as a new video project.
     A list of project ids gives `edit` a list of files, with the file of project `also` (its type, its id) last."""
-    _one_video(project_id, attached)
+    if project_id != []:   # a title card has no source
+        _one_video(project_id, attached)
 
     def make(video: Any, folder: Path) -> tuple[bytes, bytes, float]:
         part = folder / "part.mp4"
