@@ -294,16 +294,19 @@ def add_text(video: Path, texts: list[dict], out: Path) -> Path:
     return out
 
 
-def card(texts: list[dict], out: Path, seconds: float = 3.0, size: tuple[int, int] = (1920, 1080), color: str = "black") -> Path:
+def card(texts: list[dict], out: Path, seconds: float = 3.0, size: tuple[int, int] = (1920, 1080), color: str = "black",
+         fps: float = 30.0) -> Path:
     """A still video of one color with words on it (texts as for add_text), with a silent sound track so it joins
-    with clips that have sound."""
+    with clips that have sound. size and fps: those of the clips it will join, since join follows its first clip."""
     if not re.fullmatch(r"(#|0x)?[0-9A-Fa-f]{6}|[a-z]+", color):   # it goes into the filter graph as written
         raise ValueError("background is a code like #1B2A4A or a name like black.")
     blank = out.with_name("blank.mp4")
     try:
-        _ffmpeg(["-f", "lavfi", "-i", f"color=c={color}:s={size[0]}x{size[1]}:d={seconds:.2f}:r=30", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
-                 "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(blank)])
-    except RuntimeError:
+        _ffmpeg(["-f", "lavfi", "-i", f"color=c={color}:s={size[0] - size[0] % 2}x{size[1] - size[1] % 2}:r={fps:.3f}", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+                 "-t", f"{seconds:.2f}", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(blank)])   # -t, not -shortest: see join
+    except RuntimeError as error:
+        if "Cannot find color" not in str(error):
+            raise
         raise ValueError(f"{color} is not a color name ffmpeg knows. Use a code like #1B2A4A.") from None
     return add_text(blank, texts, out)
 
