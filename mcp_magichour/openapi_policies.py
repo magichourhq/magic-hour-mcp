@@ -489,9 +489,13 @@ LIKENESS_USAGE_GUIDANCE = (
 )
 
 
-def apply_magic_hour_policies(openapi_spec: dict[str, Any]) -> dict[str, Any]:
-    """Return an OpenAPI copy with MCP-specific guidance added by group policy."""
-    spec = deepcopy(openapi_spec)
+def apply_magic_hour_policies(openapi_spec: dict[str, Any], copy: bool = True) -> dict[str, Any]:
+    """Return an OpenAPI spec with MCP-specific guidance added by group policy.
+
+    Copies ``openapi_spec`` by default so callers retain an untouched input; pass
+    ``copy=False`` to apply policies in place on a freshly loaded spec.
+    """
+    spec = deepcopy(openapi_spec) if copy else openapi_spec
     paths = spec.get("paths", {})
     for path, path_item in paths.items():
         for method, operation in path_item.items():
@@ -685,6 +689,14 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
             "blocked or unavailable does not authorize generation. No wait or polling tool is needed."
         )
 
+    mentions_file_path: bool | None = None
+
+    def has_file_path() -> bool:
+        nonlocal mentions_file_path
+        if mentions_file_path is None:
+            mentions_file_path = _operation_mentions_file_path(operation)
+        return mentions_file_path
+
     if method == "POST" and asset_type and not is_estimate:
         guidance = (
             " Before choosing settings, read get_account_info and the current parameter "
@@ -696,7 +708,7 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
         )
         if guidance not in operation.get("description", ""):
             operation["description"] = operation.get("description", "") + guidance
-        if metadata and _operation_mentions_file_path(operation) and not attachment_fields(metadata[0]):
+        if metadata and not attachment_fields(metadata[0]) and has_file_path():
             operation["description"] += (
                 " For attached ChatGPT files, upload with upload_chatgpt_media and pass its "
                 "returned file_path. Reuse existing Magic Hour paths only from the connected "
@@ -722,7 +734,7 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
             "Do not shorten it, strip query parameters, or append `expires_at` onto the URL string."
         )
 
-    if _operation_mentions_file_path(operation):
+    if not metadata and has_file_path():
         additions.append(
             "For `*_file_path`, use an existing Magic Hour path or the upload-URL endpoint's `file_path` "
             "after uploading raw bytes to its presigned URL. "
@@ -750,8 +762,18 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
             operation["description"] = f"{LIKENESS_USAGE_GUIDANCE}\n\n{description}"
 
 
-def _operation_mentions_file_path(operation: dict[str, Any]) -> bool:
-    return "_file_path" in repr(operation)
+def _operation_mentions_file_path(value: Any) -> bool:
+    if isinstance(value, str):
+        return "_file_path" in value
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if (isinstance(key, str) and "_file_path" in key) or _operation_mentions_file_path(item):
+                return True
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            if _operation_mentions_file_path(item):
+                return True
+    return False
 
 
 def _append_mcp_guidance(description: str, additions: list[str]) -> str:
@@ -771,6 +793,9 @@ def _attach_result_card(component: Tool, invoking: str, invoked: str) -> None:
         "ui": {"resourceUri": MCP_APP_VIEW_URI},
         "openai/toolInvocation": {"invoking": invoking, "invoked": invoked},
     }
+
+
+_OPEN_WORLD_PATTERN = re.compile(r"_file_paths?\b|_urls?\b|direct URL|searchWeb\b")
 
 
 def customize_openapi_component(route: Any, component: Any) -> None:
@@ -795,7 +820,7 @@ def customize_openapi_component(route: Any, component: Any) -> None:
             idempotentHint=read_only or method == "DELETE",
             # Only project deletion removes data; generation creates new projects.
             destructiveHint=method == "DELETE",
-            openWorldHint=bool(re.search(r"_file_paths?\b|_urls?\b|direct URL|searchWeb\b", repr(component.parameters))),
+            openWorldHint=bool(_OPEN_WORLD_PATTERN.search(repr(component.parameters))),
         )
         reopen_labels = {
             "/v1/video-projects/{id}": ("Opening your video project…", "Video project opened"),

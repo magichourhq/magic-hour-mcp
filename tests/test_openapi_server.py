@@ -423,6 +423,44 @@ class OpenApiServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("expires_at", structured_content["downloads"][0])
         self.assertEqual(structured_content["download_expiration_metadata"][0]["expires_at"], "2026-07-04T15:23:44.751Z")
 
+    async def test_project_result_card_uses_precomputed_video_create_tools_without_get_tool(self):
+        from types import SimpleNamespace
+        from fastmcp.tools.base import ToolResult
+        import mcp.types as mt
+
+        def upstream(request):
+            return httpx.Response(200, json={"id": "proj-1", "credits_charged": 1})
+
+        async with httpx.AsyncClient(
+            base_url="https://api.example.test",
+            transport=httpx.MockTransport(upstream),
+        ) as api:
+            with patch("mcp_magichour.openapi_server.build_api_client", return_value=api):
+                server = create_mcp()
+            card_middleware = next(
+                mw for mw in server.middleware if type(mw).__name__ == "_ProjectResultCard"
+            )
+            self.assertIsInstance(card_middleware._video_create_tools, frozenset)
+            self.assertIn("create_video_from_text", card_middleware._video_create_tools)
+            self.assertNotIn("generate_image", card_middleware._video_create_tools)
+
+            forbidden_get_tool = AsyncMock(side_effect=AssertionError("get_tool must not be called"))
+            fake_context = lambda name: SimpleNamespace(
+                message=mt.CallToolRequestParams(name=name, arguments={}),
+                fastmcp_context=SimpleNamespace(fastmcp=SimpleNamespace(get_tool=forbidden_get_tool)),
+            )
+
+            async def return_project(_ctx):
+                return ToolResult(structured_content={"id": "proj-1", "credits_charged": 1})
+
+            video_result = await card_middleware.on_call_tool(fake_context("create_video_from_text"), return_project)
+            image_result = await card_middleware.on_call_tool(fake_context("generate_image"), return_project)
+
+        self.assertEqual(video_result.structured_content["status"], "queued")
+        self.assertEqual(video_result.structured_content["project_type"], "video")
+        self.assertNotIn("status", image_result.structured_content)
+        forbidden_get_tool.assert_not_awaited()
+
 
 if __name__ == "__main__":
     unittest.main()

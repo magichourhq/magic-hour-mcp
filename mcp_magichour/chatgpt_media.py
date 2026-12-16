@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import re
+import weakref
 from collections.abc import MutableMapping, MutableSequence
 from copy import deepcopy
+from functools import lru_cache
 from typing import Any, Literal
 
 from fastmcp.exceptions import ToolError
@@ -93,14 +95,22 @@ def is_chatgpt_request(context: MiddlewareContext[Any] | CallToolRequestParams) 
     return isinstance(meta.get("openai/session"), str) and bool(meta["openai/session"])
 
 
+_OPENAI_USER_AGENT_RE = re.compile(r"openai-mcp/\S+")
+_CURATED_VOICE_TOOLS: dict[int, tuple[weakref.ref[Tool], Tool]] = {}
+
+
 def is_openai_request(context: MiddlewareContext[Any] | CallToolRequestParams) -> bool:
     # The shared OpenAI proxy can omit ChatGPT session metadata during discovery.
-    return is_chatgpt_request(context) or bool(re.fullmatch(r"openai-mcp/\S+", get_http_headers().get("user-agent", "")))
+    return is_chatgpt_request(context) or bool(_OPENAI_USER_AGENT_RE.fullmatch(get_http_headers().get("user-agent", "")))
 
 
 def with_curated_voices(tool: Tool, context: MiddlewareContext[Any] | CallToolRequestParams) -> Tool:
     if tool.name != "ai_voice_generator_create_audio" or not is_openai_request(context):
         return tool
+    key = id(tool)
+    cached = _CURATED_VOICE_TOOLS.get(key)
+    if cached is not None and cached[0]() is tool:
+        return cached[1]
     # Discovery and call validation share the schema. Keep the original for other clients.
     parameters = deepcopy(tool.parameters)
     style = parameters["properties"]["style"]
@@ -114,7 +124,17 @@ def with_curated_voices(tool: Tool, context: MiddlewareContext[Any] | CallToolRe
     else:
         voice.pop("example", None)
         style.pop("example", None)
-    return tool.model_copy(update={"parameters": parameters})
+    curated = tool.model_copy(update={"parameters": parameters})
+    try:
+        def _evict(ref: weakref.ref[Tool]) -> None:
+            entry = _CURATED_VOICE_TOOLS.get(key)
+            if entry is not None and entry[0] is ref:
+                _CURATED_VOICE_TOOLS.pop(key, None)
+
+        _CURATED_VOICE_TOOLS[key] = (weakref.ref(tool, _evict), curated)
+    except TypeError:
+        pass
+    return curated
 
 
 def attachment_fields(tool_name: str) -> list[str]:
@@ -136,8 +156,18 @@ def attachment_fields(tool_name: str) -> list[str]:
     return names
 
 
+@lru_cache(maxsize=1)
+def _chatgpt_file_schema() -> dict[str, Any]:
+    return {**ChatGPTFile.model_json_schema(), "additionalProperties": False}
+
+
 def _file_schema(description: str, max_items: int | None = None) -> dict[str, Any]:
-    file = {**ChatGPTFile.model_json_schema(), "additionalProperties": False}
+    base = _chatgpt_file_schema()
+    file = {
+        **base,
+        "properties": dict(base["properties"]),
+        "required": list(base["required"]),
+    }
     if max_items is None:
         return {**file, "description": description}
     return {"type": "array", "items": file, "minItems": 1, "maxItems": max_items, "description": description}

@@ -1,5 +1,6 @@
 import os
 import re
+from functools import lru_cache
 from html import escape
 from pathlib import Path
 
@@ -55,12 +56,17 @@ def install_ui_read_origin(mcp: FastMCP) -> None:
     mcp._mcp_server.request_handlers[mt.CallToolRequest] = handle
 
 
-def read_mcp_app_html() -> str:
+@lru_cache(maxsize=4)
+def _render_mcp_app_html(dist_path: Path, csp: str) -> str:
     try:
-        app_html = (MCP_APP_DIST_PATH / "index.html").read_text(encoding="utf-8")
+        app_html = (dist_path / "index.html").read_text(encoding="utf-8")
     except FileNotFoundError:
         raise RuntimeError("MCP App frontend is missing; run `npm --prefix web run build`.") from None
     return app_html.replace(
         _MCP_APP_CSP_PLACEHOLDER,
-        escape(MCP_APP_VIEW_CSP, quote=False).replace('"', "&quot;"),
+        escape(csp, quote=False).replace('"', "&quot;"),
     )
+
+
+def read_mcp_app_html() -> str:
+    return _render_mcp_app_html(MCP_APP_DIST_PATH, MCP_APP_VIEW_CSP)

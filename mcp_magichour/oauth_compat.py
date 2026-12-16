@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import weakref
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -11,6 +12,7 @@ import httpx
 from fastmcp.server.dependencies import get_http_request
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 from fastmcp.tools.base import Tool, ToolResult
+from fastmcp.utilities.json_schema import dereference_refs
 from mcp.types import TextContent
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -148,6 +150,19 @@ class MCPBearerChallengeMiddleware:
         await self.app(scope, receive, send)
 
 
+def _has_ref(schema: dict[str, Any]) -> bool:
+    if "$ref" in schema:
+        return True
+    for value in schema.values():
+        if isinstance(value, dict) and _has_ref(value):
+            return True
+        if isinstance(value, list):
+            for item in value:
+                if isinstance(item, dict) and _has_ref(item):
+                    return True
+    return False
+
+
 class _OAuthListedTool(Tool):
     def to_mcp_tool(self, **overrides: Any):
         tool = super().to_mcp_tool(**overrides)
@@ -158,12 +173,36 @@ class _OAuthListedTool(Tool):
 class MCPToolOAuthMiddleware(Middleware):
     """Advertise OAuth during discovery and challenge unauthenticated tool calls."""
 
+    def __init__(self) -> None:
+        self._listed_tools: dict[int, tuple[weakref.ref[Tool], _OAuthListedTool]] = {}
+
+    def _wrap_listed_tool(self, tool: Tool) -> _OAuthListedTool:
+        key = id(tool)
+        cached = self._listed_tools.get(key)
+        if cached is not None and cached[0]() is tool:
+            return cached[1]
+        fields = {name: getattr(tool, name) for name in Tool.model_fields}
+        parameters = fields["parameters"]
+        if "$defs" in parameters or _has_ref(parameters):
+            fields["parameters"] = dereference_refs(parameters)
+        output_schema = fields.get("output_schema")
+        if output_schema is not None and ("$defs" in output_schema or _has_ref(output_schema)):
+            fields["output_schema"] = dereference_refs(output_schema)
+        wrapped = _OAuthListedTool(**fields)
+        try:
+            def _evict(ref: weakref.ref[Tool]) -> None:
+                entry = self._listed_tools.get(key)
+                if entry is not None and entry[0] is ref:
+                    self._listed_tools.pop(key, None)
+
+            self._listed_tools[key] = (weakref.ref(tool, _evict), wrapped)
+        except TypeError:
+            pass
+        return wrapped
+
     async def on_list_tools(self, context: MiddlewareContext, call_next: Any):
         tools = await call_next(context)
-        return [
-            _OAuthListedTool(**{name: getattr(tool, name) for name in Tool.model_fields})
-            for tool in tools
-        ]
+        return [self._wrap_listed_tool(tool) for tool in tools]
 
     async def on_call_tool(self, context: MiddlewareContext, call_next: Any) -> ToolResult:
         authorization = None

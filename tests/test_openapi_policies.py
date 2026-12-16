@@ -7,6 +7,7 @@ from unittest.mock import patch
 from mcp_magichour.openapi_policies import (
     API_TOOL_METADATA,
     ASPECT_RATIO_GUIDANCE,
+    _operation_mentions_file_path,
     apply_magic_hour_policies,
     customize_openapi_component,
     normalize_mcp_tool_name,
@@ -197,6 +198,22 @@ class OpenApiPolicyTests(unittest.TestCase):
     def test_tool_names_must_have_at_least_four_characters(self):
         with self.assertRaisesRegex(ValueError, "at least 4 characters"):
             normalize_mcp_tool_name("id")
+
+    def test_apply_magic_hour_policies_copy_false_matches_default(self):
+        spec = json.loads((Path(__file__).parent.parent / "docs/openapi.json").read_text())
+        original = deepcopy(spec)
+        copied = apply_magic_hour_policies(spec)
+        self.assertEqual(spec, original)
+
+        in_place_input = deepcopy(original)
+        in_place = apply_magic_hour_policies(in_place_input, copy=False)
+        self.assertIs(in_place, in_place_input)
+        self.assertEqual(in_place, copied)
+
+    def test_operation_mentions_file_path_scans_keys_and_values(self):
+        self.assertTrue(_operation_mentions_file_path({"properties": {"image_file_path": {"type": "string"}}}))
+        self.assertTrue(_operation_mentions_file_path({"items": [{"description": "Pass audio_file_path here"}]}))
+        self.assertFalse(_operation_mentions_file_path({"properties": {"prompt": {"type": "string"}}, "required": ["prompt"]}))
 
 
 if __name__ == "__main__":

@@ -1,13 +1,18 @@
 import json
 import struct
 import re
+import tempfile
 import unittest
 from html import escape
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import urlparse
 
 import httpx
+import mcp.types as mt
 
+from mcp_magichour import openapi_server, project_result_app
+from mcp_magichour.chatgpt_media import with_curated_voices
 from mcp_magichour.openapi_server import (
     GLAMA_VERIFICATION_PATH,
     MCP_APP_ASSET_PATH,
@@ -216,8 +221,9 @@ class ChatGPTDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(len(card["tools"]), 0)
         self.assertTrue(
             all(
-                {"name", "description"} <= tool.keys()
-                and ("inputSchema" in tool or "parameters" in tool)
+                {"name", "description", "inputSchema", "securitySchemes"} <= tool.keys()
+                and tool["securitySchemes"] == [{"type": "oauth2", "scopes": []}]
+                and not {"parameters", "output_schema", "tags", "task_config"}.intersection(tool.keys())
                 for tool in card["tools"]
             )
         )
@@ -225,6 +231,122 @@ class ChatGPTDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.headers["access-control-allow-origin"], "*")
         self.assertEqual(response.headers["access-control-allow-methods"], "GET")
         self.assertNotIn("www-authenticate", response.headers)
+
+    async def test_server_card_caches_rendered_json_after_first_request(self):
+        original_list_tools = openapi_server.mcp.list_tools
+        outer_calls = 0
+
+        async def counting_list_tools(*args, **kwargs):
+            nonlocal outer_calls
+            if kwargs.get("run_middleware", True):
+                outer_calls += 1
+            return await original_list_tools(*args, **kwargs)
+
+        with (
+            patch.object(openapi_server, "_server_card_body", None),
+            patch.object(openapi_server.mcp, "list_tools", side_effect=counting_list_tools),
+        ):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="https://mcp.example",
+            ) as client:
+                first = await client.get(MCP_SERVER_CARD_PATH)
+                second = await client.get(MCP_SERVER_CARD_PATH)
+                third = await client.get(MCP_SERVER_CARD_PATH)
+
+        self.assertEqual(outer_calls, 1)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(third.status_code, 200)
+        self.assertEqual(first.content, second.content)
+        self.assertEqual(first.content, third.content)
+        self.assertEqual(first.headers["cache-control"], "public, max-age=3600")
+        ping = next(tool for tool in first.json()["tools"] if tool["name"] == "ping")
+        self.assertIn("inputSchema", ping)
+        self.assertIn("outputSchema", ping)
+        self.assertIn("_meta", ping)
+        self.assertEqual(ping["securitySchemes"], [{"type": "oauth2", "scopes": []}])
+
+    async def test_static_assets_and_icons_include_cache_control_headers(self):
+        async with app.router.lifespan_context(app), httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="https://mcp.example",
+        ) as client:
+            view = await client.get(MCP_APP_VIEW_PATH)
+            script_match = re.search(r'<script[^>]+src="([^"]+)"', view.text)
+            style_match = re.search(r'<link[^>]+href="([^"]+)"', view.text)
+            self.assertIsNotNone(script_match)
+            self.assertIsNotNone(style_match)
+            asset_headers = {"Origin": "https://chatgpt.com"}
+            script_response = await client.get(urlparse(script_match.group(1)).path, headers=asset_headers)
+            style_response = await client.get(urlparse(style_match.group(1)).path, headers=asset_headers)
+            index_response = await client.get(f"{MCP_APP_ASSET_PATH}/index.html")
+            missing_response = await client.get(f"{MCP_APP_ASSET_PATH}/assets/does-not-exist.js")
+            favicon_response = await client.get("/favicon.ico")
+            logo_response = await client.get("/logo.png")
+
+        for asset in (script_response, style_response):
+            self.assertEqual(asset.status_code, 200)
+            self.assertEqual(asset.headers["cache-control"], "public, max-age=31536000, immutable")
+            self.assertEqual(asset.headers["access-control-allow-origin"], "*")
+        self.assertEqual(index_response.status_code, 200)
+        self.assertNotIn("immutable", index_response.headers.get("cache-control", ""))
+        self.assertEqual(missing_response.status_code, 404)
+        self.assertNotIn("immutable", missing_response.headers.get("cache-control", ""))
+        self.assertEqual(favicon_response.status_code, 200)
+        self.assertEqual(favicon_response.headers["cache-control"], "public, max-age=86400")
+        self.assertEqual(logo_response.status_code, 200)
+        self.assertEqual(logo_response.headers["cache-control"], "public, max-age=86400")
+
+    def test_read_mcp_app_html_caches_disk_reads_and_respects_patched_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            index = dist / "index.html"
+            index.write_text('<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="__MCP_APP_CSP__">', encoding="utf-8")
+            original_read_text = Path.read_text
+            reads = 0
+
+            def counting_read_text(path_self, *args, **kwargs):
+                nonlocal reads
+                if path_self == index:
+                    reads += 1
+                return original_read_text(path_self, *args, **kwargs)
+
+            project_result_app._render_mcp_app_html.cache_clear()
+            try:
+                with (
+                    patch.object(project_result_app, "MCP_APP_DIST_PATH", dist),
+                    patch.object(Path, "read_text", counting_read_text),
+                ):
+                    first = project_result_app.read_mcp_app_html()
+                    second = project_result_app.read_mcp_app_html()
+                    self.assertEqual(first, second)
+                    self.assertEqual(reads, 1)
+                    with patch.object(project_result_app, "MCP_APP_VIEW_CSP", "default-src 'self'"):
+                        custom = project_result_app.read_mcp_app_html()
+                    self.assertIn("default-src 'self'", custom)
+                    self.assertEqual(reads, 2)
+            finally:
+                project_result_app._render_mcp_app_html.cache_clear()
+
+    async def test_tools_list_caches_oauth_wrappers_and_curated_voices(self):
+        first = await openapi_server.mcp.list_tools()
+        second = await openapi_server.mcp.list_tools()
+        self.assertEqual(len(first), len(second))
+        self.assertTrue(all(a is b for a, b in zip(first, second)))
+
+        voice_tool = await openapi_server.mcp.get_tool("ai_voice_generator_create_audio")
+        self.assertIsNotNone(voice_tool)
+        params = mt.CallToolRequestParams(name="ai_voice_generator_create_audio", arguments={})
+        with patch("mcp_magichour.chatgpt_media.get_http_headers", return_value={"user-agent": "openai-mcp/1.0"}):
+            curated_first = with_curated_voices(voice_tool, params)
+            curated_second = with_curated_voices(voice_tool, params)
+        self.assertIs(curated_first, curated_second)
+        self.assertIsNot(curated_first, voice_tool)
+        curated_enum = curated_first.parameters["properties"]["style"]["properties"]["voice_name"]["enum"]
+        original_enum = voice_tool.parameters["properties"]["style"]["properties"]["voice_name"]["enum"]
+        self.assertTrue(all(name.startswith("cv-") for name in curated_enum))
+        self.assertGreater(len(original_enum), len(curated_enum))
 
     async def test_client_configs_and_icon_are_public_without_credentials(self):
         async with httpx.AsyncClient(

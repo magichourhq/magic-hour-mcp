@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
-from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
@@ -170,6 +170,9 @@ def _customize_openapi_tool(route: Any, component: Any) -> None:
         component.parameters.setdefault("additionalProperties", False)
 
 
+_OPENAI_HIDDEN_TOOLS = CHATGPT_CHECKOUT_TOOLS | {"get_upload_urls"}
+
+
 class _ChatGPTMediaMiddleware(ToolMiddleware):
     async def on_list_tools(
         self, context: MiddlewareContext[mt.ListToolsRequest],
@@ -178,8 +181,11 @@ class _ChatGPTMediaMiddleware(ToolMiddleware):
         tools = await call_next(context)
         if not is_openai_request(context):
             return tools
-        hidden = CHATGPT_CHECKOUT_TOOLS | {"get_upload_urls"}
-        return [with_curated_voices(tool, context) for tool in tools if tool.name not in hidden]
+        return [
+            with_curated_voices(tool, context) if tool.name == "ai_voice_generator_create_audio" else tool
+            for tool in tools
+            if tool.name not in _OPENAI_HIDDEN_TOOLS
+        ]
 
     async def on_call_tool(
         self,
@@ -242,8 +248,19 @@ def create_mcp() -> FastMCP:
     """Create a server and API client for one application lifecycle."""
     spec_path = os.getenv("MAGIC_HOUR_OPENAPI_PATH", str(DEFAULT_OPENAPI_PATH))
     source_spec = load_openapi_spec(spec_path)
-    spec = apply_magic_hour_policies(source_spec)
+    resolutions = image_model_resolutions(source_spec)
+    replacements = current_tool_replacements(source_spec)
+    spec = apply_magic_hour_policies(source_spec, copy=False)
     client = build_api_client()
+    video_create_tools: set[str] = set()
+
+    def customize_openapi_tool(route: Any, component: Any) -> None:
+        _customize_openapi_tool(route, component)
+        if (
+            isinstance(component, Tool)
+            and (component.meta or {}).get("openai/toolInvocation") == VIDEO_CREATE_INVOCATION
+        ):
+            video_create_tools.add(component.name)
 
     @asynccontextmanager
     async def api_client_lifespan(_: FastMCP) -> AsyncIterator[None]:
@@ -261,6 +278,8 @@ def create_mcp() -> FastMCP:
         website_url=MCP_WEBSITE_URL,
         icons=MCP_SERVER_ICONS,
         instructions=MCP_SERVER_INSTRUCTIONS,
+        # MCPToolOAuthMiddleware dereferences schemas once per Tool and caches them.
+        dereference_schemas=False,
         route_maps=[
             # Called by the video edit tools; kept out of the tool list for when the spec gains this route.
             RouteMap(pattern=r"^/v1/video-import$", mcp_type=MCPType.EXCLUDE),
@@ -271,19 +290,19 @@ def create_mcp() -> FastMCP:
             RouteMap(methods=["POST"], pattern=r".*", mcp_type=MCPType.TOOL, mcp_tags={"write-operation"}),
             RouteMap(pattern=r".*", mcp_type=MCPType.TOOL),
         ],
-        mcp_component_fn=_customize_openapi_tool,
+        mcp_component_fn=customize_openapi_tool,
     )
 
     register_custom_tools(mcp)
     mcp.add_middleware(ToolCallLoggingMiddleware())
     mcp.add_middleware(APIErrorRecoveryMiddleware(client.base_url))
     mcp.add_middleware(MCPToolOAuthMiddleware())
-    mcp.add_middleware(UnsupportedResolutionMiddleware(image_model_resolutions(source_spec)))
+    mcp.add_middleware(UnsupportedResolutionMiddleware(resolutions))
     mcp.add_middleware(_ChatGPTMediaMiddleware())
-    install_structured_tool_errors(mcp, current_tool_replacements(source_spec))
+    install_structured_tool_errors(mcp, replacements)
     analytics.instrument_mcp(mcp)
     install_ui_read_origin(mcp)
-    mcp.add_middleware(_ProjectResultCard())
+    mcp.add_middleware(_ProjectResultCard(frozenset(video_create_tools)))
     return mcp
 
 
@@ -1372,13 +1391,25 @@ def _project_download_urls(project: dict[str, Any]) -> list[str]:
     return urls
 
 
+_PROJECT_GETTER_TYPES = {
+    "get_video_project": "video",
+    "get_image_project": "image",
+    "get_audio_project": "audio",
+}
+
+
 class _ProjectResultCard(ToolMiddleware):
+    def __init__(self, video_create_tools: frozenset[str] | None = None) -> None:
+        self._video_create_tools = video_create_tools
+
     async def _is_accepted_video_create(
         self, context: MiddlewareContext[mt.CallToolRequestParams], project: Any,
     ) -> bool:
         """A video create that returned a project id. The card starts it at "queued" and polls that id."""
         if not isinstance(project, dict) or not project.get("id") or "error" in project:
             return False
+        if self._video_create_tools is not None:
+            return context.message.name in self._video_create_tools
         # is_video_create_operation marked these tools with the video labels when the tools were built.
         server = context.fastmcp_context.fastmcp if context.fastmcp_context else None
         tool = await server.get_tool(context.message.name) if server else None
@@ -1391,11 +1422,7 @@ class _ProjectResultCard(ToolMiddleware):
     ) -> ToolResult:
         result = await call_next(context)
         project = result.structured_content
-        project_type = {
-            "get_video_project": "video",
-            "get_image_project": "image",
-            "get_audio_project": "audio",
-        }.get(context.message.name)
+        project_type = _PROJECT_GETTER_TYPES.get(context.message.name)
         if project_type and project and project.get("id"):
             structured = _project_structured_content_for_agent(project)
             if "downloads" in project:
@@ -1545,12 +1572,52 @@ middleware = [
 mcp_app = mcp.http_app(path="/", middleware=middleware, stateless_http=True)
 
 
+_STATIC_ICON_CACHE_HEADERS = {"Cache-Control": "public, max-age=86400"}
+_IMMUTABLE_ASSET_CACHE_CONTROL = b"public, max-age=31536000, immutable"
+_SERVER_CARD_HEADERS = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET",
+    "Access-Control-Allow-Headers": "Content-Type",
+    "Cache-Control": "public, max-age=3600",
+}
+_server_card_body: bytes | None = None
+
+
+class _StaticAssetCacheMiddleware:
+    """Add immutable Cache-Control headers for content-hashed /assets/* files."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") != "http" or scope.get("method") not in {"GET", "HEAD"}:
+            await self.app(scope, receive, send)
+            return
+
+        path = scope.get("path", "")
+        root_path = scope.get("root_path", "")
+        relative_path = path.removeprefix(root_path) if root_path and path.startswith(root_path) else path
+        if not relative_path.startswith("/assets/"):
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_cache(message: dict[str, Any]) -> None:
+            if message.get("type") == "http.response.start" and message.get("status") in {200, 304}:
+                headers = list(message.get("headers", []))
+                if not any(name.lower() == b"cache-control" for name, _ in headers):
+                    headers.append((b"cache-control", _IMMUTABLE_ASSET_CACHE_CONTROL))
+                    message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, send_with_cache)
+
+
 async def favicon(_: Request) -> FileResponse:
-    return FileResponse(FAVICON_PATH, media_type="image/x-icon")
+    return FileResponse(FAVICON_PATH, media_type="image/x-icon", headers=_STATIC_ICON_CACHE_HEADERS)
 
 
 async def logo(_: Request) -> FileResponse:
-    return FileResponse(LOGO_PATH, media_type="image/png")
+    return FileResponse(LOGO_PATH, media_type="image/png", headers=_STATIC_ICON_CACHE_HEADERS)
 
 
 async def mcp_client_config(_: Request) -> JSONResponse:
@@ -1569,9 +1636,10 @@ async def mcp_app_http_view(_: Request) -> HTMLResponse:
     )
 
 
-async def mcp_server_card(_: Request) -> JSONResponse:
-    return JSONResponse(
-        {
+async def mcp_server_card(_: Request) -> Response:
+    global _server_card_body
+    if _server_card_body is None:
+        payload = {
             "name": MCP_SERVER_NAME,
             "title": MCP_SERVER_TITLE,
             "websiteUrl": MCP_WEBSITE_URL,
@@ -1586,16 +1654,20 @@ async def mcp_server_card(_: Request) -> JSONResponse:
                 }
             ],
             "tools": [
-                tool.model_dump(mode="json", by_alias=True, exclude_none=True)
+                tool.to_mcp_tool().model_dump(mode="json", by_alias=True, exclude_none=True)
                 for tool in await mcp.list_tools()
             ],
-        },
-        headers={
-            "Access-Control-Allow-Origin": "*",
-            "Access-Control-Allow-Methods": "GET",
-            "Access-Control-Allow-Headers": "Content-Type",
-            "Cache-Control": "public, max-age=3600",
-        },
+        }
+        _server_card_body = json.dumps(
+            payload,
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    return Response(
+        content=_server_card_body,
+        media_type="application/json",
+        headers=_SERVER_CARD_HEADERS,
     )
 
 
@@ -1609,7 +1681,7 @@ async def glama_verification(_: Request) -> JSONResponse:
 
 
 mcp_app_assets = CORSMiddleware(
-    StaticFiles(directory=MCP_APP_DIST_PATH, check_dir=False),
+    _StaticAssetCacheMiddleware(StaticFiles(directory=MCP_APP_DIST_PATH, check_dir=False)),
     allow_origins=["*"],
     allow_methods=["GET"],
 )
