@@ -14,6 +14,7 @@ from .posthog_client import analytics
 async def capture_unhandled_exception(_: Request, exc: Exception) -> PlainTextResponse:
     """Report ASGI exceptions that Starlette catches before they leave the process."""
     analytics.capture_exception(exc)
+    await analytics.flush_async()
     return PlainTextResponse("Internal Server Error", status_code=500)
 
 
