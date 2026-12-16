@@ -627,6 +627,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "followed by silence, at its end. The clips are fitted to the first clip's size and frame rate. "
             "Returns the new project id for wait_for_video_project. Does not generate media or spend credits."
         ),
+        app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
         annotations=ToolAnnotations(
             title="Assemble film", readOnlyHint=False,
             destructiveHint=False, idempotentHint=False, openWorldHint=False,
