@@ -401,7 +401,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         start_seconds: Annotated[float, Field(ge=0, description="Where the kept part starts, in seconds.")] = 0,
         end_seconds: Annotated[float | None, Field(gt=0, description="Where the kept part ends, in seconds. Omit to keep through the end.")] = None,
     ) -> dict[str, Any]:
-        return await _edit_video(id, video, lambda source, out: media_tools.trim(source, out, start_seconds, end_seconds))
+        return await _edit_video(id, video, lambda source, out: media_tools.trim(source, out, start_seconds, end_seconds), name="Trimmed video")
 
     @mcp.tool(
         name="reframe_video",
@@ -427,7 +427,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "auto crops when that loses 20% or less of the picture, else fills."
         ))] = "auto",
     ) -> dict[str, Any]:
-        return await _edit_video(id, video, lambda source, out: media_tools.reframe(source, aspect_ratio, out, fit))
+        return await _edit_video(id, video, lambda source, out: media_tools.reframe(source, aspect_ratio, out, fit), name="Reframed video")
 
     @mcp.tool(
         name="join_videos",
@@ -458,7 +458,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         if not 2 <= len(ids) + len(videos) <= 10:
             raise ToolError("Give 2 to 10 videos in all, as ids, attached videos, or both.")
         attached = await asyncio.gather(*(_attachment(video, "video") for video in videos))   # together: each has a 60 s limit
-        return await _edit_video([*attached, *ids] if videos_first else [*ids, *attached], None, media_tools.join)
+        return await _edit_video([*attached, *ids] if videos_first else [*ids, *attached], None, media_tools.join, name="Joined video")
 
     @mcp.tool(
         name="create_title_card",
@@ -489,7 +489,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
             like = media_tools.probe(sources[0]) if sources else {"width": 0}
             size = (round(like["width"] * like["sar"]), like["height"]) if like["width"] else {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080)}[aspect_ratio]
             return media_tools.card([t.model_dump() for t in texts], out, seconds, size, background, like.get("fps") or 30)
-        return await _edit_video([like_id] if like_id else [], None, edit)
+        return await _edit_video([like_id] if like_id else [], None, edit, name="Title card")
 
     @mcp.tool(
         name="add_text_to_video",
@@ -512,7 +512,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         id: VideoProjectId = None,
         video: AttachedVideo = None,
     ) -> dict[str, Any]:
-        return await _edit_video(id, video, lambda source, out: media_tools.add_text(source, [t.model_dump() for t in texts], out))
+        return await _edit_video(id, video, lambda source, out: media_tools.add_text(source, [t.model_dump() for t in texts], out), name="Video with text")
 
     @mcp.tool(
         name="adjust_video_colors",
@@ -540,7 +540,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
     ) -> dict[str, Any]:
         if (warmth, saturation, brightness, contrast) == (0, 1, 0, 1):
             raise ToolError("Give at least one change: warmth, saturation, brightness or contrast.")
-        return await _edit_video(id, video, lambda source, out: media_tools.recolor(source, out, warmth, saturation, brightness, contrast))
+        return await _edit_video(id, video, lambda source, out: media_tools.recolor(source, out, warmth, saturation, brightness, contrast), name="Recolored video")
 
     @mcp.tool(
         name="add_picture_to_video",
@@ -579,7 +579,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         def edit(sources: list[Path], out: Path) -> Path:
             return media_tools.add_picture(sources[0], sources[1], out, place, size, opacity)
         return await _edit_video([id or await _attachment(video, "video")], None, edit,
-                                 await _attachment(image, "image") or ("image", image_id, output_index))
+                                 await _attachment(image, "image") or ("image", image_id, output_index), name="Video with picture")
 
     @mcp.tool(
         name="add_sound_to_video",
@@ -615,7 +615,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
 
         def edit(sources: list[Path], out: Path) -> Path:
             return media_tools.add_sound(sources[0], sources[1], out, original_sound == "keep", volume)
-        return await _edit_video([id or await _attachment(video, "video")], None, edit, await _attachment(audio, "audio") or ("audio", audio_id))
+        return await _edit_video([id or await _attachment(video, "video")], None, edit, await _attachment(audio, "audio") or ("audio", audio_id), name="Video with sound")
 
     @mcp.resource(
         MCP_APP_VIEW_URI,
@@ -1044,7 +1044,7 @@ async def _attachment(file: ChatGPTFile | None, media_type: ProjectType) -> byte
 
 
 async def _edit_video(project_id: str | list[str | bytes] | None, attached: ChatGPTFile | None, edit: Callable[[Any, Path], Any],
-                      also: tuple | bytes | None = None) -> dict[str, Any]:
+                      also: tuple | bytes | None = None, *, name: str) -> dict[str, Any]:
     """Saves what `edit(source, out)` writes, from a video project or an attachment, as a new video project.
     A list of project ids gives `edit` a list of files, with the file of project `also` (its type, its id) last."""
     if project_id != []:   # a title card has no source
@@ -1067,7 +1067,7 @@ async def _edit_video(project_id: str | list[str | bytes] | None, attached: Chat
             }
         except httpx.HTTPStatusError as error:
             raise ToolError(f"Edited video upload failed (HTTP {error.response.status_code}). Check the Magic Hour connection, then retry.") from None
-        saved = await api.post("/v1/video-import", json={"end_seconds": seconds, "assets": assets})
+        saved = await api.post("/v1/video-import", json={"name": name, "end_seconds": seconds, "assets": assets})   # unnamed, the project is titled by its file path
         if saved.status_code >= 400:   # the API's own reason, e.g. a release without this route
             raise ToolError(f"Magic Hour did not save the edited video (HTTP {saved.status_code}): {saved.text[:300]}")
         # "queued" starts the result card, which polls the id; an import completes within seconds.
