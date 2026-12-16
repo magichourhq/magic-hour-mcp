@@ -237,6 +237,16 @@ class OpenApiServerTests(unittest.IsolatedAsyncioTestCase):
     async def test_media_fetch_rejects_non_magic_hour_url(self):
         with self.assertRaisesRegex(ValueError, "download_url must use https://videos.magichour.ai"):
             await _fetch_media_bytes("https://example.test/output.mp4", "video/", 1024)
+        with patch("mcp_magichour.openapi_server.httpx.AsyncClient") as client:
+            for url in (
+                "https://videos.magichour.ai:8443/output.mp4",
+                "https://user:pass@videos.magichour.ai/output.mp4",
+                "https://videos.magichour.ai/output.mp4#frag",
+                "https://videos.magichour.ai:bad/output.mp4",
+            ):
+                with self.subTest(url=url), self.assertRaisesRegex(ValueError, "download_url must use"):
+                    await _fetch_media_bytes(url, "video/", 1024)
+        client.assert_not_called()
 
     async def test_fetch_refreshes_only_the_same_output_of_the_existing_project(self):
         old = "https://videos.magichour.ai/p/second.png?sig=old"

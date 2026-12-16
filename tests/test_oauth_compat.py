@@ -145,6 +145,21 @@ class OAuthCompatibilityTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.json()["body"], body.decode())
                 self.assertNotIn("www-authenticate", response.headers)
 
+    async def test_unauthenticated_batch_tool_call_or_oversized_body_gets_challenge(self):
+        discovery = b'[{"jsonrpc":"2.0","id":1,"method":"tools/list"},1]'
+        response = await self.client.post("/", content=discovery)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["body"], discovery.decode())
+        for body in (
+            b'[{"jsonrpc":"2.0","id":1,"method":"tools/list"},'
+            b'{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ping"}}]',
+            b" " * (256 * 1024 + 1),
+        ):
+            with self.subTest(size=len(body)):
+                response = await self.client.post("/", content=body)
+                self.assertEqual(response.status_code, 401)
+                self.assertIn("resource_metadata=", response.headers["www-authenticate"])
+
     async def test_bearer_tool_call_preserves_body_and_opaque_credential(self):
         body = (
             b'{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ping"}}'
