@@ -84,7 +84,7 @@ def probe(file: Path) -> dict:
 
 def last_frame(video: Path, out: Path) -> Path:
     # no -frames:v 1: each frame of the last second overwrites `out`, so the true last frame is the one kept
-    grab = ["-i", str(video), "-update", "1", "-q:v", "2", str(out)]
+    grab = ["-i", str(video), "-vf", "scale=iw*sar:ih", "-update", "1", "-q:v", "2", str(out)]   # as shown: an attached camera file can have pixels that are not square
     try:
         _ffmpeg(["-sseof", "-1", *grab])
     except RuntimeError:
@@ -98,7 +98,7 @@ def last_frame(video: Path, out: Path) -> Path:
 
 def first_frame(video: Path, out: Path) -> Path:
     """The end frame of a clip made to fit before this one."""
-    _ffmpeg(["-i", str(video), "-frames:v", "1", "-q:v", "2", str(out)])
+    _ffmpeg(["-i", str(video), "-vf", "scale=iw*sar:ih", "-frames:v", "1", "-q:v", "2", str(out)])
     return out
 
 
