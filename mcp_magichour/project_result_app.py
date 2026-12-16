@@ -1,3 +1,4 @@
+import functools
 import os
 import re
 from html import escape
@@ -55,6 +56,7 @@ def install_ui_read_origin(mcp: FastMCP) -> None:
     mcp._mcp_server.request_handlers[mt.CallToolRequest] = handle
 
 
+@functools.cache
 def read_mcp_app_html() -> str:
     try:
         app_html = (MCP_APP_DIST_PATH / "index.html").read_text(encoding="utf-8")
