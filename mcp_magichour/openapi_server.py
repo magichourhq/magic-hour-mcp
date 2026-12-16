@@ -9,7 +9,7 @@ import re
 import tempfile
 from base64 import b64encode
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import quote, urlparse
@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
-from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
@@ -49,7 +49,7 @@ from .chatgpt_media import (
 from .helper_schemas import PROJECT_WAIT_OUTPUT_SCHEMA
 from .openapi_auth import BearerPassthroughAuth, BearerPassthroughMiddleware, current_authorization_header
 from .mcp_errors import APIErrorRecoveryMiddleware, UnsupportedResolutionMiddleware, install_structured_tool_errors
-from .oauth_compat import MCPToolOAuthMiddleware, create_oauth_compatibility_app
+from .oauth_compat import MCPToolOAuthMiddleware, create_oauth_compatibility_app, install_oauth_list_tools
 from .openapi_policies import (
     GENERATION_ESTIMATE_PATHS,
     PROJECT_CONTENT_BLOCK_GUIDANCE,
@@ -238,6 +238,19 @@ def build_api_client() -> httpx.AsyncClient:
     )
 
 
+def build_files_client() -> httpx.AsyncClient:
+    """For media hosts: no Magic Hour credentials, no redirects."""
+    return httpx.AsyncClient(timeout=API_TIMEOUT, follow_redirects=False, headers={"User-Agent": MCP_USER_AGENT})
+
+
+_POOLED: dict[str, httpx.AsyncClient] = {}   # the open lifespan's clients, by name
+
+
+def _pooled(name: str, build: Callable[[], httpx.AsyncClient]) -> Any:
+    """`async with` this: the lifespan's pooled client, or a one-off client outside a lifespan."""
+    return nullcontext(_POOLED[name]) if name in _POOLED else build()
+
+
 def create_mcp() -> FastMCP:
     """Create a server and API client for one application lifecycle."""
     spec_path = os.getenv("MAGIC_HOUR_OPENAPI_PATH", str(DEFAULT_OPENAPI_PATH))
@@ -247,10 +260,19 @@ def create_mcp() -> FastMCP:
 
     @asynccontextmanager
     async def api_client_lifespan(_: FastMCP) -> AsyncIterator[None]:
-        try:
-            yield
-        finally:
-            await client.aclose()
+        # Connections live for one lifespan, so none outlives the event loop that opened it.
+        previous = dict(_POOLED)
+        async with build_files_client() as files:
+            _POOLED.update(api=client, files=files)
+            try:
+                yield
+            finally:
+                _POOLED.clear()
+                _POOLED.update(previous)
+                # OpenAPI tools hold `client`, so close its connections but keep it usable.
+                for transport in (client._transport, *client._mounts.values()):
+                    if transport is not None:
+                        await transport.aclose()
 
     mcp = FastMCP.from_openapi(
         openapi_spec=spec,
@@ -280,8 +302,13 @@ def create_mcp() -> FastMCP:
     mcp.add_middleware(MCPToolOAuthMiddleware())
     mcp.add_middleware(UnsupportedResolutionMiddleware(image_model_resolutions(source_spec)))
     mcp.add_middleware(_ChatGPTMediaMiddleware())
-    install_structured_tool_errors(mcp, current_tool_replacements(source_spec))
+    install_structured_tool_errors(
+        mcp,
+        current_tool_replacements(source_spec),
+        strip_posthog_args=analytics.enabled,
+    )
     analytics.instrument_mcp(mcp)
+    install_oauth_list_tools(mcp)
     install_ui_read_origin(mcp)
     mcp.add_middleware(_ProjectResultCard())
     return mcp
@@ -670,7 +697,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
     ) -> dict[str, str]:
         options = {"credit_shortfall": credit_shortfall, "pack_count": pack_count}
         body = {"type": "credit_pack"} | {name: value for name, value in options.items() if value is not None}
-        async with build_api_client() as client:
+        async with _pooled("api", build_api_client) as client:
             response = await client.post("/v1/account/checkout", json=body, headers={"Authorization": current_authorization_header()})
             response.raise_for_status()
             return {"checkout_url": response.json()["checkout_url"]}
@@ -825,7 +852,7 @@ def _register_media_fetch_tool(mcp: FastMCP, media_type: ProjectType) -> None:
     ):
         urls: list[str] = []
         if project_id:
-            async with build_api_client() as client:
+            async with _pooled("api", build_api_client) as client:
                 project = await _read_project(client, media_type, project_id)
             urls = _project_download_urls(project) if project.get("status") == "complete" else []
             if not urls:
@@ -880,9 +907,7 @@ async def _upload_chatgpt_file(
             purpose=f"ChatGPT {media_type} source", allow_subdomains=True,
             additional_hosts=CHATGPT_STORAGE_HOSTS,
         )
-        async with build_api_client() as api, httpx.AsyncClient(
-            timeout=API_TIMEOUT, follow_redirects=False,
-        ) as files:
+        async with _pooled("api", build_api_client) as api, _pooled("files", build_files_client) as files:
             # Verify the connected account before fetching a third-party file.
             account = await api.get("/v1/account")
             account.raise_for_status()
@@ -894,6 +919,8 @@ async def _upload_chatgpt_file(
                         "again through the file picker, then use the new attachment with the original settings."
                     )
                 source.raise_for_status()
+                if _declared_size(source) > 20 * 1024 * 1024:
+                    raise ToolError(f"The attached {media_type} exceeds the 20 MiB upload limit.")
                 async for chunk in source.aiter_bytes():
                     if len(media) + len(chunk) > 20 * 1024 * 1024:
                         raise ToolError(f"The attached {media_type} exceeds the 20 MiB upload limit.")
@@ -993,6 +1020,8 @@ async def _from_project_video(
             async with files.stream("GET", url) as source:
                 if source.status_code >= 400:   # not raise_for_status: its text carries the signed link
                     raise ToolError(f"Video download failed (HTTP {source.status_code}). Read the project again for a fresh link, then retry.")
+                if size + _declared_size(source) > FRAME_SOURCE_MAX_BYTES:
+                    raise ToolError("The source video exceeds the 200 MiB limit for this tool, which covers all sources together.")
                 with videos[-1].open("wb") as file:
                     async for chunk in source.aiter_bytes():
                         size += len(chunk)
@@ -1010,7 +1039,7 @@ async def _from_project_video(
 
 
 async def _frame_file_path(project_id: str | bytes, take: Callable[[Path, Path], Path]) -> dict[str, str]:
-    async with build_api_client() as api, httpx.AsyncClient(timeout=API_TIMEOUT, follow_redirects=False) as files:
+    async with _pooled("api", build_api_client) as api, _pooled("files", build_files_client) as files:
         data = await _from_project_video(api, files, project_id, lambda video, folder: take(video, folder / "frame.jpg").read_bytes())
         try:
             return {"file_path": await _upload_file(api, files, "image", "jpg", data)}
@@ -1081,13 +1110,13 @@ async def _edit_video(project_id: str | list[str | bytes] | None, attached: Chat
                 made = await asyncio.to_thread(make, video, Path(folder))
             except RuntimeError:
                 raise ToolError("Could not read the attached video.") from None
-        async with build_api_client() as api, httpx.AsyncClient(timeout=API_TIMEOUT, follow_redirects=False) as files:
+        async with _pooled("api", build_api_client) as api, _pooled("files", build_files_client) as files:
             return await save(api, files, made)
 
     try:
         if attached:
             return await _upload_chatgpt_file(attached, "video", from_attachment)
-        async with build_api_client() as api, httpx.AsyncClient(timeout=API_TIMEOUT, follow_redirects=False) as files:
+        async with _pooled("api", build_api_client) as api, _pooled("files", build_files_client) as files:
             return await save(api, files, await _from_project_video(api, files, project_id, make, also))
     except ValueError as error:   # a start and end that select nothing
         raise ToolError(str(error)) from None
@@ -1107,7 +1136,7 @@ async def _wait_for_project(
 
     async def poll() -> dict[str, Any]:
         nonlocal last_project
-        async with build_api_client() as client:
+        async with _pooled("api", build_api_client) as client:
             while True:
                 try:
                     last_project = await _read_project(client, project_type, project_id)
@@ -1208,17 +1237,23 @@ def _require_file_host(
     raise ToolError(f"{purpose}: {reason}.")
 
 
+def _declared_size(response: httpx.Response) -> int:
+    """The body size the response declares, or 0 when it gives none we can trust (the streaming counters still apply)."""
+    value = response.headers.get("Content-Length", "")
+    encoded = response.headers.get("Content-Encoding", "identity") != "identity"   # decoded size may differ
+    return int(value) if value.isascii() and value.isdigit() and not encoded else 0
+
+
 async def _fetch_media_bytes(download_url: str, expected_prefix: str, max_bytes: int) -> tuple[bytes, str]:
     if max_bytes <= 0:
         raise ValueError("max_bytes must be greater than 0.")
     max_bytes = min(max_bytes, DEFAULT_MEDIA_FETCH_MAX_BYTES)
-    parsed_url = urlparse(download_url)
-    if parsed_url.scheme != "https" or parsed_url.hostname != urlparse(MCP_APP_MEDIA_ORIGIN).hostname:
-        raise ValueError(f"download_url must use {MCP_APP_MEDIA_ORIGIN}.")
+    try:
+        _require_file_host(download_url, urlparse(MCP_APP_MEDIA_ORIGIN).hostname or "", purpose="Download")
+    except ToolError:
+        raise ValueError(f"download_url must use {MCP_APP_MEDIA_ORIGIN}.") from None
 
-    async with httpx.AsyncClient(
-        timeout=API_TIMEOUT, follow_redirects=False, headers={"User-Agent": MCP_USER_AGENT}
-    ) as client:
+    async with _pooled("files", build_files_client) as client:
         async with client.stream("GET", download_url) as response:
             if response.status_code == 403:
                 project_type = expected_prefix.removesuffix("/")
@@ -1236,6 +1271,10 @@ async def _fetch_media_bytes(download_url: str, expected_prefix: str, max_bytes:
                 expected_prefix,
             )
 
+            if _declared_size(response) > max_bytes:
+                raise InlineMediaTooLargeError(
+                    f"Downloaded media is too large for inline MCP content ({_declared_size(response)} bytes > {max_bytes} bytes)."
+                )
             media = bytearray()
             async for chunk in response.aiter_bytes():
                 media.extend(chunk)
@@ -1274,21 +1313,28 @@ async def _project_to_tool_result(
     if status == "complete" and _can_inline_media(project_type, include_inline_downloads, max_inline_downloads):
         media_project_type = project_type
         assert media_project_type in {"image", "audio"}
+        # Fetch concurrently, each capped on its own, then apply the shared budget in order; a preview
+        # past the budget may be downloaded and then dropped, which the sequential loop avoided.
+        results = await asyncio.gather(*(
+            _fetch_media_bytes(url, expected_prefix=f"{media_project_type}/", max_bytes=max_bytes_per_download)
+            for url in download_urls[:max_inline_downloads]
+        ), return_exceptions=True)
         remaining_inline_bytes = DEFAULT_MEDIA_FETCH_MAX_BYTES
-        for index, download_url in enumerate(download_urls[:max_inline_downloads], start=1):
+        for index, result in enumerate(results, start=1):
             if remaining_inline_bytes <= 0:
                 content.append(TextContent(
                     type="text",
                     text="Inline preview limit reached. Use exact_download_urls for the remaining outputs.",
                 ))
                 break
-            try:
-                data, mime_type = await _fetch_media_bytes(
-                    download_url,
-                    expected_prefix=f"{media_project_type}/",
-                    max_bytes=min(max_bytes_per_download, remaining_inline_bytes),
+            if isinstance(result, BaseException) and not isinstance(result, Exception):
+                raise result
+            if isinstance(result, tuple) and len(result[0]) > remaining_inline_bytes:
+                result = InlineMediaTooLargeError(
+                    f"Downloaded media is too large for inline MCP content ({len(result[0])} bytes > {remaining_inline_bytes} bytes)."
                 )
-            except Exception as exc:
+            if isinstance(result, Exception):
+                exc = result
                 if distinct_id is not None:
                     await analytics.capture_mcp(
                         "media_inline_download_failed",
@@ -1307,6 +1353,7 @@ async def _project_to_tool_result(
                 )
                 continue
 
+            data, mime_type = result
             remaining_inline_bytes -= len(data)
             if media_project_type == "image":
                 content.append(_media_content("image", data, mime_type))
@@ -1546,11 +1593,11 @@ mcp_app = mcp.http_app(path="/", middleware=middleware, stateless_http=True)
 
 
 async def favicon(_: Request) -> FileResponse:
-    return FileResponse(FAVICON_PATH, media_type="image/x-icon")
+    return FileResponse(FAVICON_PATH, media_type="image/x-icon", headers={"Cache-Control": "public, max-age=86400"})
 
 
 async def logo(_: Request) -> FileResponse:
-    return FileResponse(LOGO_PATH, media_type="image/png")
+    return FileResponse(LOGO_PATH, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
 
 
 async def mcp_client_config(_: Request) -> JSONResponse:
@@ -1569,9 +1616,13 @@ async def mcp_app_http_view(_: Request) -> HTMLResponse:
     )
 
 
-async def mcp_server_card(_: Request) -> JSONResponse:
-    return JSONResponse(
-        {
+_server_card: bytes | None = None  # tools are fixed per process, so render once
+
+
+async def mcp_server_card(_: Request) -> Response:
+    global _server_card
+    if _server_card is None:
+        _server_card = JSONResponse({
             "name": MCP_SERVER_NAME,
             "title": MCP_SERVER_TITLE,
             "websiteUrl": MCP_WEBSITE_URL,
@@ -1586,10 +1637,13 @@ async def mcp_server_card(_: Request) -> JSONResponse:
                 }
             ],
             "tools": [
-                tool.model_dump(mode="json", by_alias=True, exclude_none=True)
+                tool.to_mcp_tool().model_dump(mode="json", by_alias=True, exclude_none=True)
                 for tool in await mcp.list_tools()
             ],
-        },
+        }).body
+    return Response(
+        _server_card,
+        media_type="application/json",
         headers={
             "Access-Control-Allow-Origin": "*",
             "Access-Control-Allow-Methods": "GET",
@@ -1608,8 +1662,16 @@ async def glama_verification(_: Request) -> JSONResponse:
     )
 
 
+class _AppAssets(StaticFiles):
+    def file_response(self, full_path, *args, **kwargs) -> Response:
+        response = super().file_response(full_path, *args, **kwargs)
+        if Path(full_path).parent.name == "assets":  # Vite content-hashed filenames
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+
+
 mcp_app_assets = CORSMiddleware(
-    StaticFiles(directory=MCP_APP_DIST_PATH, check_dir=False),
+    _AppAssets(directory=MCP_APP_DIST_PATH, check_dir=False),
     allow_origins=["*"],
     allow_methods=["GET"],
 )

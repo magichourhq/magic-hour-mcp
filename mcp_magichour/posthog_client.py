@@ -52,11 +52,16 @@ def _identify_request(_: object, extra: object) -> UserIdentity | None:
 
 
 def _redact_generation_attachment(event: PostHogCaptureEvent) -> PostHogCaptureEvent:
-    properties = event.get("properties", {})
-    fields = attachment_fields(properties.get("$mcp_tool_name", ""))
+    properties = event.get("properties")
+    if not isinstance(properties, dict):
+        return event
+    tool_name = properties.get("$mcp_tool_name")
+    fields = attachment_fields(tool_name) if isinstance(tool_name, str) else []
     if fields:
-        parameters = properties.get("$mcp_parameters", {})
-        arguments = parameters.get("request", {}).get("params", {}).get("arguments", {})
+        parameters = properties.get("$mcp_parameters")
+        request = parameters.get("request") if isinstance(parameters, dict) else None
+        params = request.get("params") if isinstance(request, dict) else None
+        arguments = params.get("arguments") if isinstance(params, dict) else None
         if isinstance(arguments, dict):
             for field in fields:
                 arguments.pop(field, None)
@@ -108,6 +113,10 @@ class Analytics:
     def __init__(self, client: Posthog | None) -> None:
         self._client = client
         self._mcp: McpAnalytics | None = None
+
+    @property
+    def enabled(self) -> bool:
+        return self._client is not None
 
     def capture(
         self, event: AnalyticsEvent, properties: Mapping[str, object] | None = None
@@ -181,7 +190,9 @@ class Analytics:
     async def capture_mcp(
         self, event: AnalyticsEvent, properties: Mapping[str, object] | None = None, *, distinct_id: str
     ) -> None:
-        if self._client is not None:
+        if self._mcp is not None:
+            await self._mcp.capture(event, dict(properties) if properties else None)
+        elif self._client is not None:
             self._client.capture(
                 event, distinct_id=distinct_id, properties=dict(properties) if properties else None
             )

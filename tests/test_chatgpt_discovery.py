@@ -159,6 +159,7 @@ class ChatGPTDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(style_response.status_code, 200)
         self.assertEqual(script_response.headers["access-control-allow-origin"], "*")
         self.assertEqual(style_response.headers["access-control-allow-origin"], "*")
+        self.assertEqual(script_response.headers["cache-control"], "public, max-age=31536000, immutable")
         self.assertIn("ui/notifications/tool-result", script_response.text)
         self.assertIn("ui/download-file", script_response.text)
         self.assertIn("ui/request-display-mode", script_response.text)
@@ -217,7 +218,8 @@ class ChatGPTDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(
             all(
                 {"name", "description"} <= tool.keys()
-                and ("inputSchema" in tool or "parameters" in tool)
+                and "inputSchema" in tool
+                and not {"parameters", "output_schema", "tags"} & tool.keys()
                 for tool in card["tools"]
             )
         )
