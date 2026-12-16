@@ -455,7 +455,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
     ) -> dict[str, Any]:
         if not 2 <= len(ids) + len(videos) <= 10:
             raise ToolError("Give 2 to 10 videos in all, as ids, attached videos, or both.")
-        attached = [await _attachment(video, "video") for video in videos]
+        attached = await asyncio.gather(*(_attachment(video, "video") for video in videos))   # together: each has a 60 s limit
         return await _edit_video([*attached, *ids] if videos_first else [*ids, *attached], None, media_tools.join)
 
     @mcp.tool(
@@ -976,6 +976,9 @@ async def _from_project_video(
             videos.append(Path(folder) / f"video{len(videos)}.mp4")
             if isinstance(one, bytes):
                 videos[-1].write_bytes(one)
+                size += len(one)
+                if size > FRAME_SOURCE_MAX_BYTES:
+                    raise ToolError("The source videos exceed the 200 MiB limit for this tool, which covers all sources together.")
                 continue
             project = await _read_project(api, kind, one)
             urls = _project_download_urls(project)

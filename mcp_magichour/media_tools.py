@@ -159,6 +159,8 @@ def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int]
     infos = [probe(f) for f in files]
     if any(not i["width"] for i in infos):
         raise ValueError("Some files have no picture.")
+    for info in infos:   # as shown: an attached camera file can have pixels that are not square, and each clip's graph makes them square
+        info["width"] = round(info["width"] * info["sar"])
     width, height = size or (infos[0]["width"] - infos[0]["width"] % 2, infos[0]["height"] - infos[0]["height"] % 2)
     with tempfile.TemporaryDirectory() as folder:   # the working files go even when a step fails
         parts = []
@@ -170,7 +172,7 @@ def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int]
             graph, _ = frame_filter(info["width"], info["height"], width, height)
             # -t: -shortest alone let the endless sound of a still 1080p card run 15 s past its 3 s picture
             length = ["-t", f"{info['seconds']:.3f}"] if info["seconds"] else []
-            _ffmpeg([*sound, *length, "-vf", f"{graph},fps={infos[0]['fps'] or 24:.3f},format=yuv420p",
+            _ffmpeg([*sound, *length, "-vf", f"scale=iw*sar:ih,setsar=1,{graph},fps={infos[0]['fps'] or 24:.3f},format=yuv420p",
                      "-c:v", "libx264", "-crf", "18", "-c:a", "aac", "-ar", "48000", "-ac", "2", str(part)])
             parts.append(part)
         listing = Path(folder) / "parts.txt"
