@@ -455,12 +455,16 @@ def register_custom_tools(mcp: FastMCP) -> None:
         aspect_ratio: Annotated[Literal["16:9", "9:16", "1:1"], Field(description="The new shape.")],
         id: VideoProjectId = None,
         video: AttachedVideo = None,
-        fit: Annotated[Literal["auto", "crop", "fill"], Field(description=(
-            "crop cuts the edges; fill keeps the whole picture over a blurred copy of itself; "
-            "auto crops when that loses 20% or less of the picture, else fills."
+        fit: Annotated[Literal["auto", "crop", "fill", "pad"], Field(description=(
+            "crop cuts the edges; fill keeps the whole picture over a blurred copy of itself; pad keeps it on bars of "
+            "one color; auto crops when that loses 20% or less of the picture, else fills."
         ))] = "auto",
+        focus: Annotated[float, Field(ge=0, le=1, description=(
+            "Where a crop is centred: 0 keeps the left or top, 1 the right or bottom. Use it to keep a speaker in the frame."
+        ))] = 0.5,
+        color: Annotated[str, Field(pattern=r"^#[0-9A-Fa-f]{6}$", description="The bars' color for pad, as #RRGGBB.")] = "#000000",
     ) -> dict[str, Any]:
-        return await _edit_video(id, video, lambda source, out: media_tools.reframe(source, aspect_ratio, out, fit), name="Reframed video")
+        return await _edit_video(id, video, lambda source, out: media_tools.reframe(source, aspect_ratio, out, fit, focus, color), name="Reframed video")
 
     @mcp.tool(
         name="join_videos",
@@ -487,11 +491,13 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "Native ChatGPT video attachments, each containing download_url and file_id, in playing order."
         ))] = [],
         videos_first: Annotated[bool, Field(description="The attached videos play before the projects.")] = False,
+        silent: Annotated[bool, Field(description="Drops every clip's sound, for a film that gets its own sound track.")] = False,
     ) -> dict[str, Any]:
         if not 2 <= len(ids) + len(videos) <= 10:
             raise ToolError("Give 2 to 10 videos in all, as ids, attached videos, or both.")
         attached = await asyncio.gather(*(_attachment(video, "video") for video in videos))   # together: each has a 60 s limit
-        return await _edit_video([*attached, *ids] if videos_first else [*ids, *attached], None, media_tools.join, name="Joined video")
+        return await _edit_video([*attached, *ids] if videos_first else [*ids, *attached], None,
+                                 lambda sources, out: media_tools.join(sources, out, not silent), name="Joined video")
 
     @mcp.tool(
         name="create_title_card",
@@ -604,13 +610,15 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "The share of the video's width and height the picture fits in; 0.15 is a small corner logo."
         ))] = 0.15,
         opacity: Annotated[float, Field(ge=0.05, le=1, description="1 is solid; about 0.5 for a watermark.")] = 1,
+        start_seconds: Annotated[float, Field(ge=0, description="When the picture appears.")] = 0,
+        end_seconds: Annotated[float | None, Field(gt=0, description="When the picture goes. Omit to keep it to the end.")] = None,
     ) -> dict[str, Any]:
         if bool(image_id) == bool(image):
             raise ToolError("Give either image_id, for a Magic Hour image project, or image, for a ChatGPT attachment.")
         _one_video(id, video)
 
         def edit(sources: list[Path], out: Path) -> Path:
-            return media_tools.add_picture(sources[0], sources[1], out, place, size, opacity)
+            return media_tools.add_picture(sources[0], sources[1], out, place, size, opacity, start_seconds, end_seconds)
         return await _edit_video([id or await _attachment(video, "video")], None, edit,
                                  await _attachment(image, "image") or ("image", image_id, output_index), name="Video with picture")
 

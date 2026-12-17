@@ -322,12 +322,16 @@ PICTURE_PLACES = {"top_left": ("{m}", "{m}"), "top_right": ("W-w-{m}", "{m}"), "
                   "bottom_right": ("W-w-{m}", "H-h-{m}"), "center": ("(W-w)/2", "(H-h)/2")}
 
 
-def add_picture(video: Path, picture: Path, out: Path, place: str = "top_right", size: float = 0.15, opacity: float = 1.0) -> Path:
-    """A picture (a logo; a clear background stays clear, an animation repeats) on a video, for its whole length. size: the share of the
-    video's width and height the picture fits in. Keeps the sound."""
+def add_picture(video: Path, picture: Path, out: Path, place: str = "top_right", size: float = 0.15, opacity: float = 1.0,
+                start: float = 0.0, end: float | None = None) -> Path:
+    """A picture (a logo; a clear background stays clear, an animation repeats) on a video, from `start` to `end` (default: its whole
+    length). size: the share of the video's width and height the picture fits in. Keeps the sound."""
     info = probe(video)
     if not info["width"]:
         raise ValueError("This file has no picture.")
+    if (end is not None and end <= start) or (info["seconds"] and start >= info["seconds"]):
+        raise ValueError(f"The picture would never show: it starts at {start:g} s" + (f" and ends at {end:g} s" if end is not None else "") + f", and the video is {info['seconds']:.1f} s long.")
+    shown_at = f":enable='gte(t,{start:.3f})" + (f"*lt(t,{end:.3f})'" if end is not None else "'") if start or end is not None else ""
     x, y = (p.format(m=round(min(info["width"], info["height"]) * 0.03)) for p in PICTURE_PLACES[place])   # a gap to the edges
     w, h = max(2, round(info["width"] * size)), max(2, round(info["height"] * size))
     from PIL import Image
@@ -349,7 +353,7 @@ def add_picture(video: Path, picture: Path, out: Path, place: str = "top_right",
     graph = ("[0:v]scale=trunc(iw*sar/2)*2:ih,setsar=1[b];[1:v]format=rgba,premultiply=inplace=1,"
              f"scale=w='max(2,min({w},iw*{h}/ih))':h='max(2,min({h},ih*{w}/iw))',unpremultiply=inplace=1,"
              f"colorchannelmixer=aa={opacity:.2f},loop=-1:32767[p];"
-             f"[b][p]overlay={x}:{y}:shortest=1,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p[v]")
+             f"[b][p]overlay={x}:{y}:shortest=1{shown_at},scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p[v]")
     _ffmpeg(["-i", str(video), "-i", str(picture), "-filter_complex", graph, "-map", "[v]", "-map", "0:a:0?", "-c:v", "libx264", "-crf", "18", "-c:a", "aac", str(out)])
     return out
 
