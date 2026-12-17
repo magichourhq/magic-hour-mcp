@@ -8,6 +8,7 @@ from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
 CLIP_MAX_SECONDS = 15   # one generation holds a look this long; a longer scene is cut and continued from its last frame
+CLIP_MAX_ACTIONS = 3    # more in one generation, and the model merges or drops actions (the interns' runs)
 CLIP_MIN_SECONDS = 4    # shorter, and several video models refuse the length
 PROMPT_MAX = 2500       # the shortest prompt limit among the video models
 SPEECH_PER_SECOND = 15  # letters a narrator says
@@ -60,22 +61,36 @@ class FilmStory(BaseModel, extra="forbid"):
         "clip: no actions, no people, no words on screen, no model names."))
     subjects: list[FilmSubject] = Field(default=[], max_length=6)
     beats: list[FilmBeat] = Field(min_length=1, max_length=20, description=(
-        "The story, in order. Beats that continue share a clip of up to 15 s; the film has at most 10 clips."))
+        "The story, in order. Beats that continue share a clip of up to 15 s and three actions; the film has at most 10 clips."))
     voice: str | None = Field(None, description="The narrator: a voice_name from voices_list. Omit to choose one when the plan comes back.")
     music: str | None = Field(None, max_length=300, description=(
         "The music under the film: genre, mood, instruments. A reel, an ad or a social post gets music unless the user says "
         "otherwise; omit for none."))
 
 
+def actions(beat: FilmBeat) -> int:
+    return 1 + beat.text.count(";")   # not "then": a beat says how its one action ends with it
+
+
 def split(beats: list[FilmBeat]) -> list[list[int]]:
-    """Beat numbers (from 0) grouped into clips: a beat that continues stays in the clip before it while the clip fits."""
+    """Beat numbers (from 0) grouped into clips: a beat that continues stays in the clip before it while the clip fits, in
+    seconds and in actions (CLIP_MAX_ACTIONS). A clip cut off this way starts from the last frame of the one before."""
     clips: list[list[int]] = []
+    seconds = lambda clip: sum(beats[i].seconds for i in clip)
     for n, beat in enumerate(beats):
-        if n and beat.continues and sum(beats[i].seconds for i in clips[-1]) + beat.seconds <= CLIP_MAX_SECONDS:
+        if (n and beat.continues and seconds(clips[-1]) + beat.seconds <= CLIP_MAX_SECONDS
+                and sum(actions(beats[i]) for i in clips[-1]) + actions(beat) <= CLIP_MAX_ACTIONS):
             clips[-1].append(n)
         else:
             clips.append([n])
-    return clips
+    for before, clip in zip(clips, clips[1:]):   # a leftover too short to make takes the last beat of the clip before, when both then fit
+        moved = [before[-1], *clip]
+        if (beats[clip[0]].continues and seconds(clip) < CLIP_MIN_SECONDS <= seconds(before[:-1]) and seconds(moved) <= CLIP_MAX_SECONDS
+                and sum(actions(beats[i]) for i in moved) <= CLIP_MAX_ACTIONS):
+            clip.insert(0, before.pop())
+        elif beats[clip[0]].continues and seconds(clip) < CLIP_MIN_SECONDS and seconds(before + clip) <= CLIP_MAX_SECONDS:
+            before.extend(clip), clip.clear()   # still too short to make: back into one clip, which then gets the warning
+    return [clip for clip in clips if clip]
 
 
 def plan(story: FilmStory) -> dict[str, Any]:
@@ -127,11 +142,11 @@ def plan(story: FilmStory) -> dict[str, Any]:
                 f"the video model gives a person's action to whoever is in that frame (in testing, the wrong person said the line). Add "
                 f"{' and '.join(new)} to the subjects and text of beat {group[0]}, or say in the beat that first shows them how they come into the "
                 f"frame (walks in, enters), or set continues to false on beat {group[0] + 1}.")
-        actions = sum(1 + beat.text.count(";") for beat in beats)   # not "then": a beat says how its one action ends with it
-        if actions > 3:
+        if sum(map(actions, beats)) > CLIP_MAX_ACTIONS:   # one beat with several, or beats too short to cut into two clips
             warnings.append(
-                f"Clip {n + 1} holds about {actions} actions in {seconds} s. After three, the model merges or drops actions (in testing, seven "
-                "in 12 s: a man rose into the air with the plane; three: he stayed on the sand). At most three in a clip: drop or merge actions, or give them more seconds so the scene runs on into a next clip.")
+                f"Clip {n + 1} holds about {sum(map(actions, beats))} actions in {seconds} s. After three, the model merges or drops actions (in testing, "
+                "seven in 12 s: a man rose into the air with the plane; three: he stayed on the sand). Give each action its own beat that "
+                "continues, with seconds enough for two clips of 4 s or more.")
         shot = shot if carried else set()   # a carried clip starts on the shot the last one ended on
         for beat in beats:
             cut, shot = bool(shot and framing(beat.text) - shot), framing(beat.text) or shot
