@@ -123,7 +123,10 @@ def without_inline_voice_enum(tool: Tool) -> Tool:
     if not isinstance(voice, dict) or "enum" not in voice:
         return tool
     voice.pop("enum", None)
-    voice["description"] = "Voice ID for speech synthesis. Call voices_list to discover available voice IDs and previews."
+    # Hosts mostly took the first voice listed for every speaker.
+    voice["description"] = (
+        "Voice ID for speech synthesis. Call voices_list to discover available voice IDs and previews. Pick the voice that best "
+        "matches the person or character who speaks. Do not take the first voice listed as a default.")
     compact = tool.model_copy(update={"parameters": parameters})
     try:
         ref = weakref.ref(tool, lambda r, key=tool_id: _evict_compact_voice_tool(r, key))
@@ -151,7 +154,9 @@ def with_curated_voices(tool: Tool, context: MiddlewareContext[Any] | CallToolRe
     style = parameters["properties"]["style"]
     voice = style["properties"]["voice_name"]
     voice["enum"] = [name for name in voice["enum"] if name.startswith("cv-")]
-    voice["description"] = "Choose a curated voice ID from the listed cv- presets."
+    voice["description"] = (
+        "Choose a curated voice ID from the listed cv- presets: the one that best matches who speaks "
+        "(voices_list gives each voice's name and a preview). Do not take the first voice listed as a default.")
     if voice["enum"]:
         voice["example"] = voice["enum"][0]
         if "example" in style:
