@@ -664,8 +664,8 @@ def register_custom_tools(mcp: FastMCP) -> None:
         description=(
             "Joins finished clips, in order, into one film and lays a narration and music over it, then saves the "
             "film as a new video project on the connected account. The last step of a film made clip by clip. "
-            "Each clip keeps its own sound; each narration line starts at its own time, and the music starts with "
-            "the film and fades out at its end. The clips are fitted to the first clip's size and frame rate. "
+            "Each narration line starts at its own time; the music starts with the film, sits under the narrator and "
+            "fades out at the end; the clips' own sound is lowered under both, and the film is set to one loudness. The clips are fitted to the first clip's size and frame rate. "
             "Returns the new project id for wait_for_video_project. Does not generate media or spend credits."
         ),
         app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
@@ -680,22 +680,27 @@ def register_custom_tools(mcp: FastMCP) -> None:
         ))],
         narration: Annotated[list[FilmLine], Field(max_length=20, description="The narrator's lines, each a completed audio project and when it starts.")] = [],
         music_id: Annotated[str | None, Field(description="ID of a completed audio project: the music under the whole film.")] = None,
-        music_volume: Annotated[float, Field(gt=0, le=1, description="Level of the music; 1 is as it is.")] = 0.25,
+        music_volume: Annotated[float, Field(gt=0, le=4, description=(
+            "Only when the user asks for louder or quieter music: 2 is twice the level the tool sets under the voice, 0.5 half of it. "
+            "When the music is the film's only sound, it can only be quieter."
+        ))] = 1,
+        clips_talk: Annotated[bool, Field(description=(
+            "True when people speak in the clips and there is no narrator: the clips' sound stays as it is and the music goes "
+            "under it. Otherwise the clips' sound goes under the music and the narrator."
+        ))] = False,
     ) -> dict[str, Any]:
         if any(line.clip > len(ids) for line in narration):
             raise ToolError(f"A narration line names a clip after the last one; there are {len(ids)}.")
 
         def edit(sources: list[Path], out: Path) -> Path:
             film, sounds = media_tools.join(sources[:len(ids)], out.with_name("joined.mp4")), sources[len(ids):]
-            if sounds:   # one sound track for the film: each line at its time, the music under them, faded out at the end
+            if sounds:   # one sound track for the film: each line at its time, the music and the clips' sound under them
                 lengths, total = [media_tools.probe(clip)["seconds"] for clip in sources[:len(ids)]], media_tools.probe(film)["seconds"]
                 # from the clips as they came out: a clip a little shorter or longer than planned does not move the later lines off their pictures
-                tracks = [{"file": file, "at": sum(lengths[:line.clip - 1]) + line.at} for file, line in zip(sounds, narration)]
-                if any(track["at"] >= total for track in tracks):
+                lines = [(file, sum(lengths[:line.clip - 1]) + line.at) for file, line in zip(sounds, narration)]
+                if any(at >= total for _, at in lines):
                     raise ValueError(f"A narration line starts after the film ends; the film is {total:.1f} s long.")
-                tracks += [{"file": sounds[-1], "volume": music_volume, "fade_out": 1.0}] if music_id else []
-                bed = media_tools.mix_audio(tracks, out.with_name("bed.m4a"), total)
-                film = media_tools.add_sound(film, bed, out.with_name("sound.mp4"))
+                film = media_tools.film_sound(film, lines, sounds[-1] if music_id else None, out.with_name("sound.mp4"), music_volume, clips_talk)
             return film.replace(out)
         sounds = [*(line.id for line in narration), *([music_id] if music_id else [])]
         return await _edit_video(ids, None, edit, [("audio", one) for one in sounds], name="Film")

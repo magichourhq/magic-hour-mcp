@@ -6,6 +6,7 @@ ffmpeg comes from the PATH, else from the imageio-ffmpeg package (a server with 
 from __future__ import annotations
 
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -235,6 +236,66 @@ def add_sound(video: Path, sound: Path, out: Path, keep_own: bool = True, volume
     # alimiter: sounds summed, or one raised by `volume`, would clip. -shortest: both sounds are endless, so the picture sets the length
     _ffmpeg(["-i", str(video), "-i", str(sound), "-filter_complex", f"{new},alimiter=limit=0.89:level=0[a]", "-map", "0:v:0", "-map", "[a]",
              *picture, "-c:a", "aac", "-b:a", "192k", "-shortest", str(out)])
+    return out
+
+
+# A film's sound, in layers: 1 the narrator, 2 the music, 3 the clips' own sound. A layer is lowered only under a higher one.
+# The levels are the interns', set by ear over their test films and measured (ENG-7084, their #241).
+MUSIC_UNDER_SPEECH_DB = 9    # music under the narrator (18, then 12, left too little music)
+EFFECTS_UNDER_DB = 10        # the clips' own sound under narration or music
+TARGET_LUFS = -16.0          # the whole film: social video
+DUCK_RAMP = 0.3              # seconds to go down or up
+DUCK_BRIDGE = 1.0            # a gap shorter than this between two lines stays lowered (no pumping)
+
+
+
+
+def loudness(file: Path, seconds: float | None = None) -> float | None:
+    """Integrated loudness in LUFS of the file, or of its first `seconds`; None when nothing is heard."""
+    cut = ["-t", f"{seconds:.3f}"] if seconds else []
+    found = re.findall(r"I:\s+(-?\d+\.?\d*) LUFS", _ffmpeg([*cut, "-i", str(file), "-af", "ebur128", "-vn", "-f", "null", "-"], capture=True))
+    return float(found[-1]) if found and float(found[-1]) > -69 else None
+
+
+def film_sound(film: Path, lines: list[tuple[Path, float]], music: Path | None, out: Path, music_volume: float = 1.0,
+               clips_talk: bool = False) -> Path:
+    """A film's sound track mixed from its layers and set to TARGET_LUFS. lines: the narrator's lines, each a file and the second
+    it starts. The music is set MUSIC_UNDER_SPEECH_DB under the measured voice and fades out; the film's own sound goes
+    EFFECTS_UNDER_DB down while a line plays, and all through when there is music too. clips_talk: people speak in the clips; with
+    no narrator they lead, and the music goes under them. music_volume: times the level set this way."""
+    info = probe(film)
+    seconds, work = info["seconds"], out.parent
+    fit = f"aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,apad=whole_dur={seconds:.3f},atrim=0:{seconds:.3f}"
+    inputs, chain, spans, under, voice = ["-i", str(film)], [], [], "0", None
+    if lines:
+        speech = mix_audio([{"file": file, "at": at} for file, at in lines], work / "speech.wav", seconds)
+        for start, end in sorted((at, at + probe(file)["seconds"]) for file, at in lines):   # merged: a short gap stays lowered
+            spans = [*spans[:-1], (spans[-1][0], max(spans[-1][1], end))] if spans and start - spans[-1][1] < DUCK_BRIDGE else [*spans, (start, end)]
+        under = "max(" * (len(spans) - 1) + ",".join(   # 1 while a line plays, 0 elsewhere, a linear ramp at each edge
+            f"clip(min((t-{a - DUCK_RAMP:.3f})/{DUCK_RAMP},({b + DUCK_RAMP:.3f}-t)/{DUCK_RAMP}),0,1)" + (")" if n else "") for n, (a, b) in enumerate(spans))
+        inputs += ["-i", str(speech)]
+        chain.append(f"[1:a]{fit}[l0]")
+    if music:
+        leads = clips_talk and info["audio"] and not lines   # people speak in the clips and no narrator: they are not lowered
+        voice, track = loudness(speech) if lines else loudness(film) if leads else None, loudness(music, seconds)   # of the part that is used
+        # a steady bed under the voice, however loud either file came out
+        level = music_volume * (10 ** ((voice - MUSIC_UNDER_SPEECH_DB - track) / 20) if voice is not None and track is not None else 1.0)
+        inputs += ["-i", str(music)]
+        chain.append(f"[{len(chain) + 1}:a]{fit},volume={level:.4f},afade=t=in:d=1,afade=t=out:st={max(0, seconds - 2):.2f}:d=2[l{len(chain)}]")
+    if info["audio"]:
+        depth = 1 - 10 ** (-EFFECTS_UNDER_DB / 20)
+        chain.append(f"[0:a]{fit},volume='1-{depth:.4f}*({under if not music else '0' if leads else '1'})':eval=frame[l{len(chain)}]")
+    mix = work / "mix.wav"
+    _ffmpeg([*inputs, "-filter_complex", ";".join(chain) + ";" + "".join(f"[l{i}]" for i in range(len(chain)))
+             + f"amix=inputs={len(chain)}:normalize=0[a]", "-map", "[a]", "-vn", "-c:a", "pcm_f32le", "-t", f"{seconds:.3f}", str(mix)])   # float: a sum over full level is not cut flat before the limiter
+    before = loudness(mix)
+    gain = 0 if before is None else TARGET_LUFS - before
+    if music and not lines and loudness(film) is None:   # the music alone (joined clips get a silent track): the set loudness would undo
+        # a quieter music_volume. Never louder: a song past the set loudness is squashed
+        gain += min(0.0, 20 * math.log10(music_volume))
+    _ffmpeg(["-i", str(film), "-i", str(mix), "-map", "0:v:0", "-map", "1:a", "-c:v", "copy",
+             "-af", f"volume={gain:.2f}dB,alimiter=limit=0.89:level=0", "-c:a", "aac", "-b:a", "192k",
+             "-t", f"{seconds:.3f}", str(out)])
     return out
 
 
