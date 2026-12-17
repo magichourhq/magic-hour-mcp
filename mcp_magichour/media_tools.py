@@ -291,8 +291,8 @@ def film_sound(film: Path, lines: list[tuple[Path, float]], music: Path | None, 
              + f"amix=inputs={len(chain)}:normalize=0[a]", "-map", "[a]", "-vn", "-c:a", "pcm_f32le", "-t", f"{seconds:.3f}", str(mix)])   # float: a sum over full level is not cut flat before the limiter
     before = loudness(mix)
     gain = 0 if before is None else TARGET_LUFS - before
-    if music and voice is None:   # the music leads: the set loudness would undo a quieter or louder music_volume
-        gain += 20 * math.log10(music_volume)
+    if music and voice is None:   # the music leads: the set loudness would undo a quieter music_volume. Never louder: a song past it is squashed
+        gain += min(0.0, 20 * math.log10(music_volume))
     _ffmpeg(["-i", str(film), "-i", str(mix), "-map", "0:v:0", "-map", "1:a", "-c:v", "copy",
              "-af", f"volume={gain:.2f}dB,alimiter=limit=0.89:level=0", "-c:a", "aac", "-b:a", "192k",
              "-t", f"{seconds:.3f}", str(out)])

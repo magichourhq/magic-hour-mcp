@@ -681,7 +681,8 @@ def register_custom_tools(mcp: FastMCP) -> None:
         narration: Annotated[list[FilmLine], Field(max_length=20, description="The narrator's lines, each a completed audio project and when it starts.")] = [],
         music_id: Annotated[str | None, Field(description="ID of a completed audio project: the music under the whole film.")] = None,
         music_volume: Annotated[float, Field(gt=0, le=4, description=(
-            "Only when the user asks for louder or quieter music: 2 is twice the level the tool sets under the voice, 0.5 half of it."
+            "Only when the user asks for louder or quieter music: 2 is twice the level the tool sets under the voice, 0.5 half of it. "
+            "With no narrator and no talk in the clips the music is the film's sound: then it can only be quieter."
         ))] = 1,
     ) -> dict[str, Any]:
         if any(line.clip > len(ids) for line in narration):
