@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 CLIP_MAX_SECONDS = 15   # one generation holds a look this long; a longer scene is cut and continued from its last frame
 CLIP_MIN_SECONDS = 4    # shorter, and several video models refuse the length
 PROMPT_MAX = 2500       # the shortest prompt limit among the video models
-SPEECH_PER_SECOND = 20  # letters; a narrator says about 15
+SPEECH_PER_SECOND = 15  # letters a narrator says
 
 
 class FilmSubject(BaseModel, extra="forbid"):
@@ -23,7 +23,7 @@ class FilmBeat(BaseModel, extra="forbid"):
     subjects: list[str] = Field(default=[], description="Names of the subjects seen in this beat.")
     continues: bool = Field(False, description="True when it carries on from the beat before: same place, same people, no cut.")
     says: str | None = Field(None, max_length=400, description=(
-        "A narrator's line, if any. The lines are spoken one after another from the start of the film, not timed to their beats."))
+        "A narrator's line, if any. It starts when this beat starts; keep it short enough to end before the next line."))
 
 
 class FilmStory(BaseModel, extra="forbid"):
@@ -85,19 +85,24 @@ def plan(story: FilmStory) -> dict[str, Any]:
             problems.append(f"Clip {n + 1} (from beat {group[0] + 1}) is {seconds} s; a clip is at least {CLIP_MIN_SECONDS} s. Lengthen it, or shorten the beats before it so it joins them.")
         if len(prompt) > PROMPT_MAX:
             problems.append(f"Clip {n + 1}'s prompt is {len(prompt)} characters; the most is {PROMPT_MAX}. Shorten look, the subjects' looks or the beats' text.")
-    total, sound = sum(clip["seconds"] for clip in clips), []
-    script = " ".join(beat.says for beat in story.beats if beat.says)
-    if len(script) > total * SPEECH_PER_SECOND:
-        problems.append(f"The narration takes about {len(script) // 15} s to say and the film is {total} s; it would be cut off. Shorten the lines.")
+    total, sound, starts = sum(clip["seconds"] for clip in clips), [], [sum(b.seconds for b in story.beats[:n]) for n in range(len(story.beats))]
+    lines = [(n + 1, starts[n], beat.says) for n, beat in enumerate(story.beats) if beat.says]   # each line starts with its beat
+    for (n, at, says), (_, until, _) in zip(lines, [*lines[1:], (0, total, "")]):
+        if len(says) > (until - at) * SPEECH_PER_SECOND:
+            problems.append(f"Beat {n}'s line takes about {-(-len(says) // SPEECH_PER_SECOND)} s to say and has {until - at} s before the next line or the end. Shorten it.")
+    where = {i: (c + 1, starts[i] - starts[group[0]]) for c, group in enumerate(groups) for i in group}   # beat -> its clip, seconds into it
     if problems:
         return {"ok": False, "problems": problems}
-    if script:
-        sound.append({"for": "narration_id", "tool": "ai_voice_generator_create_audio", "arguments": {
-            "style": {"prompt": script, "voice_name": story.voice or "<a voice_name from voices_list>"}}})
+    for n, at, says in lines:
+        sound.append({"for": f"the line of beat {n}", "tool": "ai_voice_generator_create_audio", "arguments": {
+            "style": {"prompt": says, "voice_name": story.voice or "<one voice_name from voices_list, the same for every line>"}}})
+    last: dict[str, Any] = {"ids": [f"<id of clip {clip['clip']}>" for clip in clips]}
+    if lines:
+        last["narration"] = [{"id": f"<id for the line of beat {n}>", "clip": where[n - 1][0], "at": where[n - 1][1]} for n, _, _ in lines]
     if story.music:
         sound.append({"for": "music_id", "tool": "generate_music", "arguments": {
             "duration": min(300, max(15, total)), "style": {"prompt": story.music, "instrumental": True}}})
-    last = {"ids": [f"<id of clip {clip['clip']}>" for clip in clips], **{step["for"]: f"<id from {step['tool']}>" for step in sound}}
+        last["music_id"] = "<id from generate_music>"
     return {
         "ok": True, "seconds": total, "clips": clips, "sound": sound,
         "assemble": {"tool": "assemble_film", "arguments": last} if len(clips) > 1 or sound else None,

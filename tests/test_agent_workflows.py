@@ -194,7 +194,7 @@ class AgentWorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([clip["beats"] for clip in plan["clips"]], [[1, 2], [3], [4]])   # 15 s a clip: beat 3 starts a new one
         self.assertEqual([[step["tool"] for step in clip["steps"]] for clip in plan["clips"]], [
             ["create_video_from_text"], ["get_last_frame", "create_video_from_image"], ["create_video_from_text"]])
-        self.assertEqual(list(plan["assemble"]["arguments"]), ["ids", "narration_id", "music_id"])
+        self.assertEqual(plan["assemble"]["arguments"]["narration"], [{"id": "<id for the line of beat 1>", "clip": 1, "at": 0}])
         self.upload_host, self.jobs["job-1"] = "videos.magichour.ai", {"path": "/v1/text-to-video", "payload": {}, "polls": 1}
         film = data(await self.caller.call_tool("assemble_film", {"ids": ["job-1"], "music_id": "job-1"}))   # one clip with music is a film too
         self.assertAlmostEqual(self.jobs[film["id"]]["payload"]["end_seconds"], 1.0, delta=0.1)
