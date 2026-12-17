@@ -248,7 +248,6 @@ DUCK_RAMP = 0.3              # seconds to go down or up
 DUCK_BRIDGE = 1.0            # a gap shorter than this between two lines stays lowered (no pumping)
 
 
-OWN_VOICE_LUFS = -35.0       # clips louder than this may hold talk: with no narrator they lead and the music goes under them (my guess, not measured)
 
 
 def loudness(file: Path, seconds: float | None = None) -> float | None:
@@ -258,11 +257,12 @@ def loudness(file: Path, seconds: float | None = None) -> float | None:
     return float(found[-1]) if found and float(found[-1]) > -69 else None
 
 
-def film_sound(film: Path, lines: list[tuple[Path, float]], music: Path | None, out: Path, music_volume: float = 1.0) -> Path:
+def film_sound(film: Path, lines: list[tuple[Path, float]], music: Path | None, out: Path, music_volume: float = 1.0,
+               clips_talk: bool = False) -> Path:
     """A film's sound track mixed from its layers and set to TARGET_LUFS. lines: the narrator's lines, each a file and the second
     it starts. The music is set MUSIC_UNDER_SPEECH_DB under the measured voice and fades out; the film's own sound goes
-    EFFECTS_UNDER_DB down while a line plays, and all through when there is music too. With no narrator, clips loud enough to hold
-    talk (OWN_VOICE_LUFS) lead: the music goes under them. music_volume: times the level set this way."""
+    EFFECTS_UNDER_DB down while a line plays, and all through when there is music too. clips_talk: people speak in the clips; with
+    no narrator they lead, and the music goes under them. music_volume: times the level set this way."""
     info = probe(film)
     seconds, work = info["seconds"], out.parent
     fit = f"aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,apad=whole_dur={seconds:.3f},atrim=0:{seconds:.3f}"
@@ -276,11 +276,10 @@ def film_sound(film: Path, lines: list[tuple[Path, float]], music: Path | None, 
         inputs += ["-i", str(speech)]
         chain.append(f"[1:a]{fit}[l0]")
     if music:
-        own = loudness(film) if info["audio"] and not lines else None
-        leads = own is not None and own > OWN_VOICE_LUFS   # no narrator, and the clips may hold talk: they are not lowered
-        voice, track = loudness(speech) if lines else own if leads else None, loudness(music, seconds)   # of the part that is used
+        leads = clips_talk and info["audio"] and not lines   # people speak in the clips and no narrator: they are not lowered
+        voice, track = loudness(speech) if lines else loudness(film) if leads else None, loudness(music, seconds)   # of the part that is used
         # a steady bed under the voice, however loud either file came out
-        level = music_volume * 10 ** ((voice - MUSIC_UNDER_SPEECH_DB - track) / 20) if voice is not None and track is not None else 1.0
+        level = music_volume * (10 ** ((voice - MUSIC_UNDER_SPEECH_DB - track) / 20) if voice is not None and track is not None else 1.0)
         inputs += ["-i", str(music)]
         chain.append(f"[{len(chain) + 1}:a]{fit},volume={level:.4f},afade=t=in:d=1,afade=t=out:st={max(0, seconds - 2):.2f}:d=2[l{len(chain)}]")
     if info["audio"]:
@@ -291,7 +290,8 @@ def film_sound(film: Path, lines: list[tuple[Path, float]], music: Path | None, 
              + f"amix=inputs={len(chain)}:normalize=0[a]", "-map", "[a]", "-vn", "-c:a", "pcm_f32le", "-t", f"{seconds:.3f}", str(mix)])   # float: a sum over full level is not cut flat before the limiter
     before = loudness(mix)
     gain = 0 if before is None else TARGET_LUFS - before
-    if music and voice is None:   # the music leads: the set loudness would undo a quieter music_volume. Never louder: a song past it is squashed
+    if music and not lines and loudness(film) is None:   # the music alone (joined clips get a silent track): the set loudness would undo
+        # a quieter music_volume. Never louder: a song past the set loudness is squashed
         gain += min(0.0, 20 * math.log10(music_volume))
     _ffmpeg(["-i", str(film), "-i", str(mix), "-map", "0:v:0", "-map", "1:a", "-c:v", "copy",
              "-af", f"volume={gain:.2f}dB,alimiter=limit=0.89:level=0", "-c:a", "aac", "-b:a", "192k",

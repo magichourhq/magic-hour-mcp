@@ -682,8 +682,12 @@ def register_custom_tools(mcp: FastMCP) -> None:
         music_id: Annotated[str | None, Field(description="ID of a completed audio project: the music under the whole film.")] = None,
         music_volume: Annotated[float, Field(gt=0, le=4, description=(
             "Only when the user asks for louder or quieter music: 2 is twice the level the tool sets under the voice, 0.5 half of it. "
-            "With no narrator and no talk in the clips the music is the film's sound: then it can only be quieter."
+            "When the music is the film's only sound, it can only be quieter."
         ))] = 1,
+        clips_talk: Annotated[bool, Field(description=(
+            "True when people speak in the clips and there is no narrator: the clips' sound stays as it is and the music goes "
+            "under it. Otherwise the clips' sound goes under the music and the narrator."
+        ))] = False,
     ) -> dict[str, Any]:
         if any(line.clip > len(ids) for line in narration):
             raise ToolError(f"A narration line names a clip after the last one; there are {len(ids)}.")
@@ -696,7 +700,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
                 lines = [(file, sum(lengths[:line.clip - 1]) + line.at) for file, line in zip(sounds, narration)]
                 if any(at >= total for _, at in lines):
                     raise ValueError(f"A narration line starts after the film ends; the film is {total:.1f} s long.")
-                film = media_tools.film_sound(film, lines, sounds[-1] if music_id else None, out.with_name("sound.mp4"), music_volume)
+                film = media_tools.film_sound(film, lines, sounds[-1] if music_id else None, out.with_name("sound.mp4"), music_volume, clips_talk)
             return film.replace(out)
         sounds = [*(line.id for line in narration), *([music_id] if music_id else [])]
         return await _edit_video(ids, None, edit, [("audio", one) for one in sounds], name="Film")
