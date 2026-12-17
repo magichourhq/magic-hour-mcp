@@ -102,6 +102,37 @@ def is_openai_request(context: MiddlewareContext[Any] | CallToolRequestParams) -
 _CURATED_VOICE_TOOLS: dict[int, tuple[weakref.ref[Tool], dict[str, Any], Tool]] = {}
 
 
+_COMPACT_VOICE_TOOLS: dict[int, tuple[weakref.ref[Tool], dict[str, Any], Tool]] = {}
+
+
+def _evict_compact_voice_tool(ref: weakref.ref[Tool], tool_id: int) -> None:
+    cached = _COMPACT_VOICE_TOOLS.get(tool_id)
+    if cached is not None and cached[0] is ref:
+        _COMPACT_VOICE_TOOLS.pop(tool_id, None)
+
+
+def without_inline_voice_enum(tool: Tool) -> Tool:
+    if tool.name != "ai_voice_generator_create_audio":
+        return tool
+    tool_id = id(tool)
+    cached = _COMPACT_VOICE_TOOLS.get(tool_id)
+    if cached is not None and cached[0]() is tool and cached[1] is tool.parameters:
+        return cached[2]
+    parameters = deepcopy(tool.parameters)
+    voice = parameters.get("properties", {}).get("style", {}).get("properties", {}).get("voice_name")
+    if not isinstance(voice, dict) or "enum" not in voice:
+        return tool
+    voice.pop("enum", None)
+    voice["description"] = "Voice ID for speech synthesis. Call voices_list to discover available voice IDs and previews."
+    compact = tool.model_copy(update={"parameters": parameters})
+    try:
+        ref = weakref.ref(tool, lambda r, key=tool_id: _evict_compact_voice_tool(r, key))
+    except TypeError:
+        return compact
+    _COMPACT_VOICE_TOOLS[tool_id] = (ref, tool.parameters, compact)
+    return compact
+
+
 def _evict_curated_voice_tool(ref: weakref.ref[Tool], tool_id: int) -> None:
     cached = _CURATED_VOICE_TOOLS.get(tool_id)
     if cached is not None and cached[0] is ref:

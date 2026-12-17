@@ -8,6 +8,7 @@ import os
 from collections.abc import Mapping
 from typing import Literal
 
+import mcp.types as mt
 from fastmcp import FastMCP
 from posthog import Posthog
 from posthog.mcp import (
@@ -186,6 +187,19 @@ class Analytics:
                     logger=logger.info,
                 ),
             )
+            handler = server._mcp_server.request_handlers[mt.ListToolsRequest]
+
+            async def handle(request: mt.ListToolsRequest | None) -> mt.ServerResult:
+                response = await handler(request)
+                result = getattr(response, "root", response)
+                if isinstance(result, mt.ListToolsResult):
+                    for tool in result.tools:
+                        if tool.name == "send_feedback" and not tool.title:
+                            tool.title = "Send feedback"
+                return response
+
+            # PostHog injects send_feedback after FastMCP's own metadata transforms.
+            server._mcp_server.request_handlers[mt.ListToolsRequest] = handle
 
     async def capture_mcp(
         self, event: AnalyticsEvent, properties: Mapping[str, object] | None = None, *, distinct_id: str
