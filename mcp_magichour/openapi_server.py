@@ -74,6 +74,7 @@ from .project_result_app import (
     read_mcp_app_html,
 )
 from .tool_logging import ToolCallLoggingMiddleware
+from .film_plan import register_film_plan
 from .workflow_guidance import register_workflow_guidance
 
 DEFAULT_API_BASE_URL = "https://api.magichour.ai"
@@ -316,6 +317,7 @@ def create_mcp() -> FastMCP:
 
 def register_custom_tools(mcp: FastMCP) -> None:
     register_workflow_guidance(mcp)
+    register_film_plan(mcp)
 
     @mcp.tool(
         name="upload_chatgpt_image",
@@ -661,7 +663,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         ),
     )
     async def assemble_film(
-        ids: Annotated[list[Annotated[str, Field(min_length=1)]], Field(min_length=2, max_length=10, description=(
+        ids: Annotated[list[Annotated[str, Field(min_length=1)]], Field(min_length=1, max_length=10, description=(
             "IDs of completed video projects on the connected account, in playing order."
         ))],
         narration_id: Annotated[str | None, Field(description="ID of a completed audio project: the voice over the whole film.")] = None,

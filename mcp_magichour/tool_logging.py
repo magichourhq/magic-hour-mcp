@@ -18,6 +18,7 @@ _SECRET_KEYS = {
     "filename",
     "password",
     "prompt",
+    "look", "looks", "says", "music",   # a film story's words
     "secret",
     "text",
     "token",
