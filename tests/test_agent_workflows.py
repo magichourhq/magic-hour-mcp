@@ -186,6 +186,19 @@ class AgentWorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(("GET", "https://api.example.test/v1/image-projects/job-1"), self.requests)   # the picture is read as an image project
         self.assertEqual(self.jobs[marked["id"]]["path"], "/v1/video-import")
 
+    async def test_film_plan_groups_beats_into_clips_and_names_the_calls(self):
+        beat = {"text": "Dev sits down.", "seconds": 7}
+        plan = data(await self.caller.call_tool("plan_film", {"story": {"look": "A barber shop.", "music": "soul", "beats": [
+            {**beat, "says": "Every Saturday."}, {**beat, "continues": True}, {**beat, "continues": True}, beat,
+        ]}}))
+        self.assertEqual([clip["beats"] for clip in plan["clips"]], [[1, 2], [3], [4]])   # 15 s a clip: beat 3 starts a new one
+        self.assertEqual([[step["tool"] for step in clip["steps"]] for clip in plan["clips"]], [
+            ["create_video_from_text"], ["get_last_frame", "create_video_from_image"], ["create_video_from_text"]])
+        self.assertEqual(list(plan["assemble"]["arguments"]), ["ids", "narration_id", "music_id"])
+        self.upload_host, self.jobs["job-1"] = "videos.magichour.ai", {"path": "/v1/text-to-video", "payload": {}, "polls": 1}
+        film = data(await self.caller.call_tool("assemble_film", {"ids": ["job-1"], "music_id": "job-1"}))   # one clip with music is a film too
+        self.assertAlmostEqual(self.jobs[film["id"]]["payload"]["end_seconds"], 1.0, delta=0.1)
+
     async def test_video_create_result_opens_pending_card(self):
         result = await self.caller.call_tool("create_video_from_text", {
             "end_seconds": 5, "style": {"prompt": "A blue bottle on a white table"},
