@@ -7,6 +7,9 @@ from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
 CLIP_MAX_SECONDS = 15   # one generation holds a look this long; a longer scene is cut and continued from its last frame
+CLIP_MIN_SECONDS = 4    # shorter, and several video models refuse the length
+PROMPT_MAX = 2500       # the shortest prompt limit among the video models
+SPEECH_PER_SECOND = 20  # letters; a narrator says about 15
 
 
 class FilmSubject(BaseModel, extra="forbid"):
@@ -19,7 +22,8 @@ class FilmBeat(BaseModel, extra="forbid"):
     seconds: int = Field(ge=1, le=CLIP_MAX_SECONDS, description="How long it lasts.")
     subjects: list[str] = Field(default=[], description="Names of the subjects seen in this beat.")
     continues: bool = Field(False, description="True when it carries on from the beat before: same place, same people, no cut.")
-    says: str | None = Field(None, max_length=600, description="The narrator's line over this beat, if any.")
+    says: str | None = Field(None, max_length=400, description=(
+        "A narrator's line, if any. The lines are spoken one after another from the start of the film, not timed to their beats."))
 
 
 class FilmStory(BaseModel, extra="forbid"):
@@ -27,6 +31,7 @@ class FilmStory(BaseModel, extra="forbid"):
     look: str = Field(min_length=1, max_length=400, description="Style, light and setting shared by the whole film.")
     subjects: list[FilmSubject] = Field(default=[], max_length=6)
     beats: list[FilmBeat] = Field(min_length=1, max_length=20, description="The story, in order.")
+    voice: str | None = Field(None, description="The narrator: a voice_name from voices_list. Omit to choose one when the plan comes back.")
     music: str | None = Field(None, max_length=300, description="The music under the film: genre, mood, instruments. Omit for none.")
 
 
@@ -50,7 +55,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
     groups, clips = split(story.beats), []
     if len(groups) > 10:   # what assemble_film joins
         problems.append(f"The story makes {len(groups)} clips; the most is 10. Use fewer beats, or let more of them continue.")
-    if problems:
+    if unknown:   # the prompts need every subject's looks
         return {"ok": False, "problems": problems}
     for n, group in enumerate(groups):
         beats, at, shots = [story.beats[i] for i in group], 0, []
@@ -76,10 +81,19 @@ def plan(story: FilmStory) -> dict[str, Any]:
             steps = [{"tool": "create_video_from_text", "arguments": {
                 "end_seconds": seconds, "aspect_ratio": story.aspect_ratio, "style": {"prompt": prompt}}}]
         clips.append({"clip": n + 1, "beats": [i + 1 for i in group], "seconds": seconds, "steps": steps})
+        if seconds < CLIP_MIN_SECONDS:
+            problems.append(f"Clip {n + 1} (from beat {group[0] + 1}) is {seconds} s; a clip is at least {CLIP_MIN_SECONDS} s. Lengthen it, or shorten the beats before it so it joins them.")
+        if len(prompt) > PROMPT_MAX:
+            problems.append(f"Clip {n + 1}'s prompt is {len(prompt)} characters; the most is {PROMPT_MAX}. Shorten look, the subjects' looks or the beats' text.")
     total, sound = sum(clip["seconds"] for clip in clips), []
     script = " ".join(beat.says for beat in story.beats if beat.says)
+    if len(script) > total * SPEECH_PER_SECOND:
+        problems.append(f"The narration takes about {len(script) // 15} s to say and the film is {total} s; it would be cut off. Shorten the lines.")
+    if problems:
+        return {"ok": False, "problems": problems}
     if script:
-        sound.append({"for": "narration_id", "tool": "ai_voice_generator_create_audio", "arguments": {"style": {"prompt": script}}})
+        sound.append({"for": "narration_id", "tool": "ai_voice_generator_create_audio", "arguments": {
+            "style": {"prompt": script, "voice_name": story.voice or "<a voice_name from voices_list>"}}})
     if story.music:
         sound.append({"for": "music_id", "tool": "generate_music", "arguments": {
             "duration": min(300, max(15, total)), "style": {"prompt": story.music, "instrumental": True}}})
