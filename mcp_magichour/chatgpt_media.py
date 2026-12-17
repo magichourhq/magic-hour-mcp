@@ -123,7 +123,10 @@ def without_inline_voice_enum(tool: Tool) -> Tool:
     if not isinstance(voice, dict) or "enum" not in voice:
         return tool
     voice.pop("enum", None)
-    voice["description"] = "Voice ID for speech synthesis. Call voices_list to discover available voice IDs and previews."
+    # Hosts mostly took the first voice listed for every speaker.
+    voice["description"] = (
+        "Voice ID for speech synthesis. Call voices_list to discover available voice IDs and previews. Pick the voice that best "
+        "matches the person or character who speaks: gender, age, accent and style. Do not take the first voice listed as a default.")
     compact = tool.model_copy(update={"parameters": parameters})
     try:
         ref = weakref.ref(tool, lambda r, key=tool_id: _evict_compact_voice_tool(r, key))
