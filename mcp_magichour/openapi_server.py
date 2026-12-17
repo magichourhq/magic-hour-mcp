@@ -656,8 +656,8 @@ def register_custom_tools(mcp: FastMCP) -> None:
         description=(
             "Joins finished clips, in order, into one film and lays a narration and music over it, then saves the "
             "film as a new video project on the connected account. The last step of a film made clip by clip. "
-            "Each clip keeps its own sound; the narration and the music start with the film and are cut, or "
-            "followed by silence, at its end. The clips are fitted to the first clip's size and frame rate. "
+            "Each clip keeps its own sound; each narration line starts at its own time, and the music starts with "
+            "the film and fades out at its end. The clips are fitted to the first clip's size and frame rate. "
             "Returns the new project id for wait_for_video_project. Does not generate media or spend credits."
         ),
         app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
@@ -670,18 +670,20 @@ def register_custom_tools(mcp: FastMCP) -> None:
         ids: Annotated[list[Annotated[str, Field(min_length=1)]], Field(min_length=1, max_length=10, description=(
             "IDs of completed video projects on the connected account, in playing order."
         ))],
-        narration_id: Annotated[str | None, Field(description="ID of a completed audio project: the voice over the whole film.")] = None,
+        narration: Annotated[list[FilmLine], Field(max_length=20, description="The narrator's lines, each a completed audio project and when it starts.")] = [],
         music_id: Annotated[str | None, Field(description="ID of a completed audio project: the music under the whole film.")] = None,
         music_volume: Annotated[float, Field(gt=0, le=1, description="Level of the music; 1 is as it is.")] = 0.25,
     ) -> dict[str, Any]:
-        sounds = [(one, level) for one, level in ((narration_id, 1.0), (music_id, music_volume)) if one]
-
         def edit(sources: list[Path], out: Path) -> Path:
-            film = media_tools.join(sources[:len(ids)], out.with_name("joined.mp4"))
-            for n, (sound, (_, level)) in enumerate(zip(sources[len(ids):], sounds)):
-                film = media_tools.add_sound(film, sound, out.with_name(f"sound{n}.mp4"), True, level)
+            film, sounds = media_tools.join(sources[:len(ids)], out.with_name("joined.mp4")), sources[len(ids):]
+            if sounds:   # one sound track for the film: each line at its time, the music under them, faded out at the end
+                tracks = [{"file": file, "at": line.at} for file, line in zip(sounds, narration)]
+                tracks += [{"file": sounds[-1], "volume": music_volume}] if music_id else []
+                bed = media_tools.mix_audio(tracks, out.with_name("bed.m4a"), media_tools.probe(film)["seconds"], 1.0 if music_id else 0)
+                film = media_tools.add_sound(film, bed, out.with_name("sound.mp4"))
             return film.replace(out)
-        return await _edit_video(ids, None, edit, [("audio", one) for one, _ in sounds], name="Film")
+        sounds = [*(line.id for line in narration), *([music_id] if music_id else [])]
+        return await _edit_video(ids, None, edit, [("audio", one) for one in sounds], name="Film")
 
     @mcp.resource(
         MCP_APP_VIEW_URI,
@@ -1093,6 +1095,11 @@ class VideoText(BaseModel, extra="forbid"):
     size: Literal["small", "normal", "large"] = "normal"
     start_seconds: float = Field(0, ge=0, description="When the text appears.")
     end_seconds: float | None = Field(None, gt=0, description="When the text goes. Omit to keep it to the end.")
+
+
+class FilmLine(BaseModel, extra="forbid"):
+    id: str = Field(min_length=1, description="ID of a completed audio project on the connected account.")
+    at: float = Field(0, ge=0, description="Seconds into the film where the line starts.")
 
 
 VideoProjectId = Annotated[str | None, Field(description="ID of a completed video project on the connected account. Use this or video.")]
