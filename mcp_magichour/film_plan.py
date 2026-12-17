@@ -27,7 +27,7 @@ class FilmBeat(BaseModel, extra="forbid"):
 
 
 class FilmStory(BaseModel, extra="forbid"):
-    aspect_ratio: Literal["16:9", "9:16", "1:1"] = "16:9"
+    aspect_ratio: Literal["16:9", "9:16", "1:1"] = Field(description="The user's choice; else 9:16 for TikTok, Reels or Shorts, 16:9 for YouTube or web, 1:1 for a feed.")
     look: str = Field(min_length=1, max_length=400, description="Style, light and setting shared by the whole film.")
     subjects: list[FilmSubject] = Field(default=[], max_length=6)
     beats: list[FilmBeat] = Field(min_length=1, max_length=20, description="The story, in order.")

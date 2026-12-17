@@ -188,7 +188,7 @@ class AgentWorkflowTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_film_plan_groups_beats_into_clips_and_names_the_calls(self):
         beat = {"text": "Dev sits down.", "seconds": 7}
-        plan = data(await self.caller.call_tool("plan_film", {"story": {"look": "A barber shop.", "music": "soul", "beats": [
+        plan = data(await self.caller.call_tool("plan_film", {"story": {"aspect_ratio": "9:16", "look": "A barber shop.", "music": "soul", "beats": [
             {**beat, "says": "Every Saturday."}, {**beat, "continues": True}, {**beat, "continues": True}, beat,
         ]}}))
         self.assertEqual([clip["beats"] for clip in plan["clips"]], [[1, 2], [3], [4]])   # 15 s a clip: beat 3 starts a new one
