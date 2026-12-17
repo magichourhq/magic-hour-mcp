@@ -674,12 +674,19 @@ def register_custom_tools(mcp: FastMCP) -> None:
         music_id: Annotated[str | None, Field(description="ID of a completed audio project: the music under the whole film.")] = None,
         music_volume: Annotated[float, Field(gt=0, le=1, description="Level of the music; 1 is as it is.")] = 0.25,
     ) -> dict[str, Any]:
+        if any(line.clip > len(ids) for line in narration):
+            raise ToolError(f"A narration line names a clip after the last one; there are {len(ids)}.")
+
         def edit(sources: list[Path], out: Path) -> Path:
             film, sounds = media_tools.join(sources[:len(ids)], out.with_name("joined.mp4")), sources[len(ids):]
             if sounds:   # one sound track for the film: each line at its time, the music under them, faded out at the end
-                tracks = [{"file": file, "at": line.at} for file, line in zip(sounds, narration)]
-                tracks += [{"file": sounds[-1], "volume": music_volume}] if music_id else []
-                bed = media_tools.mix_audio(tracks, out.with_name("bed.m4a"), media_tools.probe(film)["seconds"], 1.0 if music_id else 0)
+                lengths, total = [media_tools.probe(clip)["seconds"] for clip in sources[:len(ids)]], media_tools.probe(film)["seconds"]
+                # from the clips as they came out: a clip a little shorter or longer than planned does not move the later lines off their pictures
+                tracks = [{"file": file, "at": sum(lengths[:line.clip - 1]) + line.at} for file, line in zip(sounds, narration)]
+                if any(track["at"] >= total for track in tracks):
+                    raise ValueError(f"A narration line starts after the film ends; the film is {total:.1f} s long.")
+                tracks += [{"file": sounds[-1], "volume": music_volume, "fade_out": 1.0}] if music_id else []
+                bed = media_tools.mix_audio(tracks, out.with_name("bed.m4a"), total)
                 film = media_tools.add_sound(film, bed, out.with_name("sound.mp4"))
             return film.replace(out)
         sounds = [*(line.id for line in narration), *([music_id] if music_id else [])]
@@ -1099,7 +1106,8 @@ class VideoText(BaseModel, extra="forbid"):
 
 class FilmLine(BaseModel, extra="forbid"):
     id: str = Field(min_length=1, description="ID of a completed audio project on the connected account.")
-    at: float = Field(0, ge=0, description="Seconds into the film where the line starts.")
+    clip: int = Field(1, ge=1, description="The clip the line belongs to, counted from 1.")
+    at: float = Field(0, ge=0, description="Seconds after that clip starts.")
 
 
 VideoProjectId = Annotated[str | None, Field(description="ID of a completed video project on the connected account. Use this or video.")]

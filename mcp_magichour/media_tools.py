@@ -374,19 +374,21 @@ MIX_MAX_SECONDS = 600   # the longest mix (a mix padded to seconds=1e6 wrote a 6
 
 def mix_audio(tracks: list[dict], out: Path, seconds: float | None = None, fade_out: float = 0.0) -> Path:
     """Sound files laid over each other into one sound file (a voice over music, no picture).
-    tracks: [{file, at (seconds into the mix), volume (1 = as it is), fade_in (seconds)}]. seconds: the mix length
+    tracks: [{file, at (seconds into the mix), volume (1 = as it is), fade_in (seconds), fade_out (seconds, at the end of the mix)}]. seconds: the mix length
     (default: to the end of the longest track), at most MIX_MAX_SECONDS. fade_out: seconds of fade at the end of the mix."""
     if (seconds is not None and seconds <= 0) or fade_out < 0:
         raise ValueError("seconds must be more than 0, and fade_out 0 or more")
     inputs, chain = [], []
+    total = seconds or max(float(t.get("at", 0)) + probe(Path(t["file"]))["seconds"] for t in tracks)
     for i, t in enumerate(tracks):
         inputs += ["-i", str(t["file"])]
         steps = [f"aresample=48000,aformat=channel_layouts=stereo,volume={float(t.get('volume', 1)):.3f}"]
         if t.get("fade_in"):
             steps.append(f"afade=t=in:d={float(t['fade_in']):.2f}")
+        if t.get("fade_out"):   # this track alone: music fades under a voice that does not
+            steps.append(f"afade=t=out:st={max(0, total - float(t.get('at', 0)) - float(t['fade_out'])):.2f}:d={float(t['fade_out']):.2f}")
         steps.append(f"adelay={int(float(t.get('at', 0)) * 1000)}:all=1")
         chain.append(f"[{i}:a]{','.join(steps)}[t{i}]")
-    total = seconds or max(float(t.get("at", 0)) + probe(Path(t["file"]))["seconds"] for t in tracks)
     if total > MIX_MAX_SECONDS:
         raise ValueError(f"The mix would be {total:.0f} s long; the most is {MIX_MAX_SECONDS} s.")
     end = f",afade=t=out:st={max(0, total - fade_out):.2f}:d={fade_out:.2f}" if fade_out else ""
