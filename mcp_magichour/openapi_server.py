@@ -44,7 +44,7 @@ from . import media_tools
 from .app_events import app_events
 from .chatgpt_media import (
     CHATGPT_CHECKOUT_TOOLS, ChatGPTFile, ProjectType, add_chatgpt_media_inputs,
-    is_chatgpt_request, is_openai_request, prepare_chatgpt_media, with_curated_voices,
+    is_chatgpt_request, is_openai_request, prepare_chatgpt_media, with_curated_voices, without_inline_voice_enum,
 )
 from .helper_schemas import PROJECT_WAIT_OUTPUT_SCHEMA
 from .openapi_auth import BearerPassthroughAuth, BearerPassthroughMiddleware, current_authorization_header
@@ -177,7 +177,7 @@ class _ChatGPTMediaMiddleware(ToolMiddleware):
     ) -> Sequence[Tool]:
         tools = await call_next(context)
         if not is_openai_request(context):
-            return tools
+            return [without_inline_voice_enum(tool) for tool in tools]
         hidden = CHATGPT_CHECKOUT_TOOLS | {"get_upload_urls"}
         return [with_curated_voices(tool, context) for tool in tools if tool.name not in hidden]
 
@@ -286,6 +286,8 @@ def create_mcp() -> FastMCP:
         route_maps=[
             # Called by the video edit tools; kept out of the tool list for when the spec gains this route.
             RouteMap(pattern=r"^/v1/video-import$", mcp_type=MCPType.EXCLUDE),
+            # Wrapped by create_credit_checkout with credit-shortfall guidance; avoid exposing a duplicate checkout tool.
+            RouteMap(methods=["POST"], pattern=r"^/v1/account/checkout$", mcp_type=MCPType.EXCLUDE),
             *[
                 RouteMap(methods=["POST"], pattern=f"^{re.escape(path)}$", mcp_type=MCPType.TOOL, mcp_tags={"read-operation"})
                 for path in GENERATION_ESTIMATE_PATHS
