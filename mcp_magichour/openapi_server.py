@@ -74,6 +74,7 @@ from .project_result_app import (
     read_mcp_app_html,
 )
 from .tool_logging import ToolCallLoggingMiddleware
+from .tool_profiles import ToolProfileMiddleware
 from .workflow_guidance import register_workflow_guidance
 
 DEFAULT_API_BASE_URL = "https://api.magichour.ai"
@@ -302,6 +303,7 @@ def create_mcp() -> FastMCP:
     mcp.add_middleware(MCPToolOAuthMiddleware())
     mcp.add_middleware(UnsupportedResolutionMiddleware(image_model_resolutions(source_spec)))
     mcp.add_middleware(_ChatGPTMediaMiddleware())
+    mcp.add_middleware(ToolProfileMiddleware())
     install_structured_tool_errors(
         mcp,
         current_tool_replacements(source_spec),
