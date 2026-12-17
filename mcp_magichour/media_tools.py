@@ -238,6 +238,56 @@ def add_sound(video: Path, sound: Path, out: Path, keep_own: bool = True, volume
     return out
 
 
+# A film's sound, in layers: 1 the narrator, 2 the music, 3 the clips' own sound. A layer is lowered only under a higher one.
+# The levels are the interns', set by ear over their test films and measured (ENG-7084, their #241).
+MUSIC_UNDER_SPEECH_DB = 9    # music under the narrator (18, then 12, left too little music)
+EFFECTS_UNDER_DB = 10        # the clips' own sound under narration or music
+TARGET_LUFS = -16.0          # the whole film: social video
+DUCK_RAMP = 0.3              # seconds to go down or up
+DUCK_BRIDGE = 1.0            # a gap shorter than this between two lines stays lowered (no pumping)
+
+
+def loudness(file: Path) -> float | None:
+    """Integrated loudness in LUFS, or None when nothing is heard."""
+    found = re.findall(r"I:\s+(-?\d+\.?\d*) LUFS", _ffmpeg(["-i", str(file), "-af", "ebur128", "-vn", "-f", "null", "-"], capture=True))
+    return float(found[-1]) if found and float(found[-1]) > -69 else None
+
+
+def film_sound(film: Path, lines: list[tuple[Path, float]], music: Path | None, out: Path, music_volume: float | None = None) -> Path:
+    """A film's sound track mixed from its layers and set to TARGET_LUFS. lines: the narrator's lines, each a file and the second
+    it starts. The music is set MUSIC_UNDER_SPEECH_DB under the measured voice (as it is with no narrator; music_volume: this level
+    instead, 1 = as it is) and fades out; the film's own sound goes EFFECTS_UNDER_DB down under the music, or else while a line plays."""
+    info = probe(film)
+    seconds, work = info["seconds"], out.parent
+    fit = f"aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,apad=whole_dur={seconds:.3f},atrim=0:{seconds:.3f}"
+    inputs, chain, spans, under = ["-i", str(film)], [], [], "0"
+    if lines:
+        speech = mix_audio([{"file": file, "at": at} for file, at in lines], work / "speech.wav", seconds)
+        for start, end in sorted((at, at + probe(file)["seconds"]) for file, at in lines):   # merged: a short gap stays lowered
+            spans = [*spans[:-1], (spans[-1][0], max(spans[-1][1], end))] if spans and start - spans[-1][1] < DUCK_BRIDGE else [*spans, (start, end)]
+        under = "max(" * (len(spans) - 1) + ",".join(   # 1 while a line plays, 0 elsewhere, a linear ramp at each edge
+            f"clip(min((t-{a - DUCK_RAMP:.3f})/{DUCK_RAMP},({b + DUCK_RAMP:.3f}-t)/{DUCK_RAMP}),0,1)" + (")" if n else "") for n, (a, b) in enumerate(spans))
+        inputs += ["-i", str(speech)]
+        chain.append(f"[1:a]{fit}[l0]")
+    if music:
+        level, voice, track = music_volume, loudness(speech) if lines else None, loudness(music)
+        if level is None:   # with a narrator: a steady bed under the voice, however loud either file came out
+            level = 10 ** ((voice - MUSIC_UNDER_SPEECH_DB - track) / 20) if voice is not None and track is not None else 1.0
+        inputs += ["-i", str(music)]
+        chain.append(f"[{len(chain) + 1}:a]{fit},volume={level:.4f},afade=t=in:d=1,afade=t=out:st={max(0, seconds - 2):.2f}:d=2[l{len(chain)}]")
+    if info["audio"]:
+        depth = 1 - 10 ** (-EFFECTS_UNDER_DB / 20)
+        chain.append(f"[0:a]{fit},volume='1-{depth:.4f}*({'1' if music else under})':eval=frame[l{len(chain)}]")
+    mix = work / "mix.wav"
+    _ffmpeg([*inputs, "-filter_complex", ";".join(chain) + ";" + "".join(f"[l{i}]" for i in range(len(chain)))
+             + f"amix=inputs={len(chain)}:normalize=0[a]", "-map", "[a]", "-vn", "-t", f"{seconds:.3f}", str(mix)])
+    before = loudness(mix)
+    _ffmpeg(["-i", str(film), "-i", str(mix), "-map", "0:v:0", "-map", "1:a", "-c:v", "copy",
+             "-af", f"volume={0 if before is None else TARGET_LUFS - before:.2f}dB,alimiter=limit=0.89:level=0", "-c:a", "aac", "-b:a", "192k",
+             "-t", f"{seconds:.3f}", str(out)])
+    return out
+
+
 TEXT_PLACES = {"top": 0.15, "middle": 0.5, "bottom": 0.80}     # where the middle of the text is, as a share of the height
 TEXT_SIZES = {"small": 0.032, "normal": 0.052, "large": 0.075}   # letter height, as a share of the short side
 TEXT_FONT = Path(__file__).with_name("fonts") / "ArchivoBlack-Regular.ttf"   # open licence beside it; Latin letters only
