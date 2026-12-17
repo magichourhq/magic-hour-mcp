@@ -66,14 +66,13 @@ def plan(story: FilmStory) -> dict[str, Any]:
         shown = [f"{name}: {looks[name].rstrip('.')}." for name in dict.fromkeys(name for beat in beats for name in beat.subjects)]
         carried = beats[0].continues   # the scene was too long for one clip: this one starts where the last ended
         held = n + 1 < len(groups) and story.beats[groups[n + 1][0]].continues
-        # The sentences are the interns' tested wording: without "first frame" a carried clip redrew the people, and clips made their own music.
+        # The sentences are the interns' tested wording: without "first frame" a carried clip redrew the people.
         prompt = " ".join([
             f"A {seconds}-second {story.aspect_ratio} clip. {story.look}",
             *(["The supplied image is the first frame. Continue from it: the same people, place and light."] if carried else []),
             *shown, *shots,
             *(["End with everyone from the last action still in frame, held still for the last second."] if held else []),
             "Each action happens once, in this order. No repeated shots, no title cards, no captions, no other scenes.",
-            "Sound: only the sounds of the scene itself. No music.",
         ])
         if carried:
             steps = [
