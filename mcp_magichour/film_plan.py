@@ -201,7 +201,8 @@ def plan(story: FilmStory) -> dict[str, Any]:
             "Make the clips in order: run each clip's steps, then wait_for_video_project, and keep its id. A clip that starts "
             "from a last frame needs the clip before it finished. Leave model and resolution out unless the user chose them; "
             "if a chosen model makes no sound and the clips have audio, tell the user the scene sounds will be missing and drop audio. "
-            "Run the sound steps and wait_for_audio_project. Then call assemble, if there is one, with the ids filled in. "
+            "Run the sound steps and wait_for_audio_project. Then call assemble, if there is one, with the ids filled in, and "
+            "clips_talk true if people speak in clips made with sound and there is no narrator. "
             "If there are warnings, fix the story and plan again before making anything, or tell the user what may go wrong."
         ),
     }
