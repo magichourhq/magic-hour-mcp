@@ -174,13 +174,14 @@ API_TOOL_METADATA = {
         "video's motion onto that character. Use it, not swap_face_in_video, to put a person from a "
         "photo into a video when their hair, skin or build differ a lot from the person in the video: "
         "a face swap keeps the video person's hair and skin. The whole person is replaced, so the "
-        "clothes may change to the photo's; tell the user. For one of several people, use point "
-        "selection at that person's position in the first frame, not auto: with auto the model "
-        "chooses the person. One person per call: run it again on the result for a second person. "
-        "Head swap in a video (the user's face and hair, everything else kept): get_first_frame, "
-        "swap_head_in_photo on that frame, then this tool in animate mode with the head-swapped frame "
-        "as the picture: the clothes, room, motion and sound stay. Starts a background job that costs "
-        "credits; returns a project id for wait_for_video_project.",
+        "clothes may change to the photo's; tell the user. For one of several people, use replace mode "
+        "with point selection (wan-animate or minimax-h3 only) at that person's position in the first "
+        "frame of the chosen range, not auto: with auto the model chooses the person. One person per "
+        "call: run it again on the result for a second person. Head swap in a video with one person "
+        "(the user's face and hair, everything else kept): trim_video to the wanted part, "
+        "get_first_frame, swap_head_in_photo on that frame, then this tool in animate mode with the "
+        "head-swapped frame as the picture: the clothes, room, motion and sound stay. Starts a "
+        "background job that costs credits; returns a project id for wait_for_video_project.",
     ),
     ("POST", "/v1/face-swap"): (
         "swap_face_in_video",
@@ -189,8 +190,9 @@ API_TOOL_METADATA = {
         "using detect_faces results. It changes the face only: hair, skin tone and build stay those "
         "of the person in the video. Before you use it, compare the photo with a frame of the video. "
         "If the hair (colour, length, curl) or skin tone differ, the result does not look like the "
-        "photo's person (in testing, dark curly hair onto a blonde woman was not recognisable): use "
-        "the head swap route in replace_character_in_video instead, even when the user says 'face'. "
+        "photo's person (in testing, dark curly hair onto a blonde woman was not recognisable): when "
+        "replace_character_in_video is listed, use it instead, even when the user says 'face' (its "
+        "head swap route for one person, point selection for one of several). "
         "When mapping individual faces, map every face crop of the chosen person: detection lists "
         "one person more than once when the head turns, and an unmapped crop keeps the old face. "
         "Starts a background job that costs credits; returns a project id for wait_for_video_project.",
@@ -282,7 +284,7 @@ API_TOOL_METADATA = {
         "Preserve an explicit model, "
         "resolution or count; if the plan can't use it, explain the limit and offer a supported "
         "option before changing it. Check the chosen model's input limits; never drop references. "
-        "flux-2-klein keeps the input image's shape and ignores aspect_ratio; to change the shape, use "
+        "flux-2-klein and krea-2 keep the input image's shape and ignore aspect_ratio; to change the shape, use "
         "qwen-edit. Words a model draws are often misspelled: read them in the result before showing it.",
     ),
     ("POST", "/v1/ai-headshot-generator"): (
