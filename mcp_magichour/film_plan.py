@@ -17,8 +17,9 @@ FRAMING = re.compile(r"\b(close|medium|wide|two[- ]shot|over[- ]the[- ]shoulder|
 
 
 def framing(text: str) -> set[str]:
-    """The framing a beat's text opens with ("Close two-shot: ...", "Wide shot from behind"); empty if none, or if it keeps the shot ("Same ...")."""
-    head = text.split(":", 1)[0] if ":" in text[:50] else text[:40]
+    """The framing a beat's text opens with ("Close two-shot: ...", "Wide shot from behind, ..."); empty if none, or if it keeps the
+    shot ("Same ..."). Without a colon only a named shot counts: "Close the door" and "eyes wide" are not framing."""
+    head = text.split(":", 1)[0] if ":" in text[:50] else (re.match(r"(?:an? )?(?:extreme )?[\w-]+[ -](?:shot|up|view|angle)\b(?: from behind)?", text, re.I) or [""])[0]
     return set() if re.search(r"\bsame\b", head, re.I) else {m.lower().replace("-", " ") for m in FRAMING.findall(head)}
 
 
@@ -83,7 +84,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
     problems = [f"Beats name subjects that are not listed: {', '.join(unknown)}."] if unknown else []
     if story.beats[0].continues:
         problems.append("Beat 1 cannot continue: nothing comes before it.")
-    groups, clips, warnings = split(story.beats), [], []
+    groups, clips, warnings, shot = split(story.beats), [], [], set()
     if len(groups) > 10:   # what assemble_film joins
         problems.append(f"The story makes {len(groups)} clips; the most is 10. Use fewer beats, or let more of them continue.")
     if unknown:   # the prompts need every subject's looks
@@ -116,22 +117,29 @@ def plan(story: FilmStory) -> dict[str, Any]:
             problems.append(f"Clip {n + 1} (from beat {group[0] + 1}) is {seconds} s; a clip is at least {CLIP_MIN_SECONDS} s. Lengthen it, or shorten the beats before it so it joins them.")
         if len(prompt) > PROMPT_MAX:
             problems.append(f"Clip {n + 1}'s prompt is {len(prompt)} characters; the most is {PROMPT_MAX}. Shorten look, the subjects' looks or the beats' text.")
-        new = sorted({name for beat in beats for name in beat.subjects} - {name for i in groups[n - 1] for name in story.beats[i].subjects}) if carried else []
-        if new and not ENTERS.search(beats[0].text):
+        # who the last frame shows: the subjects of the beat that ends the clip before. A subject is fine if the first beat that shows it says it comes in
+        there = set(story.beats[group[0] - 1].subjects) if carried else None
+        new = sorted(name for name in looks if there is not None and name not in there and any(
+            name in beat.subjects for beat in beats) and not ENTERS.search(next(beat.text for beat in beats if name in beat.subjects)))
+        if new:
             warnings.append(   # a warning, not a refusal: a subject here can be a thing taken from a pocket
-                f"Clip {n + 1} starts from the last frame of clip {n}, but {' and '.join(new)} {'is' if len(new) == 1 else 'are'} not in clip {n}: "
+                f"Clip {n + 1} starts from the last frame of clip {n}, but {' and '.join(new)} {'is' if len(new) == 1 else 'are'} not in beat {group[0]}, where clip {n} ends: "
                 f"the video model gives a person's action to whoever is in that frame (in testing, the wrong person said the line). Add "
-                f"{' and '.join(new)} to the subjects and text of clip {n}'s beats, or say in beat {group[0] + 1} how they come into the "
+                f"{' and '.join(new)} to the subjects and text of beat {group[0]}, or say in the beat that first shows them how they come into the "
                 f"frame (walks in, enters), or set continues to false on beat {group[0] + 1}.")
-        actions = sum(1 + beat.text.count(";") + len(re.findall(r"\bthen\b", beat.text, re.I)) for beat in beats)
+        actions = sum(1 + beat.text.count(";") for beat in beats)   # not "then": a beat says how its one action ends with it
         if actions > 3:
             warnings.append(
                 f"Clip {n + 1} holds about {actions} actions in {seconds} s. After three, the model merges or drops actions (in testing, seven "
-                "in 12 s: a man rose into the air with the plane; three: he stayed on the sand). At most three in a clip; say where each person ends.")
-        cuts = [f for k, beat in enumerate(beats) if (f := framing(beat.text)) and (not k or f != framing(beats[k - 1].text))]
-        if len(cuts) > 1:
+                "in 12 s: a man rose into the air with the plane; three: he stayed on the sand). At most three in a clip: drop or merge actions, or give them more seconds so the scene runs on into a next clip.")
+        shot = shot if carried else set()   # a carried clip starts on the shot the last one ended on
+        for beat in beats:
+            cut, shot = bool(shot and framing(beat.text) - shot), framing(beat.text) or shot
+            if cut:
+                break
+        if cut:
             warnings.append(
-                f"Clip {n + 1} changes the shot inside one generation. The model turns a new shot inside a clip into an unclear move (in testing, "
+                f"Clip {n + 1} changes the shot with no cut ({beat.text[:40]}...). The model turns a new shot inside a clip into an unclear move (in testing, "
                 "close two-shot then wide from behind: a second umbrella came in front of the camera). Set continues to false on the beat "
                 "with the new shot and say again where it is.")
     total, sound, starts = sum(clip["seconds"] for clip in clips), [], [sum(b.seconds for b in story.beats[:n]) for n in range(len(story.beats))]
