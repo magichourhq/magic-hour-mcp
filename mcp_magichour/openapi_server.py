@@ -136,14 +136,14 @@ On tier restrictions, explain the block; never retry unchanged or blindly remove
 
 Choose video from inputs:
 
-- Approved image -> create_video_from_image directly; edit only for a requested visual change or a source problem that prevents the shot.
+- Approved image -> create_video_from_image; edit only for a requested visual change or a source problem that prevents the shot.
 - Still portrait + audio -> create_talking_photo; text alone is not audio.
 - Existing video + replacement audio -> create_lip_sync_video.
 - Choose models from the current schema that fit the inputs, settings and verified account eligibility.
 - Keep explicit aspect_ratio. If omitted: 9:16 TikTok/Reels/Shorts, 16:9 YouTube/web, 1:1 feed/profile.
 - Preserve an explicitly requested model or provider; explain unsupported settings before proposing a change.
 - Include complete spoken sentences.
-- No start image -> Text-to-Video; several scenes or a plan -> plan_film.
+- No start image -> Text-to-Video; if listed, plan_film plans scenes without refs.
 - Reuse references; preserve identity, style, color, lighting and aspect ratio across scenes.
   """.strip()
 VIDEO_ACCEPTED_MESSAGE = "Magic Hour accepted this video request. Rendering has not finished yet."
