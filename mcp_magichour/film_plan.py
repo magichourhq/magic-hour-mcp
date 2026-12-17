@@ -13,14 +13,17 @@ CLIP_MIN_SECONDS = 4    # shorter, and several video models refuse the length
 PROMPT_MAX = 2500       # the shortest prompt limit among the video models
 SPEECH_PER_SECOND = 15  # letters a narrator says
 # The three checks below are the interns', each from a paid run that went wrong (their evidence is in the messages).
-ENTERS = re.compile(r"\b(enters?|entering|walks? (?:in|up|over|into)|arrives?|comes? (?:in|over|into)|joins?|appears?|steps? in)\b", re.I)
+ENTERS = re.compile(r"\b(enters?|entering|walks? (?:in|up|over|into)|arrives?|comes? (?:in|over|into)|joins?|appears?|steps? in(?:to)?|(?:walk|run|step)(?:s|ing)? (?:in|into)|runs? (?:in|up))\b", re.I)
 FRAMING = re.compile(r"\b(close|medium|wide|two[- ]shot|over[- ]the[- ]shoulder|from behind|aerial|overhead|top[- ]down)\b", re.I)
 
 
 def framing(text: str) -> set[str]:
     """The framing a beat's text opens with ("Close two-shot: ...", "Wide shot from behind, ..."); empty if none, or if it keeps the
-    shot ("Same ..."). Without a colon only a named shot counts: "Close the door" and "eyes wide" are not framing."""
-    head = text.split(":", 1)[0] if ":" in text[:50] else (re.match(r"(?:an? )?(?:extreme )?[\w-]+[ -](?:shot|up|view|angle)\b(?: from behind)?", text, re.I) or [""])[0]
+    shot ("Same ..."). Only a head that opens with framing, or a named shot, counts: "Close the door", "eyes wide" and "She steps
+    close to him: ..." are not framing."""
+    head = text.split(":", 1)[0] if ":" in text[:50] else ""
+    if not (FRAMING.match(head) or re.match(r"same\b", head, re.I)):
+        head = (re.match(r"(?:an? )?(?:[\w-]+ ){0,2}(?:[\w-]*shot|close-up|view|angle)\b(?: from behind)?", text, re.I) or [""])[0]
     return set() if re.search(r"\bsame\b", head, re.I) else {m.lower().replace("-", " ") for m in FRAMING.findall(head)}
 
 
@@ -75,22 +78,27 @@ def actions(beat: FilmBeat) -> int:
 def split(beats: list[FilmBeat]) -> list[list[int]]:
     """Beat numbers (from 0) grouped into clips: a beat that continues stays in the clip before it while the clip fits, in
     seconds and in actions (CLIP_MAX_ACTIONS). A clip cut off this way starts from the last frame of the one before."""
-    clips: list[list[int]] = []
     seconds = lambda clip: sum(beats[i].seconds for i in clip)
-    for n, beat in enumerate(beats):
-        if (n and beat.continues and seconds(clips[-1]) + beat.seconds <= CLIP_MAX_SECONDS
-                and sum(actions(beats[i]) for i in clips[-1]) + actions(beat) <= CLIP_MAX_ACTIONS):
-            clips[-1].append(n)
+    count = lambda clip: sum(actions(beats[i]) for i in clip)
+    cut: list[list[int]] = []
+    for n, beat in enumerate(beats):   # no cut on actions before a clip is long enough to make
+        if (n and beat.continues and seconds(cut[-1]) + beat.seconds <= CLIP_MAX_SECONDS
+                and (count(cut[-1]) + actions(beat) <= CLIP_MAX_ACTIONS or seconds(cut[-1]) < CLIP_MIN_SECONDS)):
+            cut[-1].append(n)
         else:
-            clips.append([n])
-    for before, clip in zip(clips, clips[1:]):   # a leftover too short to make takes the last beat of the clip before, when both then fit
-        moved = [before[-1], *clip]
-        if (beats[clip[0]].continues and seconds(clip) < CLIP_MIN_SECONDS <= seconds(before[:-1]) and seconds(moved) <= CLIP_MAX_SECONDS
-                and sum(actions(beats[i]) for i in moved) <= CLIP_MAX_ACTIONS):
-            clip.insert(0, before.pop())
-        elif beats[clip[0]].continues and seconds(clip) < CLIP_MIN_SECONDS and seconds(before + clip) <= CLIP_MAX_SECONDS:
-            before.extend(clip), clip.clear()   # still too short to make: back into one clip, which then gets the warning
-    return [clip for clip in clips if clip]
+            cut.append([n])
+    clips: list[list[int]] = []
+    for clip in cut:   # a leftover too short to make takes the last beat of the clip before, or else goes back into it (with the warning)
+        if clips and beats[clip[0]].continues and seconds(clip) < CLIP_MIN_SECONDS:
+            moved = [clips[-1][-1], *clip]
+            if seconds(clips[-1][:-1]) >= CLIP_MIN_SECONDS <= seconds(moved) <= CLIP_MAX_SECONDS and count(moved) <= CLIP_MAX_ACTIONS:
+                clips[-1].pop()
+                clip = moved
+            elif seconds(clips[-1] + clip) <= CLIP_MAX_SECONDS:
+                clips[-1] += clip
+                continue
+        clips.append(clip)
+    return clips
 
 
 def plan(story: FilmStory) -> dict[str, Any]:
@@ -101,7 +109,8 @@ def plan(story: FilmStory) -> dict[str, Any]:
         problems.append("Beat 1 cannot continue: nothing comes before it.")
     groups, clips, warnings, shot = split(story.beats), [], [], set()
     if len(groups) > 10:   # what assemble_film joins
-        problems.append(f"The story makes {len(groups)} clips; the most is 10. Use fewer beats, or let more of them continue.")
+        problems.append(f"The story makes {len(groups)} clips; the most is 10. Use fewer beats, let more of them continue, or "
+                        "put fewer actions in a scene: a clip holds three.")
     if unknown:   # the prompts need every subject's looks
         return {"ok": False, "problems": problems}
     for n, group in enumerate(groups):
