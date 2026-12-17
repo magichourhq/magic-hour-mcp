@@ -25,10 +25,14 @@ class FilmBeat(BaseModel, extra="forbid"):
         "its move and its end: where each person and thing is at the start and at the end (a closed umbrella in her hand, "
         "then open over both heads). A new framing or camera angle, a fourth action, or an action that does not depend on "
         "the one before is a new beat. A change the film must show (a pour that fills a glass, a stage of a build) is one "
-        "beat for each stage. Keep every detail the user gave, word for word. No colour codes: name the colour."))
+        "beat for each stage. A beat that does not continue shares only the film's look and the subjects' looks with the "
+        "one before: say again where it is and how things stand. Keep every detail the user gave, word for word. No "
+        "colour codes: name the colour. No words on screen: the clips are made without them."))
     seconds: int = Field(ge=1, le=CLIP_MAX_SECONDS, description=(
         "How long it lasts. An action the user gives a length (it flies for 12 seconds) is a beat of that length; its "
-        "start and its end (the take-off, the landing) are beats of their own."))
+        "start and its end (the take-off, the landing) are beats of their own. A beat that does not continue, or that "
+        "does not fit in the clip before it, is a clip of its own and needs 4 s or more; split an action over 15 s "
+        "into beats that continue."))
     subjects: list[str] = Field(default=[], description="Names of the subjects seen in this beat.")
     continues: bool = Field(False, description=(
         "True when it carries on from the beat before: same place, same people, no cut. Keep one motion that goes on "
@@ -44,7 +48,8 @@ class FilmStory(BaseModel, extra="forbid"):
         "Style, light and setting shared by the whole film. It is copied into every clip, so it must be true of every "
         "clip: no actions, no people, no words on screen, no model names."))
     subjects: list[FilmSubject] = Field(default=[], max_length=6)
-    beats: list[FilmBeat] = Field(min_length=1, max_length=20, description="The story, in order.")
+    beats: list[FilmBeat] = Field(min_length=1, max_length=20, description=(
+        "The story, in order. Beats that continue share a clip of up to 15 s; the film has at most 10 clips."))
     voice: str | None = Field(None, description="The narrator: a voice_name from voices_list. Omit to choose one when the plan comes back.")
     music: str | None = Field(None, max_length=300, description=(
         "The music under the film: genre, mood, instruments. A reel, an ad or a social post gets music unless the user says "
@@ -138,9 +143,9 @@ def register_film_plan(mcp: FastMCP) -> None:
             "Turns a story into the tool calls that make it as one film: the clips, each with its prompt and how it "
             "starts, the narration and music, and the final assemble_film call. Use for a video with more than one "
             "shot, or with narration or music; a single shot goes straight to create_video_from_text. Write the story "
-            "as beats first. With no story from the user, write one: a hook in the first 3 s, then the body, then the close; "
-            "for an ad, aim the hook and the close at its audience and end on a call to action, with no made-up price, date "
-            "or web address; for an explainer or a list, one point per beat. Fill the length: no stretching, no pauses. "
+            "as beats first. With no story from the user, write one: a hook first, then the body, then the close; "
+            "for an ad, aim the hook and the close at its audience and end on a call to action in the narrator's line, with "
+            "no made-up price, date or web address; for an explainer or a list, one point per beat. Fill the length: no stretching, no pauses. "
             "Does not generate media, read the account or spend credits; the clips and sound it lists do."
         ),
         annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False),
