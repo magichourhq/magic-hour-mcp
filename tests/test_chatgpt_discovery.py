@@ -51,7 +51,7 @@ Choose video from inputs:
 - Keep explicit aspect_ratio. If omitted: 9:16 TikTok/Reels/Shorts, 16:9 YouTube/web, 1:1 feed/profile.
 - Preserve an explicitly requested model or provider; explain unsupported settings before proposing a change.
 - Include complete spoken sentences.
-- Several scenes, narration or music -> plan_film, then each clip it lists.
+- Use Text-to-Video when no supplied starting image is required.
 - Reuse references; preserve identity, style, color, lighting and aspect ratio across scenes.
   """.strip()
 
