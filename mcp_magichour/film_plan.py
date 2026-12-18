@@ -92,9 +92,11 @@ def actions(beat: FilmBeat) -> int:
 def split(beats: list[FilmBeat], pictured: frozenset[str] | set[str] = frozenset()) -> list[list[int]]:
     """Beat numbers (from 0) grouped into clips: a beat that continues stays in the clip before it while the clip fits, in
     seconds and in actions (CLIP_MAX_ACTIONS). A clip cut off this way starts from the last frame of the one before.
-    pictured: subjects with a picture; a clip that shows one in every beat holds up to PICTURED_MAX_SECONDS."""
+    pictured: subjects with a picture; a clip made from text (not continued) that shows one in every beat holds up to
+    PICTURED_MAX_SECONDS: it takes the picture, and a clip from a last frame cannot."""
     seconds = lambda clip: sum(beats[i].seconds for i in clip)
-    fits = lambda clip: seconds(clip) <= (PICTURED_MAX_SECONDS if pictured.intersection(*(beats[i].subjects for i in clip)) else CLIP_MAX_SECONDS)
+    fits = lambda clip: seconds(clip) <= (PICTURED_MAX_SECONDS if not beats[clip[0]].continues
+                                          and pictured.intersection(*(beats[i].subjects for i in clip)) else CLIP_MAX_SECONDS)
     count = lambda clip: sum(actions(beats[i]) for i in clip)
     cut: list[list[int]] = []
     for n, beat in enumerate(beats):   # no cut on actions before a clip is long enough to make
@@ -240,7 +242,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
             "from a last frame needs the clip before it finished. Leave model and resolution out unless the user chose them "
             f"(with subjects' pictures the clips name {REFERENCE_MODEL}: on a Free account add resolution 480p. A model the user "
             "chose replaces it only if create_video_from_text says it takes that many image references at that length; "
-            "else tell the user the pictures would be dropped and ask); "
+            "else tell the user the pictures would be dropped and ask; without them, plan again with no pictures); "
             "if a chosen model makes no sound and the clips have audio, tell the user the scene sounds will be missing and drop audio. "
             "Run the sound steps and wait_for_audio_project. Then call assemble, if there is one, with the ids filled in, and "
             "clips_talk true if people speak in clips made with sound and there is no narrator. "
