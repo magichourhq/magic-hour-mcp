@@ -14,7 +14,12 @@ from jsonschema.validators import validator_for
 from mcp.shared.exceptions import McpError
 
 from .chatgpt_media import attachment_fields, is_openai_request, with_curated_voices
-from .openapi_policies import IMAGE_DEFAULT_MODELS, sorted_resolutions
+from .openapi_policies import (
+    IMAGE_DEFAULT_MODELS,
+    SHORTER_VIDEO_GUIDANCE,
+    VIDEO_QUOTE_TOOLS,
+    sorted_resolutions,
+)
 
 
 class APIErrorRecoveryMiddleware(Middleware):
@@ -54,9 +59,8 @@ class APIErrorRecoveryMiddleware(Middleware):
                             "insufficient_credits": (
                                 402,
                                 "Nothing was generated or charged. Explain that the connected account lacks credits. "
-                                "State the shortfall if the API reports it. In ChatGPT the card shows Add credits and "
-                                "Continue buttons; do not repeat them. Elsewhere, "
-                                "call create_credit_checkout with the shortfall and lead with its checkout_url as [Add credits]. "
+                                "State the shortfall if the API reports it. "
+                                "Call create_credit_checkout with the shortfall and lead with its checkout_url as [Add credits]. "
                                 "If that call fails, link https://magichour.ai/pricing#credit-pack. "
                                 "If the user asks about a subscription, show https://magichour.ai/pricing. "
                                 "Ask them to use the same Magic Hour account and return here to continue. "
@@ -132,6 +136,14 @@ class APIErrorRecoveryMiddleware(Middleware):
                             ):
                                 payload["error"]["credit_shortfall"] = shortfall
                             if code == "insufficient_credits":
+                                quote_tool = VIDEO_QUOTE_TOOLS.get(context.message.name)
+                                if quote_tool:
+                                    payload["error"]["next_action"] += (
+                                        " Explain the credit gap and refresh get_account_info. If Auto Reload is "
+                                        "pending, wait for the balance to update. Otherwise, if credits remain "
+                                        f"and estimate_video is listed, use tool='{quote_tool}'. "
+                                        + SHORTER_VIDEO_GUIDANCE
+                                    )
                                 if no_checkout:
                                     payload["error"]["check_balance_only"] = True
                                 required = body.get("credits_required")
