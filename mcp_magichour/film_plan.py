@@ -7,7 +7,7 @@ from fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
-from .media_tools import missing_letters
+from .media_tools import TEXT_SIZES, text_lines
 
 CLIP_MAX_SECONDS = 15   # one generation holds a look this long; a longer scene is cut and continued from its last frame
 CLIP_MAX_ACTIONS = 3    # more in one generation, and the model merges or drops actions (the interns' runs)
@@ -265,9 +265,12 @@ def plan(story: FilmStory) -> dict[str, Any]:
         if words > (until - at) * VOICE_WORDS_PER_SECOND:   # in testing, 12 words in a 4 s beat ran past the film's end
             problems.append(f"Beat {n}'s line is about {words} words: {words / VOICE_WORDS_PER_SECOND:.1f} s at the narrator's "
                             f"{VOICE_WORDS_PER_SECOND} words a second, and {until - at} s before the next line or the end. Cut words or make the beats longer.")
-    for n, beat in enumerate(story.beats):
-        if beat.words and (missing := missing_letters(beat.words)):   # assemble_film would refuse them after every clip is paid for
-            problems.append(f"Beat {n + 1}'s words have letters the text font cannot draw: {' '.join(missing)}. It draws Latin letters, digits and common signs.")
+    frame = {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080)}[story.aspect_ratio]
+    for n, beat in enumerate(story.beats):   # what assemble_film would refuse, after every clip is made
+        try:
+            text_lines(beat.words, frame, TEXT_SIZES["normal"]) if beat.words else None
+        except ValueError as error:
+            problems.append(f"Beat {n + 1}'s words: {error}")
     where = {i: (c + 1, starts[i] - starts[group[0]]) for c, group in enumerate(groups) for i in group}   # beat -> its clip, seconds into it
     if problems:
         return {"ok": False, "problems": problems}
