@@ -51,7 +51,7 @@ class FilmBeat(BaseModel, extra="forbid"):
         "the one before is a new beat. A change the film must show (a pour that fills a glass, a stage of a build) is one "
         "beat for each stage. A beat that does not continue shares only the film's look and the subjects' looks with the "
         "one before: say again where it is and how things stand. Keep every detail the user gave, word for word. No "
-        "colour codes: name the colour. No words on screen: the clips are made without them."))
+        "colour codes: name the colour. No words on screen here: the clips are made without them; they go in words."))
     seconds: int = Field(ge=1, le=CLIP_MAX_SECONDS, description=(
         "How long it lasts. An action the user gives a length (it flies for 12 seconds) is a beat of that length; its "
         "start and its end (the take-off, the landing) are beats of their own. A beat that does not continue, or that "
@@ -69,6 +69,9 @@ class FilmBeat(BaseModel, extra="forbid"):
     says: str | None = Field(None, max_length=400, description=(
         "A narrator's line, if any. It starts when this beat starts and must end before the next line: the narrator says about "
         f"{VOICE_WORDS_PER_SECOND} words a second (10 words in 4 s). Fill that time; a line that is short leaves silence."))
+    words: str | None = Field(None, max_length=200, description=(
+        "Words on screen for this beat (a title, a price, a call to action), drawn over the film at assembly, spelled as given; "
+        "a video model misspells them."))
 
 
 class FilmStory(BaseModel, extra="forbid"):
@@ -269,13 +272,15 @@ def plan(story: FilmStory) -> dict[str, Any]:
     last: dict[str, Any] = {"ids": [f"<id of clip {clip['clip']}>" for clip in clips]}
     if lines:
         last["narration"] = [{"id": f"<id for the line of beat {n}>", "clip": where[n - 1][0], "at": where[n - 1][1]} for n, _, _ in lines]
+    if texts := [{"text": b.words, "clip": where[i][0], "at": where[i][1], "seconds": b.seconds} for i, b in enumerate(story.beats) if b.words]:
+        last["texts"] = texts
     if story.music:
         sound.append({"for": "music_id", "tool": "generate_music", "arguments": {
             "duration": min(300, max(15, total + MUSIC_TAIL_SECONDS)), "style": {"prompt": story.music, "instrumental": True}}})
         last["music_id"] = "<id from generate_music>"
     return {
         "ok": True, "seconds": total, "clips": clips, "sound": sound, "warnings": warnings,
-        "assemble": {"tool": "assemble_film", "arguments": last} if len(clips) > 1 or sound else None,
+        "assemble": {"tool": "assemble_film", "arguments": last} if len(clips) > 1 or sound or texts else None,
         "how": (
             "Make the clips in order: run each clip's steps, then wait_for_video_project, and keep its id. A clip that starts "
             "from a last frame needs the clip before it finished. Leave model and resolution out unless the user chose them "
