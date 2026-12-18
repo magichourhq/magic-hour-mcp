@@ -682,7 +682,10 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
             "For `image-to-video` and `text-to-video`, check the model's supported resolutions in the "
             "matching create tool before quoting. Some models reject `480p`. If the user chose neither "
             "a model nor a resolution and the defaults are eligible, omit both fields from the quote "
-            "and the create request. Ask before changing an explicit choice."
+            "and the create request. For `ai-ugc-ad` and `character-replace`, include both a specific "
+            "`model` (never `default`) and a supported `resolution`. For `audio-to-video` and "
+            "`ai-video-upscaler`, include `resolution`. Match the intended create settings. "
+            "Ask before changing an explicit choice."
         )
 
     is_estimate = method == "POST" and path in GENERATION_ESTIMATE_PATHS
