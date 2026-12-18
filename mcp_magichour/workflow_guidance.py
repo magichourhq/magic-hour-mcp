@@ -211,7 +211,7 @@ def workflow_guide(workflow: str) -> dict:
             "Record the initial credits_charged with the project ID. Reconcile that entry with "
             "the terminal project response's credits_charged when available.",
             "A timeout or failed inline download is not permission to create a replacement job. Resume the same project id; after completion, retrieve its existing download URLs.",
-            "Commercial use requires a paid subscription, credit-pack purchase or agreed paid usage-based arrangement, plus rights to the assets used. Check current terms at https://magichour.ai/terms-of-service.",
+            "Commercial use requires a paid subscription, credit-pack purchase or agreed paid usage-based arrangement, plus rights to the assets used. A qualifying credit pack also covers commercial use of eligible outputs created earlier and saved to the same Magic Hour account. Check current terms at https://magichour.ai/terms-of-service.",
         ],
     }
 
