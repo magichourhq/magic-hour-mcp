@@ -13,6 +13,7 @@ CLIP_MIN_SECONDS = 4    # shorter, and several video models refuse the length
 PROMPT_MAX = 2500       # the shortest prompt limit among the video models
 VOICE_WORDS_PER_SECOND = 2.5  # the narrator's pace: the interns measured 3.0 and 2.6 (22 words in 7.3 s, 16 in 6.2 s); the slower, so a line fits
 LETTERS_PER_WORD = 7  # a line also counts a word for every 7 letters: Chinese or Japanese, numbers and web addresses have few spaces
+REFERENCE_MODEL = "minimax-h3"  # the interns' model for a clip with a subject's picture: it takes named references, on every plan
 MUSIC_TAIL_SECONDS = 2  # the interns' margin: a track a little short of what was asked still lasts the film; assembly cuts the rest
 # The three checks below are the interns', each from a paid run that went wrong (their evidence is in the messages).
 ENTERS = re.compile(r"\b(enters?|entering|walks? (?:in|up|over|into)|arrives?|comes? (?:in|over|into)|joins?|appears?|steps? in(?:to)?|(?:walk|run|step)(?:s|ing)? (?:in|into)|runs? (?:in|up))\b", re.I)
@@ -32,6 +33,11 @@ def framing(text: str) -> set[str]:
 class FilmSubject(BaseModel, extra="forbid"):
     name: str = Field(min_length=1, max_length=40, description="Short name the beats use, such as Marcus.")
     looks: str = Field(min_length=1, max_length=400, description="How it looks, repeated in every clip that shows it so it stays the same.")
+    picture: str | None = Field(None, pattern=r"^(https?://|api-assets/)\S+$", description=(
+        "A photo of it when its exact look matters (the user's face, their product, a logo): a file_path from "
+        "upload_chatgpt_image or get_upload_urls, or the picture's URL. Every clip made from text that shows it takes the "
+        "photo as a reference. In the interns' tests a product known only by its name came out wrong; its photo kept it "
+        "right in every shot. Not a picture made with an image model: it invents the product."))
 
 
 class FilmBeat(BaseModel, extra="forbid"):
@@ -114,6 +120,15 @@ def plan(story: FilmStory) -> dict[str, Any]:
     if story.beats[0].continues:
         problems.append("Beat 1 cannot continue: nothing comes before it.")
     groups, clips, warnings, shot = split(story.beats), [], [], set()
+    pictures = {s.name: s.picture for s in story.subjects if s.picture}
+    tags: dict[str, str] = {}   # a pictured subject's reference name, as the API takes it: a letter first, unique ignoring case
+    for name in pictures:
+        tag = re.sub(r"[^A-Za-z0-9_-]+", "_", name).strip("_-")
+        tag = tag if tag[:1].isalpha() else f"S{tag}"
+        while tag.lower() in {t.lower() for t in tags.values()}:
+            tag += "_"
+        tags[name] = tag
+    chosen = {"model": REFERENCE_MODEL} if tags else {}   # every clip on it: one model keeps one look
     sound = any(beat.sounds for beat in story.beats)   # every clip or none: sound that cuts in and out between clips
     heard = {"audio": True} if sound else {}
     if len(groups) > 10:   # what assemble_film joins
@@ -127,8 +142,15 @@ def plan(story: FilmStory) -> dict[str, Any]:
             shots.append(f"{at}-{at + beat.seconds} s: {beat.text}" + (f" Sound: {beat.sounds.rstrip('.')}." if beat.sounds else ""))
             at += beat.seconds
         seconds = at
-        shown = [f"{name}: {looks[name].rstrip('.')}." for name in dict.fromkeys(name for beat in beats for name in beat.subjects)]
         carried = beats[0].continues   # the scene was too long for one clip: this one starts where the last ended
+        names = list(dict.fromkeys(name for beat in beats for name in beat.subjects))
+        pictured = [] if carried else [name for name in names if name in tags]   # image to video takes no references
+        # The interns' tested wording for a picture reference
+        shown = [f"{f'@{tags[name]} is the reference for ' if name in pictured else ''}{name}: {looks[name].rstrip('.')}." for name in names]
+        if pictured:
+            guides = " and ".join(f"@{tags[name]}" for name in pictured)
+            shown.append(f"Use {guides} as {'likeness guides' if len(pictured) > 1 else 'a likeness guide'}, not "
+                         f"{'pasted photos' if len(pictured) > 1 else 'a pasted photo'}. Build the scene around {'them' if len(pictured) > 1 else 'it'}.")
         held = n + 1 < len(groups) and story.beats[groups[n + 1][0]].continues
         # The sentences are the interns' tested wording: without "first frame" a carried clip redrew the people.
         prompt = " ".join([
@@ -144,11 +166,12 @@ def plan(story: FilmStory) -> dict[str, Any]:
             steps = [
                 {"tool": "get_last_frame", "arguments": {"id": f"<id of clip {n}>"}},
                 {"tool": "create_video_from_image", "arguments": {
-                    "end_seconds": seconds, "style": {"prompt": prompt}, **heard, "assets": {"image_file_path": "<file_path from get_last_frame>"}}},
+                    "end_seconds": seconds, "style": {"prompt": prompt}, **chosen, **heard, "assets": {"image_file_path": "<file_path from get_last_frame>"}}},
             ]
         else:
             steps = [{"tool": "create_video_from_text", "arguments": {
-                "end_seconds": seconds, "aspect_ratio": story.aspect_ratio, "style": {"prompt": prompt}, **heard}}]
+                "end_seconds": seconds, "aspect_ratio": story.aspect_ratio, "style": {"prompt": prompt}, **chosen, **heard,
+                **({"references": [{"name": tags[name], "file_path": pictures[name]} for name in pictured]} if pictured else {})}}]
         clips.append({"clip": n + 1, "beats": [i + 1 for i in group], "seconds": seconds, "steps": steps})
         if seconds < CLIP_MIN_SECONDS:
             problems.append(f"Clip {n + 1} (from beat {group[0] + 1}) is {seconds} s; a clip is at least {CLIP_MIN_SECONDS} s. Lengthen it, or shorten the beats before it so it joins them.")
@@ -164,6 +187,12 @@ def plan(story: FilmStory) -> dict[str, Any]:
                 f"the video model gives a person's action to whoever is in that frame (in testing, the wrong person said the line). Add "
                 f"{' and '.join(new)} to the subjects and text of beat {group[0]}, or say in the beat that first shows them how they come into the "
                 f"frame (walks in, enters), or set continues to false on beat {group[0] + 1}.")
+        lost = sorted(name for name in names if carried and name in tags and name not in story.beats[group[0] - 1].subjects)
+        if lost:
+            warnings.append(
+                f"Clip {n + 1} starts from the last frame of clip {n}, so it takes no pictures, and {' and '.join(lost)} "
+                f"{'is' if len(lost) == 1 else 'are'} not in that frame: the model draws {'them' if len(lost) > 1 else 'it'} from the words alone. "
+                f"Set continues to false on beat {group[0] + 1}, or show {' and '.join(lost)} in beat {group[0]} already.")
         if sum(map(actions, beats)) > CLIP_MAX_ACTIONS:   # one beat with several, or beats too short to cut into two clips
             warnings.append(
                 f"Clip {n + 1} holds about {sum(map(actions, beats))} actions in {seconds} s. After three, the model merges or drops actions (in testing, "
@@ -204,7 +233,10 @@ def plan(story: FilmStory) -> dict[str, Any]:
         "assemble": {"tool": "assemble_film", "arguments": last} if len(clips) > 1 or sound else None,
         "how": (
             "Make the clips in order: run each clip's steps, then wait_for_video_project, and keep its id. A clip that starts "
-            "from a last frame needs the clip before it finished. Leave model and resolution out unless the user chose them; "
+            "from a last frame needs the clip before it finished. Leave model and resolution out unless the user chose them "
+            f"(with subjects' pictures the clips name {REFERENCE_MODEL}: on a Free account add resolution 480p. A model the user "
+            "chose replaces it only if create_video_from_text says it takes that many image references at that length; "
+            "else tell the user the pictures would be dropped and ask); "
             "if a chosen model makes no sound and the clips have audio, tell the user the scene sounds will be missing and drop audio. "
             "Run the sound steps and wait_for_audio_project. Then call assemble, if there is one, with the ids filled in, and "
             "clips_talk true if people speak in clips made with sound and there is no narrator. "
@@ -222,7 +254,7 @@ def register_film_plan(mcp: FastMCP) -> None:
             "starts, the narration and music, and the final assemble_film call. Use for a video with more than one "
             "shot, or with narration or music, and when the user asks for a plan or storyboard of such a video before anything is made: "
             "it is free, and the plan it returns is the one the tools can make. A single shot goes straight to create_video_from_text. "
-            "Not for a video built on reference images: the clips it lists take none. Write the story "
+            "Photos of its people or products go in as the subjects' pictures; other reference files are not for this tool. Write the story "
             "as beats first. With no story from the user, write one: a hook first, then the body, then the close; "
             "for an ad, aim the hook and the close at its audience and end on a call to action in the narrator's line, with "
             "no made-up price, date or web address; for an explainer or a list, one point per beat. Fill the length: no stretching, no pauses. "

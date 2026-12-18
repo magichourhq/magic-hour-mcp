@@ -225,7 +225,7 @@ API_TOOL_METADATA = {
         "settings. If the user has not specified an aspect ratio, choose it for where the video "
         "will be used, such as 9:16 for TikTok or Reels. To animate an existing starting image, "
         "use create_video_from_image. For a story with several scenes, or a film with a narrator or "
-        "music track, and no reference images, call plan_film first when it is listed and make each "
+        "music track, and no references but photos of its people or products, call plan_film first when it is listed and make each "
         "clip it lists: one long generation loses the story. Words spoken in the shot stay in the prompt. Starts a "
         "background job that costs credits; returns a project id for wait_for_video_project.",
     ),
