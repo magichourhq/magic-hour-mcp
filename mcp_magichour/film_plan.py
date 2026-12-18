@@ -157,16 +157,21 @@ def split(beats: list[FilmBeat], pictured: frozenset[str] | set[str] = frozenset
         if not (i and beats[clips[i][0]].continues and len(clips[i - 1]) > 1):   # (10 + 8 + 3 s becomes 5 + 8 + 8 s), or None
             return None
         before, clip = clips[i - 1][:-1], [clips[i - 1][-1], *clips[i]]
-        if not fits(clip) or count(clip) > CLIP_MAX_ACTIONS:
+        moved = beats[clip[0]]   # it leaves a clip from text: its picture stays only if the last frame shows the subject
+        lost = not beats[before[0]].continues and pictured.intersection(moved.subjects) - set(beats[before[-1]].subjects)
+        if lost or not fits(clip) or count(clip) > CLIP_MAX_ACTIONS:
             return None
         out = [*clips[:i - 1], before, clip, *clips[i + 1:]]
         return pull(out, i) if seconds(clip) < CLIP_MIN_SECONDS else pull(out, i - 1) if seconds(before) < CLIP_MIN_SECONDS else out
-    for i in range(len(clips)):
-        if seconds(clips[i]) < CLIP_MIN_SECONDS:
-            clips = pull(clips, i) or clips
+    def pulled(clips: list[list[int]]) -> list[list[int]]:
+        for i in range(len(clips)):
+            if seconds(clips[i]) < CLIP_MIN_SECONDS:
+                clips = pull(clips, i) or clips
+        return clips
     bad = lambda clips: len(clips) > 10 or any(seconds(clip) < CLIP_MIN_SECONDS for clip in clips)   # plan refuses these
-    if shots and bad(clips) and not bad(plain := split(beats, pictured, False, free)):
-        return plain
+    if shots and bad(clips):   # the split without shot cuts first, as before; then each with its cuts moved back
+        plain = split(beats, pictured, False, free)
+        return next((option for option in (plain, pulled(clips), pulled(plain)) if not bad(option)), clips)
     return clips
 
 
