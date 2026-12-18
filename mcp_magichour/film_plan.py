@@ -153,6 +153,17 @@ def split(beats: list[FilmBeat], pictured: frozenset[str] | set[str] = frozenset
                 clips[-1].pop()
                 clip = moved
         clips.append(clip)
+    def pull(clips: list[list[int]], i: int) -> list[list[int]] | None:   # clip i still short: move the cuts before it earlier
+        if not (i and beats[clips[i][0]].continues and len(clips[i - 1]) > 1):   # (10 + 8 + 3 s becomes 5 + 8 + 8 s), or None
+            return None
+        before, clip = clips[i - 1][:-1], [clips[i - 1][-1], *clips[i]]
+        if not fits(clip) or count(clip) > CLIP_MAX_ACTIONS:
+            return None
+        out = [*clips[:i - 1], before, clip, *clips[i + 1:]]
+        return pull(out, i) if seconds(clip) < CLIP_MIN_SECONDS else pull(out, i - 1) if seconds(before) < CLIP_MIN_SECONDS else out
+    for i in range(len(clips)):
+        if seconds(clips[i]) < CLIP_MIN_SECONDS:
+            clips = pull(clips, i) or clips
     bad = lambda clips: len(clips) > 10 or any(seconds(clip) < CLIP_MIN_SECONDS for clip in clips)   # plan refuses these
     if shots and bad(clips) and not bad(plain := split(beats, pictured, False, free)):
         return plain
@@ -174,7 +185,8 @@ def plan(story: FilmStory) -> dict[str, Any]:
         while tag.lower() in {t.lower() for t in tags.values()}:
             tag += "_"
         tags[name] = tag
-    chosen = {"model": REFERENCE_MODEL} if tags else {}   # every clip on it: one model keeps one look
+    # every clip on it: one model keeps one look. A Free account that names a model must ask for 480p
+    chosen = {"model": REFERENCE_MODEL, **({"resolution": "480p"} if story.free else {})} if tags else {}
     sound = any(beat.sounds for beat in story.beats)   # every clip or none: sound that cuts in and out between clips
     heard = {"audio": True} if sound else {}
     if len(groups) > 10:   # what assemble_film joins
