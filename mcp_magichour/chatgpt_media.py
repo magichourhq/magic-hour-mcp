@@ -184,6 +184,8 @@ def attachment_fields(tool_name: str) -> list[str]:
         return ["video", "audio"]
     if tool_name == "join_videos":
         return ["videos"]
+    if tool_name == "assemble_film":
+        return ["music"]
     if tool_name in {"trim_video", "reframe_video", "add_text_to_video", "adjust_video_colors", "get_first_frame", "get_last_frame"}:
         return ["video"]
     names = [name for tools in ASSET_FIELDS.values() for name in tools.get(tool_name, {})]
