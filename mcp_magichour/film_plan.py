@@ -101,18 +101,19 @@ def shot_changes(beats: list[FilmBeat]) -> set[int]:
     return changes
 
 
-def split(beats: list[FilmBeat], pictured: frozenset[str] | set[str] = frozenset()) -> list[list[int]]:
+def split(beats: list[FilmBeat], pictured: frozenset[str] | set[str] = frozenset(), shots: bool = True) -> list[list[int]]:
     """Beat numbers (from 0) grouped into clips: a beat that continues stays in the clip before it while the clip fits, in
     seconds and in actions (CLIP_MAX_ACTIONS), and does not change the shot (the interns' fix: a new shot gets its own clip,
     from the last frame). A clip cut off this way starts from the last frame of the one before.
     pictured: subjects with a picture; a clip made from text (not continued) that shows one in every beat holds up to
-    PICTURED_MAX_SECONDS: it takes the picture, and a clip from a last frame cannot."""
+    PICTURED_MAX_SECONDS: it takes the picture, and a clip from a last frame cannot.
+    shots: cut at new shots; dropped (the shots stay in their clips, with the warning) when the cuts make more than 10 clips."""
     seconds = lambda clip: sum(beats[i].seconds for i in clip)
     photo = lambda clip: not beats[clip[0]].continues and pictured.intersection(*(beats[i].subjects for i in clip))
     fits = lambda clip: seconds(clip) <= (PICTURED_MAX_SECONDS if photo(clip) else CLIP_MAX_SECONDS)
     count = lambda clip: sum(actions(beats[i]) for i in clip)
     keeps = lambda clip, beat: not beats[clip[0]].continues and pictured.intersection(beat.subjects)   # a cut would lose its picture
-    changes = shot_changes(beats)
+    changes = shot_changes(beats) if shots else set()
     cut: list[list[int]] = []
     for n, beat in enumerate(beats):   # no cut on actions or shots before a clip is long enough to make; no cut on a shot that
         if (n and beat.continues and fits([*cut[-1], n]) and (seconds(cut[-1]) < CLIP_MIN_SECONDS   # would lose a picture
@@ -124,13 +125,16 @@ def split(beats: list[FilmBeat], pictured: frozenset[str] | set[str] = frozenset
     for clip in cut:   # a leftover too short to make takes the last beat of the clip before, or else goes back into it (with the warning)
         if clips and beats[clip[0]].continues and seconds(clip) < CLIP_MIN_SECONDS:
             moved = [clips[-1][-1], *clip]
-            if seconds(clips[-1][:-1]) >= CLIP_MIN_SECONDS <= seconds(moved) and fits(moved) and count(moved) <= CLIP_MAX_ACTIONS:
-                clips[-1].pop()
-                clip = moved
-            elif fits(clips[-1] + clip):
+            movable = seconds(clips[-1][:-1]) >= CLIP_MIN_SECONDS <= seconds(moved) and fits(moved) and count(moved) <= CLIP_MAX_ACTIONS
+            if fits(clips[-1] + clip) and (clip[0] in changes or not movable):   # a short new shot goes back, not the old shot's end
                 clips[-1] += clip
                 continue
+            if movable:
+                clips[-1].pop()
+                clip = moved
         clips.append(clip)
+    if shots and len(clips) > 10:   # what assemble_film joins
+        return min(clips, split(beats, pictured, False), key=len)
     return clips
 
 
@@ -172,8 +176,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
             guides = " and ".join(f"@{tags[name]}" for name in pictured)
             shown.append(f"Use {guides} as {'likeness guides' if len(pictured) > 1 else 'a likeness guide'}, not "
                          f"{'pasted photos' if len(pictured) > 1 else 'a pasted photo'}. Build the scene around {'them' if len(pictured) > 1 else 'it'}.")
-        # no hold before a cut made for a new shot: the people are in frame, and a motion would stop for a second
-        held = n + 1 < len(groups) and story.beats[groups[n + 1][0]].continues and groups[n + 1][0] not in changes
+        held = n + 1 < len(groups) and story.beats[groups[n + 1][0]].continues
         # The sentences are the interns' tested wording: without "first frame" a carried clip redrew the people.
         prompt = " ".join([
             f"A {seconds}-second {story.aspect_ratio} clip. {story.look}",
@@ -182,7 +185,8 @@ def plan(story: FilmStory) -> dict[str, Any]:
             *(["The camera moves from the first frame's view to the framing below in the first second, one smooth move."]
               if group[0] in changes else []),
             *shown, *shots,
-            *(["End with everyone from the last action still in frame, held still for the last second."] if held else []),
+            # no hold before a new shot: the next clip moves the camera, and a motion would stop for a second
+            *([f"End with everyone from the last action still in frame{'' if groups[n + 1][0] in changes else ', held still for the last second'}."] if held else []),
             "Each action happens once, in this order. No repeated shots, no title cards, no captions, no other scenes.",
             # the interns' sentence; music is one track for the whole film, added at assembly
             *(["Sound: only the sounds of the scene itself. No music."] if sound else []),
