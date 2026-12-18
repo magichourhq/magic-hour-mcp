@@ -669,6 +669,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "Words on screen are drawn last, spelled as given. "
             "Returns the new project id for wait_for_video_project. Does not generate media or spend credits."
         ),
+        meta={"openai/fileParams": ["music"]},
         app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
         annotations=ToolAnnotations(
             title="Assemble film", readOnlyHint=False,
@@ -680,7 +681,8 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "IDs of completed video projects on the connected account, in playing order."
         ))],
         narration: Annotated[list[FilmLine], Field(max_length=20, description="The narrator's lines, each a completed audio project and when it starts.")] = [],
-        music_id: Annotated[str | None, Field(description="ID of a completed audio project: the music under the whole film.")] = None,
+        music_id: Annotated[str | None, Field(description="ID of a completed audio project: the music under the whole film. Use this or music.")] = None,
+        music: Annotated[ChatGPTFile, Field(description="The user's own music, a native ChatGPT audio attachment (up to 20 MiB). Use this or music_id.")] = None,
         music_volume: Annotated[float, Field(gt=0, le=4, description=(
             "Only when the user asks for louder or quieter music: 2 is twice the level the tool sets under the voice, 0.5 half of it. "
             "When the music is the film's only sound, it can only be quieter."
@@ -693,6 +695,9 @@ def register_custom_tools(mcp: FastMCP) -> None:
     ) -> dict[str, Any]:
         if any(line.clip > len(ids) for line in [*narration, *texts]):
             raise ToolError(f"A narration line or text names a clip after the last one; there are {len(ids)}.")
+        if music_id and music:
+            raise ToolError("Give either music_id, for a Magic Hour audio project, or music, for a ChatGPT attachment.")
+        under = music_id or await _attachment(music, "audio")   # the attachment's bytes stand in for a project's file
 
         def edit(sources: list[Path], out: Path) -> Path:
             film, sounds = media_tools.join(sources[:len(ids)], out.with_name("joined.mp4")), sources[len(ids):]
@@ -703,7 +708,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
                 lines = [(file, sum(lengths[:line.clip - 1]) + line.at) for file, line in zip(sounds, narration)]
                 if any(at >= total for _, at in lines):
                     raise ValueError(f"A narration line starts after the film ends; the film is {total:.1f} s long.")
-                film = media_tools.film_sound(film, lines, sounds[-1] if music_id else None, out.with_name("sound.mp4"), music_volume, clips_talk)
+                film = media_tools.film_sound(film, lines, sounds[-1] if under else None, out.with_name("sound.mp4"), music_volume, clips_talk)
             if texts:
                 drawn = []
                 for t in texts:
@@ -716,7 +721,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
                                   "end_seconds": round(min(at + t.seconds, sum(lengths[:t.clip])), 2)})
                 film = media_tools.add_text(film, drawn, out.with_name("words.mp4"))
             return film.replace(out)
-        sounds = [*(line.id for line in narration), *([music_id] if music_id else [])]
+        sounds = [*(line.id for line in narration), *([under] if under else [])]
         return await _edit_video(ids, None, edit, [("audio", one) for one in sounds], name="Film")
 
     @mcp.resource(
