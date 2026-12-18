@@ -315,6 +315,8 @@ def plan(story: FilmStory) -> dict[str, Any]:
         "ok": True, "seconds": total, "clips": clips, "sound": sound, "warnings": warnings,
         "assemble": {"tool": "assemble_film", "arguments": last} if len(clips) > 1 or sound or texts or story.own_music else None,
         "how": (
+            ("Make the footage clips first: trim_video keeps only what the video has, so if one comes out shorter than its beat, "
+             "plan again with that length before anything is generated. " if any(b.footage for b in story.beats) else "") +
             "Make the clips in order: run each clip's steps, then wait_for_video_project, and keep its id. A clip that starts "
             "from a last frame needs the clip before it finished. Leave model and resolution out unless the user chose them "
             f"(with subjects' pictures the clips name {REFERENCE_MODEL}: on a Free account add resolution 480p. A model the user "
@@ -337,7 +339,8 @@ def register_film_plan(mcp: FastMCP) -> None:
             "starts, the narration and music, and the final assemble_film call. Use for a video with more than one "
             "shot, or with narration or music, and when the user asks for a plan or storyboard of such a video before anything is made: "
             "it is free, and the plan it returns is the one the tools can make. A single shot goes straight to create_video_from_text. "
-            "Photos of its people or products go in as the subjects' pictures; other reference files are not for this tool. "
+            "Photos of its people or products go in as the subjects' pictures, the user's own videos as beats' footage and music "
+            "they attached as own_music; other reference files are not for this tool. "
             "Call get_account_info first: on the Free tier set free, or the longer clips are refused. Write the story "
             "as beats first. With no story from the user, write one: a hook first, then the body, then the close; "
             "for an ad, aim the hook and the close at its audience and end on a call to action in the narrator's line, with "
