@@ -157,8 +157,11 @@ def split(beats: list[FilmBeat], pictured: frozenset[str] | set[str] = frozenset
         if not (i and beats[clips[i][0]].continues and len(clips[i - 1]) > 1):   # (10 + 8 + 3 s becomes 5 + 8 + 8 s), or None
             return None
         before, clip = clips[i - 1][:-1], [clips[i - 1][-1], *clips[i]]
-        moved = beats[clip[0]]   # it leaves a clip from text: its picture stays only if the last frame shows the subject
-        lost = not beats[before[0]].continues and pictured.intersection(moved.subjects) - set(beats[before[-1]].subjects)
+        # the moved beat starts from the last frame: everyone in it must be there or come in (plan's warning), and leaving a clip
+        # from text loses a picture of whoever is not there
+        moved, there = beats[clip[0]], set(beats[before[-1]].subjects)
+        missing = set(moved.subjects) - there
+        lost = missing and (not ENTERS.search(moved.text) or not beats[before[0]].continues and pictured.intersection(missing))
         if lost or not fits(clip) or count(clip) > CLIP_MAX_ACTIONS:
             return None
         out = [*clips[:i - 1], before, clip, *clips[i + 1:]]
