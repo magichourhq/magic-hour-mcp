@@ -206,7 +206,9 @@ def register_film_plan(mcp: FastMCP) -> None:
         description=(
             "Turns a story into the tool calls that make it as one film: the clips, each with its prompt and how it "
             "starts, the narration and music, and the final assemble_film call. Use for a video with more than one "
-            "shot, or with narration or music; a single shot goes straight to create_video_from_text. Write the story "
+            "shot, or with narration or music, and when the user asks for a plan or storyboard of such a video before anything is made: "
+            "it is free, and the plan it returns is the one the tools can make. A single shot goes straight to create_video_from_text. "
+            "Not for a video built on reference images: the clips it lists take none. Write the story "
             "as beats first. With no story from the user, write one: a hook first, then the body, then the close; "
             "for an ad, aim the hook and the close at its audience and end on a call to action in the narrator's line, with "
             "no made-up price, date or web address; for an explainer or a list, one point per beat. Fill the length: no stretching, no pauses. "
