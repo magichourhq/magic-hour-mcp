@@ -161,9 +161,28 @@ def split(beats: list[FilmBeat], pictured: frozenset[str] | set[str] = frozenset
                 clips[-1].pop()
                 clip = moved
         clips.append(clip)
+    def pull(clips: list[list[int]], i: int) -> list[list[int]] | None:   # clip i still short: move the cuts before it earlier
+        if not (i and beats[clips[i][0]].continues and len(clips[i - 1]) > 1):   # (10 + 8 + 3 s becomes 5 + 8 + 8 s), or None
+            return None
+        before, clip = clips[i - 1][:-1], [clips[i - 1][-1], *clips[i]]
+        # the moved beat starts from the last frame: everyone in it must be there or come in (plan's warning), and leaving a clip
+        # from text loses a picture of whoever is not there
+        moved, there = beats[clip[0]], set(beats[before[-1]].subjects)
+        missing = set(moved.subjects) - there
+        lost = missing and (not ENTERS.search(moved.text) or not beats[before[0]].continues and pictured.intersection(missing))
+        if lost or not fits(clip) or count(clip) > CLIP_MAX_ACTIONS:
+            return None
+        out = [*clips[:i - 1], before, clip, *clips[i + 1:]]
+        return pull(out, i) if seconds(clip) < CLIP_MIN_SECONDS else pull(out, i - 1) if seconds(before) < CLIP_MIN_SECONDS else out
+    def pulled(clips: list[list[int]]) -> list[list[int]]:
+        for i in range(len(clips)):
+            if seconds(clips[i]) < CLIP_MIN_SECONDS:
+                clips = pull(clips, i) or clips
+        return clips
     bad = lambda clips: len(clips) > 10 or any(seconds(clip) < CLIP_MIN_SECONDS and not beats[clip[0]].footage for clip in clips)   # plan refuses these
-    if shots and bad(clips) and not bad(plain := split(beats, pictured, False, free)):
-        return plain
+    if shots and bad(clips):   # the split without shot cuts first, as before; then each with its cuts moved back
+        plain = split(beats, pictured, False, free)
+        return next((option for option in (plain, pulled(clips), pulled(plain)) if not bad(option)), clips)
     return clips
 
 
@@ -183,7 +202,8 @@ def plan(story: FilmStory) -> dict[str, Any]:
         while tag.lower() in {t.lower() for t in tags.values()}:
             tag += "_"
         tags[name] = tag
-    chosen = {"model": REFERENCE_MODEL} if tags else {}   # every clip on it: one model keeps one look
+    # every clip on it: one model keeps one look. A Free account that names a model must ask for 480p
+    chosen = {"model": REFERENCE_MODEL, **({"resolution": "480p"} if story.free else {})} if tags else {}
     sound = any(beat.sounds for beat in story.beats)   # every clip or none: sound that cuts in and out between clips
     heard = {"audio": True} if sound else {}
     if len(groups) > 10:   # what assemble_film joins
@@ -322,7 +342,8 @@ def plan(story: FilmStory) -> dict[str, Any]:
             "Make the clips in order: run each clip's steps, then wait_for_video_project, and keep its id. A clip that starts "
             "from a last frame needs the clip before it finished. Leave model and resolution out unless the user chose them "
             f"(with subjects' pictures the clips name {REFERENCE_MODEL}: on a Free account add resolution 480p. A model the user "
-            "chose replaces it only if create_video_from_text says it takes that many image references at that length; "
+            "chose replaces it only if create_video_from_text says it takes that many image references at that length, with a "
+            "resolution that model offers on the account's plan in place of 480p; "
             "else tell the user the pictures would be dropped and ask; without them, plan again with no pictures); "
             "if a chosen model makes no sound and the clips have audio, tell the user the scene sounds will be missing and drop audio. "
             "Run the sound steps and wait_for_audio_project. Then call assemble, if there is one, with the ids filled in, and "
