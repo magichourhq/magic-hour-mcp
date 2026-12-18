@@ -86,6 +86,9 @@ pip install -e .
 
 ## Run locally
 
+For a sample without an API key or credits, [use the mock server](#try-a-sample-image-without-an-api-key).
+The command below starts the server with the production API by default.
+
 ```sh
 python main.py
 ```
@@ -133,11 +136,33 @@ MCP_OAUTH_ISSUER_URL=https://mcp.magichour.ai
 MCP_OAUTH_RESOURCE_URL=https://mcp.magichour.ai
 ```
 
-Override `MAGIC_HOUR_API_BASE_URL` to use a mock or another API base:
+## Try a sample image without an API key
+
+After setup, make sure port 8000 is free and disconnect any clients that use a real key on this port.
+This command sends calls from the local server to the hosted mock, including the bearer token.
+Use only the literal token `mock` and a sample prompt. Keep private content out of the mock.
 
 ```sh
 MAGIC_HOUR_API_BASE_URL=https://api.sideko.dev/v1/mock/magichour/magic-hour/latest python main.py
 ```
+
+In a second terminal with the same Python environment, run the FastMCP client:
+
+```sh
+fastmcp call http://127.0.0.1:8000/ generate_image --auth mock \
+  --input-json '{"image_count":1,"style":{"prompt":"Test image"}}'
+```
+
+Use the returned ID (currently `cuid-example`) to reopen the project, even in a new terminal:
+
+```sh
+fastmcp call http://127.0.0.1:8000/ get_image_project --auth mock id=cuid-example
+```
+
+Open `downloads[0].url` to save the [sample PNG](https://d28dkohlqf5vwj.cloudfront.net/api-assets/playground/image-perfume.png).
+The mock returns a preset image and example credit amounts. It doesn't charge your account.
+The sample is hosted outside the media domain supported by `fetch_image_download`.
+Stop the sample server with Ctrl+C before reconnecting your usual clients.
 
 ## Read-only workflow guidance
 
