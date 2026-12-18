@@ -14,6 +14,7 @@ PROMPT_MAX = 2500       # the shortest prompt limit among the video models
 VOICE_WORDS_PER_SECOND = 2.5  # the narrator's pace: the interns measured 3.0 and 2.6 (22 words in 7.3 s, 16 in 6.2 s); the slower, so a line fits
 LETTERS_PER_WORD = 7  # a line also counts a word for every 7 letters: Chinese or Japanese, numbers and web addresses have few spaces
 REFERENCE_MODEL = "minimax-h3"  # the interns' model for a clip with a subject's picture: it takes named references, on every plan
+PICTURED_MAX_SECONDS = 30  # what it makes in one call: a scene that shows a pictured subject all through stays one clip this long (the interns' rule)
 MUSIC_TAIL_SECONDS = 2  # the interns' margin: a track a little short of what was asked still lasts the film; assembly cuts the rest
 # The three checks below are the interns', each from a paid run that went wrong (their evidence is in the messages).
 ENTERS = re.compile(r"\b(enters?|entering|walks? (?:in|up|over|into)|arrives?|comes? (?:in|over|into)|joins?|appears?|steps? in(?:to)?|(?:walk|run|step)(?:s|ing)? (?:in|into)|runs? (?:in|up))\b", re.I)
@@ -76,7 +77,8 @@ class FilmStory(BaseModel, extra="forbid"):
         "clip: no actions, no people, no words on screen, no model names."))
     subjects: list[FilmSubject] = Field(default=[], max_length=6)
     beats: list[FilmBeat] = Field(min_length=1, max_length=20, description=(
-        "The story, in order. Beats that continue share a clip of up to 15 s and three actions; the film has at most 10 clips."))
+        "The story, in order. Beats that continue share a clip of up to 15 s and three actions (30 s when a subject with a picture "
+        "is in every one of them: a clip cut from a last frame cannot take the picture); the film has at most 10 clips."))
     voice: str | None = Field(None, description="The narrator: a voice_name from voices_list. Omit to choose one when the plan comes back.")
     music: str | None = Field(None, max_length=300, description=(
         "The music under the film: genre, mood, instruments. A reel, an ad or a social post gets music unless the user says "
@@ -87,14 +89,18 @@ def actions(beat: FilmBeat) -> int:
     return 1 + beat.text.count(";")   # not "then": a beat says how its one action ends with it
 
 
-def split(beats: list[FilmBeat]) -> list[list[int]]:
+def split(beats: list[FilmBeat], pictured: frozenset[str] | set[str] = frozenset()) -> list[list[int]]:
     """Beat numbers (from 0) grouped into clips: a beat that continues stays in the clip before it while the clip fits, in
-    seconds and in actions (CLIP_MAX_ACTIONS). A clip cut off this way starts from the last frame of the one before."""
+    seconds and in actions (CLIP_MAX_ACTIONS). A clip cut off this way starts from the last frame of the one before.
+    pictured: subjects with a picture; a clip made from text (not continued) that shows one in every beat holds up to
+    PICTURED_MAX_SECONDS: it takes the picture, and a clip from a last frame cannot."""
     seconds = lambda clip: sum(beats[i].seconds for i in clip)
+    fits = lambda clip: seconds(clip) <= (PICTURED_MAX_SECONDS if not beats[clip[0]].continues
+                                          and pictured.intersection(*(beats[i].subjects for i in clip)) else CLIP_MAX_SECONDS)
     count = lambda clip: sum(actions(beats[i]) for i in clip)
     cut: list[list[int]] = []
     for n, beat in enumerate(beats):   # no cut on actions before a clip is long enough to make
-        if (n and beat.continues and seconds(cut[-1]) + beat.seconds <= CLIP_MAX_SECONDS
+        if (n and beat.continues and fits([*cut[-1], n])
                 and (count(cut[-1]) + actions(beat) <= CLIP_MAX_ACTIONS or seconds(cut[-1]) < CLIP_MIN_SECONDS)):
             cut[-1].append(n)
         else:
@@ -103,10 +109,10 @@ def split(beats: list[FilmBeat]) -> list[list[int]]:
     for clip in cut:   # a leftover too short to make takes the last beat of the clip before, or else goes back into it (with the warning)
         if clips and beats[clip[0]].continues and seconds(clip) < CLIP_MIN_SECONDS:
             moved = [clips[-1][-1], *clip]
-            if seconds(clips[-1][:-1]) >= CLIP_MIN_SECONDS <= seconds(moved) <= CLIP_MAX_SECONDS and count(moved) <= CLIP_MAX_ACTIONS:
+            if seconds(clips[-1][:-1]) >= CLIP_MIN_SECONDS <= seconds(moved) and fits(moved) and count(moved) <= CLIP_MAX_ACTIONS:
                 clips[-1].pop()
                 clip = moved
-            elif seconds(clips[-1] + clip) <= CLIP_MAX_SECONDS:
+            elif fits(clips[-1] + clip):
                 clips[-1] += clip
                 continue
         clips.append(clip)
@@ -119,7 +125,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
     problems = [f"Beats name subjects that are not listed: {', '.join(unknown)}."] if unknown else []
     if story.beats[0].continues:
         problems.append("Beat 1 cannot continue: nothing comes before it.")
-    groups, clips, warnings, shot = split(story.beats), [], [], set()
+    groups, clips, warnings, shot = split(story.beats, {s.name for s in story.subjects if s.picture}), [], [], set()
     pictures = {s.name: s.picture for s in story.subjects if s.picture}
     tags: dict[str, str] = {}   # a pictured subject's reference name, as the API takes it: a letter first, unique ignoring case
     for name in pictures:
@@ -236,7 +242,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
             "from a last frame needs the clip before it finished. Leave model and resolution out unless the user chose them "
             f"(with subjects' pictures the clips name {REFERENCE_MODEL}: on a Free account add resolution 480p. A model the user "
             "chose replaces it only if create_video_from_text says it takes that many image references at that length; "
-            "else tell the user the pictures would be dropped and ask); "
+            "else tell the user the pictures would be dropped and ask; without them, plan again with no pictures); "
             "if a chosen model makes no sound and the clips have audio, tell the user the scene sounds will be missing and drop audio. "
             "Run the sound steps and wait_for_audio_project. Then call assemble, if there is one, with the ids filled in, and "
             "clips_talk true if people speak in clips made with sound and there is no narrator. "
