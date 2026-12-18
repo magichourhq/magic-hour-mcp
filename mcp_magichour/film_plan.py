@@ -11,7 +11,9 @@ CLIP_MAX_SECONDS = 15   # one generation holds a look this long; a longer scene 
 CLIP_MAX_ACTIONS = 3    # more in one generation, and the model merges or drops actions (the interns' runs)
 CLIP_MIN_SECONDS = 4    # shorter, and several video models refuse the length
 PROMPT_MAX = 2500       # the shortest prompt limit among the video models
-SPEECH_PER_SECOND = 15  # letters a narrator says
+VOICE_WORDS_PER_SECOND = 2.5  # the narrator's pace: the interns measured 3.0 and 2.6 (22 words in 7.3 s, 16 in 6.2 s); the slower, so a line fits
+LETTERS_PER_WORD = 7  # a line also counts a word for every 7 letters: Chinese or Japanese, numbers and web addresses have few spaces
+MUSIC_TAIL_SECONDS = 2  # the interns' margin: a track a little short of what was asked still lasts the film; assembly cuts the rest
 # The three checks below are the interns', each from a paid run that went wrong (their evidence is in the messages).
 ENTERS = re.compile(r"\b(enters?|entering|walks? (?:in|up|over|into)|arrives?|comes? (?:in|over|into)|joins?|appears?|steps? in(?:to)?|(?:walk|run|step)(?:s|ing)? (?:in|into)|runs? (?:in|up))\b", re.I)
 FRAMING = re.compile(r"\b(close|medium|wide|two[- ]shot|over[- ]the[- ]shoulder|from behind|aerial|overhead|top[- ]down)\b", re.I)
@@ -57,7 +59,8 @@ class FilmBeat(BaseModel, extra="forbid"):
         "What this beat sounds like, made with the clip (an espresso machine hissing, milk steaming). Any beat with sounds makes "
         "every clip with sound; some models charge more for it. Not speech and not music: the narrator and music are their own tracks."))
     says: str | None = Field(None, max_length=400, description=(
-        "A narrator's line, if any. It starts when this beat starts; keep it short enough to end before the next line."))
+        "A narrator's line, if any. It starts when this beat starts and must end before the next line: the narrator says about "
+        f"{VOICE_WORDS_PER_SECOND} words a second (10 words in 4 s). Fill that time; a line that is short leaves silence."))
 
 
 class FilmStory(BaseModel, extra="forbid"):
@@ -179,8 +182,10 @@ def plan(story: FilmStory) -> dict[str, Any]:
     total, sound, starts = sum(clip["seconds"] for clip in clips), [], [sum(b.seconds for b in story.beats[:n]) for n in range(len(story.beats))]
     lines = [(n + 1, starts[n], beat.says) for n, beat in enumerate(story.beats) if beat.says]   # each line starts with its beat
     for (n, at, says), (_, until, _) in zip(lines, [*lines[1:], (0, total, "")]):
-        if len(says) > (until - at) * SPEECH_PER_SECOND:
-            problems.append(f"Beat {n}'s line takes about {-(-len(says) // SPEECH_PER_SECOND)} s to say and has {until - at} s before the next line or the end. Shorten it.")
+        words = max(len(says.split()), round(len(says) / LETTERS_PER_WORD)) + sum(map(str.isdigit, says))   # a digit is said as a word or more
+        if words > (until - at) * VOICE_WORDS_PER_SECOND:   # in testing, 12 words in a 4 s beat ran past the film's end
+            problems.append(f"Beat {n}'s line is about {words} words: {words / VOICE_WORDS_PER_SECOND:.1f} s at the narrator's "
+                            f"{VOICE_WORDS_PER_SECOND} words a second, and {until - at} s before the next line or the end. Cut words or make the beats longer.")
     where = {i: (c + 1, starts[i] - starts[group[0]]) for c, group in enumerate(groups) for i in group}   # beat -> its clip, seconds into it
     if problems:
         return {"ok": False, "problems": problems}
@@ -192,7 +197,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
         last["narration"] = [{"id": f"<id for the line of beat {n}>", "clip": where[n - 1][0], "at": where[n - 1][1]} for n, _, _ in lines]
     if story.music:
         sound.append({"for": "music_id", "tool": "generate_music", "arguments": {
-            "duration": min(300, max(15, total)), "style": {"prompt": story.music, "instrumental": True}}})
+            "duration": min(300, max(15, total + MUSIC_TAIL_SECONDS)), "style": {"prompt": story.music, "instrumental": True}}})
         last["music_id"] = "<id from generate_music>"
     return {
         "ok": True, "seconds": total, "clips": clips, "sound": sound, "warnings": warnings,
