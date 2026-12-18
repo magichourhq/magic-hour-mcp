@@ -12,7 +12,7 @@ CLIP_MAX_ACTIONS = 3    # more in one generation, and the model merges or drops 
 CLIP_MIN_SECONDS = 4    # shorter, and several video models refuse the length
 PROMPT_MAX = 2500       # the shortest prompt limit among the video models
 VOICE_WORDS_PER_SECOND = 2.7  # the narrator's pace, the interns' measure: 22 words in 7.3 s, 16 in 6.2 s
-MUSIC_TAIL_SECONDS = 2  # music made this much longer than the film, as the interns did: it fades out over the last 2 s
+MUSIC_TAIL_SECONDS = 2  # the interns' margin: a track a little short of what was asked still lasts the film; assembly cuts the rest
 # The three checks below are the interns', each from a paid run that went wrong (their evidence is in the messages).
 ENTERS = re.compile(r"\b(enters?|entering|walks? (?:in|up|over|into)|arrives?|comes? (?:in|over|into)|joins?|appears?|steps? in(?:to)?|(?:walk|run|step)(?:s|ing)? (?:in|into)|runs? (?:in|up))\b", re.I)
 FRAMING = re.compile(r"\b(close|medium|wide|two[- ]shot|over[- ]the[- ]shoulder|from behind|aerial|overhead|top[- ]down)\b", re.I)
