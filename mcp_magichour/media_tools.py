@@ -304,8 +304,9 @@ TEXT_SIZES = {"small": 0.032, "normal": 0.052, "large": 0.075}   # letter height
 TEXT_FONT = Path(__file__).with_name("fonts") / "ArchivoBlack-Regular.ttf"   # open licence beside it; Latin letters only
 
 
-def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: float) -> Path:
-    """`text` on a clear picture of `size`: white letters with a black outline, centred, wrapped to the width."""
+def text_lines(text: str, size: tuple[int, int], share: float) -> tuple[object, int, list[str]]:
+    """The font, its size and the lines `text` wraps to in a picture of `size`. ValueError if the font has no letter for
+    a character, or the text does not fit."""
     from PIL import Image, ImageDraw, ImageFont
 
     width, height = size
@@ -315,8 +316,7 @@ def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: flo
     missing = sorted(c for c in set(text) if not c.isspace() and bytes(font.getmask(c)) == blank)
     if missing:
         raise ValueError(f"The text font has no letter for: {' '.join(missing)}. It draws Latin letters, digits and common signs.")
-    image = Image.new("RGBA", size, (0, 0, 0, 0))
-    draw = ImageDraw.Draw(image)
+    draw = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
     lines = []
     for given in text.split("\n"):
         current = ""
@@ -330,6 +330,18 @@ def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: flo
     line_height = round(points * 1.3)
     if line_height * len(lines) > height - points or max(draw.textlength(line, font=font) for line in lines) > width * 0.96:
         raise ValueError("A text does not fit in the picture. Use fewer words or a smaller size, or split it into several texts.")
+    return font, points, lines
+
+
+def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: float) -> Path:
+    """`text` on a clear picture of `size`: white letters with a black outline, centred, wrapped to the width."""
+    from PIL import Image, ImageDraw
+
+    width, height = size
+    font, points, lines = text_lines(text, size, share)
+    image = Image.new("RGBA", size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    line_height = round(points * 1.3)
     top = round(height * at) - line_height * len(lines) // 2
     top = max(round(points * 0.5), min(top, height - line_height * len(lines) - round(points * 0.5)))   # the text stays inside the frame
     for i, line in enumerate(lines):

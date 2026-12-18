@@ -666,6 +666,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "film as a new video project on the connected account. The last step of a film made clip by clip. "
             "Each narration line starts at its own time; the music starts with the film, sits under the narrator and "
             "fades out at the end; the clips' own sound is lowered under both, and the film is set to one loudness. The clips are fitted to the first clip's size and frame rate. "
+            "Words on screen are drawn last, spelled as given. "
             "Returns the new project id for wait_for_video_project. Does not generate media or spend credits."
         ),
         app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
@@ -688,19 +689,32 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "True when people speak in the clips and there is no narrator: the clips' sound stays as it is and the music goes "
             "under it. Otherwise the clips' sound goes under the music and the narrator."
         ))] = False,
+        texts: Annotated[list[FilmText], Field(max_length=20, description="Words on screen, each from a time in a clip.")] = [],
     ) -> dict[str, Any]:
-        if any(line.clip > len(ids) for line in narration):
-            raise ToolError(f"A narration line names a clip after the last one; there are {len(ids)}.")
+        if any(line.clip > len(ids) for line in [*narration, *texts]):
+            raise ToolError(f"A narration line or text names a clip after the last one; there are {len(ids)}.")
 
         def edit(sources: list[Path], out: Path) -> Path:
             film, sounds = media_tools.join(sources[:len(ids)], out.with_name("joined.mp4")), sources[len(ids):]
+            # from the clips as they came out: a clip a little shorter or longer than planned does not move the later lines and words off their pictures
+            lengths = [media_tools.probe(clip)["seconds"] for clip in sources[:len(ids)]] if sounds or texts else []
             if sounds:   # one sound track for the film: each line at its time, the music and the clips' sound under them
-                lengths, total = [media_tools.probe(clip)["seconds"] for clip in sources[:len(ids)]], media_tools.probe(film)["seconds"]
-                # from the clips as they came out: a clip a little shorter or longer than planned does not move the later lines off their pictures
+                total = media_tools.probe(film)["seconds"]
                 lines = [(file, sum(lengths[:line.clip - 1]) + line.at) for file, line in zip(sounds, narration)]
                 if any(at >= total for _, at in lines):
                     raise ValueError(f"A narration line starts after the film ends; the film is {total:.1f} s long.")
                 film = media_tools.film_sound(film, lines, sounds[-1] if music_id else None, out.with_name("sound.mp4"), music_volume, clips_talk)
+            if texts:
+                drawn = []
+                for t in texts:
+                    if t.at >= lengths[t.clip - 1]:
+                        raise ValueError(f"A text starts {t.at} s into clip {t.clip}, which came out {lengths[t.clip - 1]:.1f} s long. Start it earlier.")
+                    # no later than its clip's end, so a clip that came out short does not overlap the next one's words; rounded as
+                    # the overlay times are, so words that end as the next start do not overlap by a float error
+                    at = sum(lengths[:t.clip - 1]) + t.at
+                    drawn.append({"text": t.text, "place": t.place, "size": t.size, "start_seconds": round(at, 2),
+                                  "end_seconds": round(min(at + t.seconds, sum(lengths[:t.clip])), 2)})
+                film = media_tools.add_text(film, drawn, out.with_name("words.mp4"))
             return film.replace(out)
         sounds = [*(line.id for line in narration), *([music_id] if music_id else [])]
         return await _edit_video(ids, None, edit, [("audio", one) for one in sounds], name="Film")
@@ -1115,6 +1129,15 @@ class VideoText(BaseModel, extra="forbid"):
     size: Literal["small", "normal", "large"] = "normal"
     start_seconds: float = Field(0, ge=0, description="When the text appears.")
     end_seconds: float | None = Field(None, gt=0, description="When the text goes. Omit to keep it to the end.")
+
+
+class FilmText(BaseModel, extra="forbid"):
+    text: str = Field(min_length=1, max_length=500, description="The words, drawn as written. Long lines wrap; a line break starts a new line.")
+    place: Literal["top", "middle", "bottom"] = "bottom"
+    size: Literal["small", "normal", "large"] = "normal"
+    clip: int = Field(1, ge=1, description="The clip the words belong to, counted from 1.")
+    at: float = Field(0, ge=0, description="Seconds after that clip starts.")
+    seconds: float = Field(gt=0, description="How long they stay on screen.")
 
 
 class FilmLine(BaseModel, extra="forbid"):

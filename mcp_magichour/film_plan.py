@@ -7,6 +7,8 @@ from fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
+from .media_tools import TEXT_SIZES, text_lines
+
 CLIP_MAX_SECONDS = 15   # one generation holds a look this long; a longer scene is cut and continued from its last frame
 CLIP_MAX_ACTIONS = 3    # more in one generation, and the model merges or drops actions (the interns' runs)
 CLIP_MIN_SECONDS = 4    # shorter, and several video models refuse the length
@@ -51,7 +53,7 @@ class FilmBeat(BaseModel, extra="forbid"):
         "the one before is a new beat. A change the film must show (a pour that fills a glass, a stage of a build) is one "
         "beat for each stage. A beat that does not continue shares only the film's look and the subjects' looks with the "
         "one before: say again where it is and how things stand. Keep every detail the user gave, word for word. No "
-        "colour codes: name the colour. No words on screen: the clips are made without them."))
+        "colour codes: name the colour. No words on screen here: the clips are made without them; they go in words."))
     seconds: int = Field(ge=1, le=CLIP_MAX_SECONDS, description=(
         "How long it lasts. An action the user gives a length (it flies for 12 seconds) is a beat of that length; its "
         "start and its end (the take-off, the landing) are beats of their own. A beat that does not continue, or that "
@@ -69,6 +71,9 @@ class FilmBeat(BaseModel, extra="forbid"):
     says: str | None = Field(None, max_length=400, description=(
         "A narrator's line, if any. It starts when this beat starts and must end before the next line: the narrator says about "
         f"{VOICE_WORDS_PER_SECOND} words a second (10 words in 4 s). Fill that time; a line that is short leaves silence."))
+    words: str | None = Field(None, max_length=200, description=(
+        "Words on screen for this beat (a title, a price, a call to action), drawn over the film at assembly, spelled as given; "
+        "a video model misspells them."))
 
 
 class FilmStory(BaseModel, extra="forbid"):
@@ -260,6 +265,12 @@ def plan(story: FilmStory) -> dict[str, Any]:
         if words > (until - at) * VOICE_WORDS_PER_SECOND:   # in testing, 12 words in a 4 s beat ran past the film's end
             problems.append(f"Beat {n}'s line is about {words} words: {words / VOICE_WORDS_PER_SECOND:.1f} s at the narrator's "
                             f"{VOICE_WORDS_PER_SECOND} words a second, and {until - at} s before the next line or the end. Cut words or make the beats longer.")
+    frame = {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080)}[story.aspect_ratio]
+    for n, beat in enumerate(story.beats):   # what assemble_film would refuse, after every clip is made
+        try:
+            text_lines(beat.words, frame, TEXT_SIZES["normal"]) if beat.words else None
+        except ValueError as error:
+            problems.append(f"Beat {n + 1}'s words: {error}")
     where = {i: (c + 1, starts[i] - starts[group[0]]) for c, group in enumerate(groups) for i in group}   # beat -> its clip, seconds into it
     if problems:
         return {"ok": False, "problems": problems}
@@ -269,13 +280,15 @@ def plan(story: FilmStory) -> dict[str, Any]:
     last: dict[str, Any] = {"ids": [f"<id of clip {clip['clip']}>" for clip in clips]}
     if lines:
         last["narration"] = [{"id": f"<id for the line of beat {n}>", "clip": where[n - 1][0], "at": where[n - 1][1]} for n, _, _ in lines]
+    if texts := [{"text": b.words, "clip": where[i][0], "at": where[i][1], "seconds": b.seconds} for i, b in enumerate(story.beats) if b.words]:
+        last["texts"] = texts
     if story.music:
         sound.append({"for": "music_id", "tool": "generate_music", "arguments": {
             "duration": min(300, max(15, total + MUSIC_TAIL_SECONDS)), "style": {"prompt": story.music, "instrumental": True}}})
         last["music_id"] = "<id from generate_music>"
     return {
         "ok": True, "seconds": total, "clips": clips, "sound": sound, "warnings": warnings,
-        "assemble": {"tool": "assemble_film", "arguments": last} if len(clips) > 1 or sound else None,
+        "assemble": {"tool": "assemble_film", "arguments": last} if len(clips) > 1 or sound or texts else None,
         "how": (
             "Make the clips in order: run each clip's steps, then wait_for_video_project, and keep its id. A clip that starts "
             "from a last frame needs the clip before it finished. Leave model and resolution out unless the user chose them "
