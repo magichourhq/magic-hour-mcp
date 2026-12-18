@@ -143,7 +143,7 @@ Choose video from inputs:
 - Keep explicit aspect_ratio. If omitted: 9:16 TikTok/Reels/Shorts, 16:9 YouTube/web, 1:1 feed/profile.
 - Preserve an explicitly requested model or provider; explain unsupported settings before proposing a change.
 - Include complete spoken sentences.
-- No start image -> Text-to-Video; if listed, plan_film plans scenes without refs.
+- No start image -> Text-to-Video; if listed, plan_film plans scenes; photo refs OK.
 - Reuse references; preserve identity, style, color, lighting and aspect ratio across scenes.
   """.strip()
 VIDEO_ACCEPTED_MESSAGE = "Magic Hour accepted this video request. Rendering has not finished yet."
