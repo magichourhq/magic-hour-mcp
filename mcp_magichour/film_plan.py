@@ -77,8 +77,10 @@ class FilmBeat(BaseModel, extra="forbid"):
         "a video model misspells them."))
     footage: str | None = Field(None, description=(
         "The user's own video, shown in this beat as it is instead of a generated clip: the id of a completed video project, "
-        "or \"attached\" for a video the user attached in ChatGPT. Used from its start for seconds; the beat does not continue "
-        "and is a clip of its own. text says what it shows, for a next beat that continues from its last frame."))
+        "or \"attached\" for a video the user attached in ChatGPT. The part from footage_start for seconds is used, so it must "
+        "be that long; a longer video is several footage beats, each with its own footage_start. The beat does not continue "
+        "and is a clip of its own, which may be under 4 s. text says what it shows, for a next beat that continues from its last frame."))
+    footage_start: float = Field(0, ge=0, description="Where in the user's video this beat's part starts, in seconds.")
 
 
 class FilmStory(BaseModel, extra="forbid"):
@@ -219,9 +221,12 @@ def plan(story: FilmStory) -> dict[str, Any]:
             # the interns' sentence; music is one track for the whole film, added at assembly
             *(["Sound: only the sounds of the scene itself. No music."] if sound else []),
         ])
-        if footage := beats[0].footage:   # the user's own video, cut to its beat: nothing is generated
+        if footage := beats[0].footage:   # the user's own video, cut to its beat and set to the film's shape: nothing is generated
+            start = beats[0].footage_start
             steps = [{"tool": "trim_video", "arguments": {
-                **({"video": "<the video the user attached>"} if footage == "attached" else {"id": footage}), "end_seconds": seconds}}]
+                **({"video": f"<the video the user attached for beat {group[0] + 1}>"} if footage == "attached" else {"id": footage}),
+                "start_seconds": start, "end_seconds": start + seconds}},
+                {"tool": "reframe_video", "arguments": {"id": "<id from trim_video>", "aspect_ratio": story.aspect_ratio}}]
         elif carried:
             steps = [
                 {"tool": "get_last_frame", "arguments": {"id": f"<id of clip {n}>"}},
@@ -235,7 +240,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
         clips.append({"clip": n + 1, "beats": [i + 1 for i in group], "seconds": seconds, "steps": steps})
         if story.free and seconds > FREE_CLIP_SECONDS and not footage:   # one beat longer than a clip
             problems.append(f"Clip {n + 1} (from beat {group[0] + 1}) is {seconds} s; a Free account makes {FREE_CLIP_SECONDS} s at most. Split the beat into beats that continue.")
-        if seconds < CLIP_MIN_SECONDS:
+        if seconds < CLIP_MIN_SECONDS and not footage:
             problems.append(f"Clip {n + 1} (from beat {group[0] + 1}) is {seconds} s; a clip is at least {CLIP_MIN_SECONDS} s. Lengthen it, or shorten the beats before it so it joins them.")
         if len(prompt) > PROMPT_MAX and not footage:
             problems.append(f"Clip {n + 1}'s prompt is {len(prompt)} characters; the most is {PROMPT_MAX}. Shorten look, the subjects' looks or the beats' text.")
