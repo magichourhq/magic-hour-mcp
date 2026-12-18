@@ -161,7 +161,7 @@ def split(beats: list[FilmBeat], pictured: frozenset[str] | set[str] = frozenset
                 clips[-1].pop()
                 clip = moved
         clips.append(clip)
-    bad = lambda clips: len(clips) > 10 or any(seconds(clip) < CLIP_MIN_SECONDS for clip in clips)   # plan refuses these
+    bad = lambda clips: len(clips) > 10 or any(seconds(clip) < CLIP_MIN_SECONDS and not beats[clip[0]].footage for clip in clips)   # plan refuses these
     if shots and bad(clips) and not bad(plain := split(beats, pictured, False, free)):
         return plain
     return clips
@@ -226,6 +226,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
             steps = [{"tool": "trim_video", "arguments": {
                 **({"video": f"<the video the user attached for beat {group[0] + 1}>"} if footage == "attached" else {"id": footage}),
                 "start_seconds": start, "end_seconds": start + seconds}},
+                {"tool": "wait_for_video_project", "arguments": {"id": "<id from trim_video>"}},   # reframe reads a finished project
                 {"tool": "reframe_video", "arguments": {"id": "<id from trim_video>", "aspect_ratio": story.aspect_ratio}}]
         elif carried:
             steps = [
@@ -260,7 +261,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
                 f"Clip {n + 1} starts from the last frame of clip {n}, so it takes no pictures, and {' and '.join(lost)} "
                 f"{'is' if len(lost) == 1 else 'are'} not in that frame: the model draws {'them' if len(lost) > 1 else 'it'} from the words alone. "
                 f"Set continues to false on beat {group[0] + 1}, or show {' and '.join(lost)} in beat {group[0]} already.")
-        if sum(map(actions, beats)) > CLIP_MAX_ACTIONS:   # one beat with several, or beats too short to cut into two clips
+        if sum(map(actions, beats)) > CLIP_MAX_ACTIONS and not footage:   # one beat with several, or beats too short to cut into two clips
             warnings.append(
                 f"Clip {n + 1} holds about {sum(map(actions, beats))} actions in {seconds} s. After three, the model merges or drops actions (in testing, "
                 "seven in 12 s: a man rose into the air with the plane; three: he stayed on the sand). Give each action its own beat that "
