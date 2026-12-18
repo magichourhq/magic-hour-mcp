@@ -11,7 +11,8 @@ CLIP_MAX_SECONDS = 15   # one generation holds a look this long; a longer scene 
 CLIP_MAX_ACTIONS = 3    # more in one generation, and the model merges or drops actions (the interns' runs)
 CLIP_MIN_SECONDS = 4    # shorter, and several video models refuse the length
 PROMPT_MAX = 2500       # the shortest prompt limit among the video models
-VOICE_WORDS_PER_SECOND = 2.7  # the narrator's pace, the interns' measure: 22 words in 7.3 s, 16 in 6.2 s
+VOICE_WORDS_PER_SECOND = 2.5  # the narrator's pace: the interns measured 3.0 and 2.6 (22 words in 7.3 s, 16 in 6.2 s); the slower, so a line fits
+LETTERS_PER_WORD = 7  # a line also counts a word for every 7 letters: Chinese or Japanese, numbers and web addresses have few spaces
 MUSIC_TAIL_SECONDS = 2  # the interns' margin: a track a little short of what was asked still lasts the film; assembly cuts the rest
 # The three checks below are the interns', each from a paid run that went wrong (their evidence is in the messages).
 ENTERS = re.compile(r"\b(enters?|entering|walks? (?:in|up|over|into)|arrives?|comes? (?:in|over|into)|joins?|appears?|steps? in(?:to)?|(?:walk|run|step)(?:s|ing)? (?:in|into)|runs? (?:in|up))\b", re.I)
@@ -181,8 +182,9 @@ def plan(story: FilmStory) -> dict[str, Any]:
     total, sound, starts = sum(clip["seconds"] for clip in clips), [], [sum(b.seconds for b in story.beats[:n]) for n in range(len(story.beats))]
     lines = [(n + 1, starts[n], beat.says) for n, beat in enumerate(story.beats) if beat.says]   # each line starts with its beat
     for (n, at, says), (_, until, _) in zip(lines, [*lines[1:], (0, total, "")]):
-        if len(says.split()) > (until - at) * VOICE_WORDS_PER_SECOND:   # in testing, 12 words in a 4 s beat ran past the film's end
-            problems.append(f"Beat {n}'s line has {len(says.split())} words: about {len(says.split()) / VOICE_WORDS_PER_SECOND:.1f} s at the narrator's "
+        words = max(len(says.split()), round(len(says) / LETTERS_PER_WORD)) + sum(map(str.isdigit, says))   # a digit is said as a word or more
+        if words > (until - at) * VOICE_WORDS_PER_SECOND:   # in testing, 12 words in a 4 s beat ran past the film's end
+            problems.append(f"Beat {n}'s line is about {words} words: {words / VOICE_WORDS_PER_SECOND:.1f} s at the narrator's "
                             f"{VOICE_WORDS_PER_SECOND} words a second, and {until - at} s before the next line or the end. Cut words or make the beats longer.")
     where = {i: (c + 1, starts[i] - starts[group[0]]) for c, group in enumerate(groups) for i in group}   # beat -> its clip, seconds into it
     if problems:
