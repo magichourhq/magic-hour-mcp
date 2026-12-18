@@ -112,12 +112,14 @@ def split(beats: list[FilmBeat], pictured: frozenset[str] | set[str] = frozenset
     photo = lambda clip: not beats[clip[0]].continues and pictured.intersection(*(beats[i].subjects for i in clip))
     fits = lambda clip: seconds(clip) <= (PICTURED_MAX_SECONDS if photo(clip) else CLIP_MAX_SECONDS)
     count = lambda clip: sum(actions(beats[i]) for i in clip)
-    keeps = lambda clip, beat: not beats[clip[0]].continues and pictured.intersection(beat.subjects)   # a cut would lose its picture
+    def keeps(clip: list[int], n: int) -> bool:   # a shot cut at beat n would lose a picture shown from n to the scene's end
+        end = next((j for j in range(n + 1, len(beats)) if not beats[j].continues), len(beats))
+        return not beats[clip[0]].continues and any(pictured.intersection(beats[j].subjects) for j in range(n, end))
     changes = shot_changes(beats) if shots else set()
     cut: list[list[int]] = []
     for n, beat in enumerate(beats):   # no cut on actions or shots before a clip is long enough to make; no cut on a shot that
         if (n and beat.continues and fits([*cut[-1], n]) and (seconds(cut[-1]) < CLIP_MIN_SECONDS   # would lose a picture
-                or (count(cut[-1]) + actions(beat) <= CLIP_MAX_ACTIONS and (n not in changes or keeps(cut[-1], beat))))):
+                or (count(cut[-1]) + actions(beat) <= CLIP_MAX_ACTIONS and (n not in changes or keeps(cut[-1], n))))):
             cut[-1].append(n)
         else:
             cut.append([n])
@@ -239,7 +241,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
                 "close two-shot then wide from behind: a second umbrella came in front of the camera). " + (
                     f"The plan keeps it in one clip so the picture of {' and '.join(sorted(kept))} stays: a clip from a last frame takes "
                     "none. Set continues to false on the beat with the new shot (a new clip from text, with the picture) and say again where it is."
-                    if (kept := set(changed[0].subjects) & set(pictured)) else
+                    if (kept := {name for b in beats[beats.index(changed[0]):] for name in b.subjects} & set(pictured)) else
                     "The plan cuts at a new shot when both sides make clips of 4 s or more; here one would be shorter. Lengthen the beats, "
                     "or set continues to false on the beat with the new shot and say again where it is."))
     total, sound, starts = sum(clip["seconds"] for clip in clips), [], [sum(b.seconds for b in story.beats[:n]) for n in range(len(story.beats))]
