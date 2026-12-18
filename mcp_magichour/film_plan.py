@@ -111,11 +111,12 @@ def split(beats: list[FilmBeat], pictured: frozenset[str] | set[str] = frozenset
     photo = lambda clip: not beats[clip[0]].continues and pictured.intersection(*(beats[i].subjects for i in clip))
     fits = lambda clip: seconds(clip) <= (PICTURED_MAX_SECONDS if photo(clip) else CLIP_MAX_SECONDS)
     count = lambda clip: sum(actions(beats[i]) for i in clip)
+    keeps = lambda clip, beat: not beats[clip[0]].continues and pictured.intersection(beat.subjects)   # a cut would lose its picture
     changes = shot_changes(beats)
     cut: list[list[int]] = []
-    for n, beat in enumerate(beats):   # no cut on actions or shots before a clip is long enough to make; none on a shot in a
-        if (n and beat.continues and fits([*cut[-1], n]) and (seconds(cut[-1]) < CLIP_MIN_SECONDS   # clip with a picture, kept
-                or (count(cut[-1]) + actions(beat) <= CLIP_MAX_ACTIONS and (n not in changes or photo([*cut[-1], n]))))):
+    for n, beat in enumerate(beats):   # no cut on actions or shots before a clip is long enough to make; no cut on a shot that
+        if (n and beat.continues and fits([*cut[-1], n]) and (seconds(cut[-1]) < CLIP_MIN_SECONDS   # would lose a picture
+                or (count(cut[-1]) + actions(beat) <= CLIP_MAX_ACTIONS and (n not in changes or keeps(cut[-1], beat))))):
             cut[-1].append(n)
         else:
             cut.append([n])
@@ -226,14 +227,17 @@ def plan(story: FilmStory) -> dict[str, Any]:
         changed = []
         for k, beat in enumerate(beats):   # a new shot on a carried clip's first beat is at the cut
             if k and shot and framing(beat.text) - shot:
-                changed.append(beat.text)
+                changed.append(beat)
             shot = framing(beat.text) or shot
         if changed:
             warnings.append(
-                f"Clip {n + 1} changes the shot with no cut ({changed[0][:40]}...). The model turns a new shot inside a clip into an unclear move (in testing, "
-                "close two-shot then wide from behind: a second umbrella came in front of the camera). The plan cuts at a new shot when "
-                "both sides make clips of 4 s or more; here one would be shorter. Lengthen the beats, or set continues to false on the "
-                "beat with the new shot and say again where it is.")
+                f"Clip {n + 1} changes the shot with no cut ({changed[0].text[:40]}...). The model turns a new shot inside a clip into an unclear move (in testing, "
+                "close two-shot then wide from behind: a second umbrella came in front of the camera). " + (
+                    f"The plan keeps it in one clip so the picture of {' and '.join(sorted(kept))} stays: a clip from a last frame takes "
+                    "none. Set continues to false on the beat with the new shot (a new clip from text, with the picture) and say again where it is."
+                    if (kept := set(changed[0].subjects) & set(pictured)) else
+                    "The plan cuts at a new shot when both sides make clips of 4 s or more; here one would be shorter. Lengthen the beats, "
+                    "or set continues to false on the beat with the new shot and say again where it is."))
     total, sound, starts = sum(clip["seconds"] for clip in clips), [], [sum(b.seconds for b in story.beats[:n]) for n in range(len(story.beats))]
     lines = [(n + 1, starts[n], beat.says) for n, beat in enumerate(story.beats) if beat.says]   # each line starts with its beat
     for (n, at, says), (_, until, _) in zip(lines, [*lines[1:], (0, total, "")]):
