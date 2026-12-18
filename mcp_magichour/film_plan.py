@@ -107,7 +107,8 @@ def split(beats: list[FilmBeat], pictured: frozenset[str] | set[str] = frozenset
     from the last frame). A clip cut off this way starts from the last frame of the one before.
     pictured: subjects with a picture; a clip made from text (not continued) that shows one in every beat holds up to
     PICTURED_MAX_SECONDS: it takes the picture, and a clip from a last frame cannot.
-    shots: cut at new shots; dropped (the shots stay in their clips, with the warning) when the cuts make more than 10 clips."""
+    shots: cut at new shots; dropped (the shots stay in their clips, with the warning) when the cuts make a plan refuses (more than 10
+    clips, or one under CLIP_MIN_SECONDS) and the split without them does not."""
     seconds = lambda clip: sum(beats[i].seconds for i in clip)
     photo = lambda clip: not beats[clip[0]].continues and pictured.intersection(*(beats[i].subjects for i in clip))
     fits = lambda clip: seconds(clip) <= (PICTURED_MAX_SECONDS if photo(clip) else CLIP_MAX_SECONDS)
@@ -142,8 +143,9 @@ def split(beats: list[FilmBeat], pictured: frozenset[str] | set[str] = frozenset
                 clips[-1].pop()
                 clip = moved
         clips.append(clip)
-    if shots and len(clips) > 10:   # what assemble_film joins
-        return min(clips, split(beats, pictured, False), key=len)
+    bad = lambda clips: len(clips) > 10 or any(seconds(clip) < CLIP_MIN_SECONDS for clip in clips)   # plan refuses these
+    if shots and bad(clips) and not bad(plain := split(beats, pictured, False)):
+        return plain
     return clips
 
 
