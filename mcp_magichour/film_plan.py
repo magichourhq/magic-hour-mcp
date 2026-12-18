@@ -53,6 +53,9 @@ class FilmBeat(BaseModel, extra="forbid"):
         "True when it carries on from the beat before: same place, same people, no cut. Keep one motion that goes on "
         "(a logo forming, a jump and its landing) together this way. A beat in a new place does not continue: a clip "
         "that starts from the last one's final frame stays in that place whatever the text says."))
+    sounds: str | None = Field(None, max_length=200, description=(
+        "What this beat sounds like, made with the clip (an espresso machine hissing, milk steaming). Any beat with sounds makes "
+        "every clip with sound; some models charge more for it. Not speech and not music: the narrator and music are their own tracks."))
     says: str | None = Field(None, max_length=400, description=(
         "A narrator's line, if any. It starts when this beat starts; keep it short enough to end before the next line."))
 
@@ -108,6 +111,8 @@ def plan(story: FilmStory) -> dict[str, Any]:
     if story.beats[0].continues:
         problems.append("Beat 1 cannot continue: nothing comes before it.")
     groups, clips, warnings, shot = split(story.beats), [], [], set()
+    sound = any(beat.sounds for beat in story.beats)   # every clip or none: sound that cuts in and out between clips
+    heard = {"audio": True} if sound else {}
     if len(groups) > 10:   # what assemble_film joins
         problems.append(f"The story makes {len(groups)} clips; the most is 10. Use fewer beats, let more of them continue, or "
                         "put fewer actions in a scene: a clip holds three.")
@@ -116,7 +121,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
     for n, group in enumerate(groups):
         beats, at, shots = [story.beats[i] for i in group], 0, []
         for beat in beats:
-            shots.append(f"{at}-{at + beat.seconds} s: {beat.text}")
+            shots.append(f"{at}-{at + beat.seconds} s: {beat.text}" + (f" Sound: {beat.sounds.rstrip('.')}." if beat.sounds else ""))
             at += beat.seconds
         seconds = at
         shown = [f"{name}: {looks[name].rstrip('.')}." for name in dict.fromkeys(name for beat in beats for name in beat.subjects)]
@@ -129,16 +134,18 @@ def plan(story: FilmStory) -> dict[str, Any]:
             *shown, *shots,
             *(["End with everyone from the last action still in frame, held still for the last second."] if held else []),
             "Each action happens once, in this order. No repeated shots, no title cards, no captions, no other scenes.",
+            # the interns' sentence; music is one track for the whole film, added at assembly
+            *(["Sound: only the sounds of the scene itself. No music."] if sound else []),
         ])
         if carried:
             steps = [
                 {"tool": "get_last_frame", "arguments": {"id": f"<id of clip {n}>"}},
                 {"tool": "create_video_from_image", "arguments": {
-                    "end_seconds": seconds, "style": {"prompt": prompt}, "assets": {"image_file_path": "<file_path from get_last_frame>"}}},
+                    "end_seconds": seconds, "style": {"prompt": prompt}, **heard, "assets": {"image_file_path": "<file_path from get_last_frame>"}}},
             ]
         else:
             steps = [{"tool": "create_video_from_text", "arguments": {
-                "end_seconds": seconds, "aspect_ratio": story.aspect_ratio, "style": {"prompt": prompt}}}]
+                "end_seconds": seconds, "aspect_ratio": story.aspect_ratio, "style": {"prompt": prompt}, **heard}}]
         clips.append({"clip": n + 1, "beats": [i + 1 for i in group], "seconds": seconds, "steps": steps})
         if seconds < CLIP_MIN_SECONDS:
             problems.append(f"Clip {n + 1} (from beat {group[0] + 1}) is {seconds} s; a clip is at least {CLIP_MIN_SECONDS} s. Lengthen it, or shorten the beats before it so it joins them.")
@@ -192,8 +199,10 @@ def plan(story: FilmStory) -> dict[str, Any]:
         "assemble": {"tool": "assemble_film", "arguments": last} if len(clips) > 1 or sound else None,
         "how": (
             "Make the clips in order: run each clip's steps, then wait_for_video_project, and keep its id. A clip that starts "
-            "from a last frame needs the clip before it finished. Leave model and resolution out unless the user chose them. "
-            "Run the sound steps and wait_for_audio_project. Then call assemble, if there is one, with the ids filled in. "
+            "from a last frame needs the clip before it finished. Leave model and resolution out unless the user chose them; "
+            "if a chosen model makes no sound and the clips have audio, tell the user the scene sounds will be missing and drop audio. "
+            "Run the sound steps and wait_for_audio_project. Then call assemble, if there is one, with the ids filled in, and "
+            "clips_talk true if people speak in clips made with sound and there is no narrator. "
             "If there are warnings, fix the story and plan again before making anything, or tell the user what may go wrong."
         ),
     }
