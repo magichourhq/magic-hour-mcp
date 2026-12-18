@@ -705,8 +705,9 @@ def register_custom_tools(mcp: FastMCP) -> None:
                     raise ValueError(f"A narration line starts after the film ends; the film is {total:.1f} s long.")
                 film = media_tools.film_sound(film, lines, sounds[-1] if music_id else None, out.with_name("sound.mp4"), music_volume, clips_talk)
             if texts:
-                starts = [sum(lengths[:t.clip - 1]) + t.at for t in texts]
-                film = media_tools.add_text(film, [{"text": t.text, "place": t.place, "size": t.size, "start_seconds": at, "end_seconds": at + t.seconds}
+                starts = [sum(lengths[:t.clip - 1]) + t.at for t in texts]   # and no later than its clip's end: a clip that came out short
+                film = media_tools.add_text(film, [{"text": t.text, "place": t.place, "size": t.size, "start_seconds": at,   # does not overlap the next one's words
+                                                    "end_seconds": min(at + t.seconds, sum(lengths[:t.clip]))}
                                                    for t, at in zip(texts, starts)], out.with_name("words.mp4"))
             return film.replace(out)
         sounds = [*(line.id for line in narration), *([music_id] if music_id else [])]

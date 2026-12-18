@@ -304,6 +304,15 @@ TEXT_SIZES = {"small": 0.032, "normal": 0.052, "large": 0.075}   # letter height
 TEXT_FONT = Path(__file__).with_name("fonts") / "ArchivoBlack-Regular.ttf"   # open licence beside it; Latin letters only
 
 
+def missing_letters(text: str) -> list[str]:
+    """The letters of `text` the text font cannot draw."""
+    from PIL import ImageFont
+
+    font = ImageFont.truetype(str(TEXT_FONT), 40)
+    blank = bytes(font.getmask("\U0010ffff"))   # what the font draws for a letter it does not have
+    return sorted(c for c in set(text) if not c.isspace() and bytes(font.getmask(c)) == blank)
+
+
 def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: float) -> Path:
     """`text` on a clear picture of `size`: white letters with a black outline, centred, wrapped to the width."""
     from PIL import Image, ImageDraw, ImageFont
@@ -311,9 +320,7 @@ def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: flo
     width, height = size
     points = round(min(width, height) * share)
     font = ImageFont.truetype(str(TEXT_FONT), points)
-    blank = bytes(font.getmask("\U0010ffff"))   # what the font draws for a letter it does not have
-    missing = sorted(c for c in set(text) if not c.isspace() and bytes(font.getmask(c)) == blank)
-    if missing:
+    if missing := missing_letters(text):
         raise ValueError(f"The text font has no letter for: {' '.join(missing)}. It draws Latin letters, digits and common signs.")
     image = Image.new("RGBA", size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
