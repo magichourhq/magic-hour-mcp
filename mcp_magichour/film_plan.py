@@ -112,9 +112,15 @@ def split(beats: list[FilmBeat], pictured: frozenset[str] | set[str] = frozenset
     photo = lambda clip: not beats[clip[0]].continues and pictured.intersection(*(beats[i].subjects for i in clip))
     fits = lambda clip: seconds(clip) <= (PICTURED_MAX_SECONDS if photo(clip) else CLIP_MAX_SECONDS)
     count = lambda clip: sum(actions(beats[i]) for i in clip)
-    def keeps(clip: list[int], n: int) -> bool:   # a shot cut at beat n would lose a picture shown from n to the scene's end
-        end = next((j for j in range(n + 1, len(beats)) if not beats[j].continues), len(beats))
-        return not beats[clip[0]].continues and any(pictured.intersection(beats[j].subjects) for j in range(n, end))
+    def keeps(clip: list[int], n: int) -> bool:   # a shot cut at beat n would lose a picture in a beat that joins this clip without it
+        grown = list(clip)
+        for j in range(n, len(beats)):
+            if beats[clip[0]].continues or not beats[j].continues or not fits([*grown, j]) or count([*grown, j]) > CLIP_MAX_ACTIONS:
+                return False
+            if pictured.intersection(beats[j].subjects):
+                return True
+            grown.append(j)
+        return False
     changes = shot_changes(beats) if shots else set()
     cut: list[list[int]] = []
     for n, beat in enumerate(beats):   # no cut on actions or shots before a clip is long enough to make; no cut on a shot that
@@ -128,8 +134,9 @@ def split(beats: list[FilmBeat], pictured: frozenset[str] | set[str] = frozenset
         if clips and beats[clip[0]].continues and seconds(clip) < CLIP_MIN_SECONDS:
             moved = [clips[-1][-1], *clip]
             movable = seconds(clips[-1][:-1]) >= CLIP_MIN_SECONDS <= seconds(moved) and fits(moved) and count(moved) <= CLIP_MAX_ACTIONS
-            if fits(clips[-1] + clip) and (clip[0] in changes or not movable):   # a short new shot goes back, not the old shot's end
-                clips[-1] += clip
+            back = clips[-1] + clip   # a short new shot goes back rather than take the old shot's end, within the action limit
+            if fits(back) and (not movable or clip[0] in changes and count(back) <= CLIP_MAX_ACTIONS):
+                clips[-1] = back
                 continue
             if movable:
                 clips[-1].pop()
