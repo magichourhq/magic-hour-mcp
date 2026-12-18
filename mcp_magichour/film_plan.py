@@ -120,14 +120,14 @@ def plan(story: FilmStory) -> dict[str, Any]:
     if story.beats[0].continues:
         problems.append("Beat 1 cannot continue: nothing comes before it.")
     groups, clips, warnings, shot = split(story.beats), [], [], set()
+    pictures = {s.name: s.picture for s in story.subjects if s.picture}
     tags: dict[str, str] = {}   # a pictured subject's reference name, as the API takes it: a letter first, unique ignoring case
-    for subject in story.subjects:
-        tag = re.sub(r"[^A-Za-z0-9_-]+", "_", subject.name).strip("_-")
+    for name in pictures:
+        tag = re.sub(r"[^A-Za-z0-9_-]+", "_", name).strip("_-")
         tag = tag if tag[:1].isalpha() else f"S{tag}"
-        while subject.picture and tag.lower() in {t.lower() for t in tags.values()}:
+        while tag.lower() in {t.lower() for t in tags.values()}:
             tag += "_"
-        if subject.picture:
-            tags[subject.name] = tag
+        tags[name] = tag
     chosen = {"model": REFERENCE_MODEL} if tags else {}   # every clip on it: one model keeps one look
     sound = any(beat.sounds for beat in story.beats)   # every clip or none: sound that cuts in and out between clips
     heard = {"audio": True} if sound else {}
@@ -171,8 +171,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
         else:
             steps = [{"tool": "create_video_from_text", "arguments": {
                 "end_seconds": seconds, "aspect_ratio": story.aspect_ratio, "style": {"prompt": prompt}, **chosen, **heard,
-                **({"references": [{"name": tags[name], "file_path": next(x.picture for x in story.subjects if x.name == name)}
-                                   for name in pictured]} if pictured else {})}}]
+                **({"references": [{"name": tags[name], "file_path": pictures[name]} for name in pictured]} if pictured else {})}}]
         clips.append({"clip": n + 1, "beats": [i + 1 for i in group], "seconds": seconds, "steps": steps})
         if seconds < CLIP_MIN_SECONDS:
             problems.append(f"Clip {n + 1} (from beat {group[0] + 1}) is {seconds} s; a clip is at least {CLIP_MIN_SECONDS} s. Lengthen it, or shorten the beats before it so it joins them.")
@@ -235,7 +234,9 @@ def plan(story: FilmStory) -> dict[str, Any]:
         "how": (
             "Make the clips in order: run each clip's steps, then wait_for_video_project, and keep its id. A clip that starts "
             "from a last frame needs the clip before it finished. Leave model and resolution out unless the user chose them "
-            f"(with subjects' pictures, keep {REFERENCE_MODEL} unless the user chose a model that takes references); "
+            f"(with subjects' pictures the clips name {REFERENCE_MODEL}: on a Free account add resolution 480p. A model the user "
+            "chose replaces it only if create_video_from_text says it takes that many image references at that length; "
+            "else tell the user the pictures would be dropped and ask); "
             "if a chosen model makes no sound and the clips have audio, tell the user the scene sounds will be missing and drop audio. "
             "Run the sound steps and wait_for_audio_project. Then call assemble, if there is one, with the ids filled in, and "
             "clips_talk true if people speak in clips made with sound and there is no narrator. "
