@@ -61,7 +61,8 @@ class FilmBeat(BaseModel, extra="forbid"):
     continues: bool = Field(False, description=(
         "True when it carries on from the beat before: same place, same people, no cut. Keep one motion that goes on "
         "(a logo forming, a jump and its landing) together this way. A beat in a new place does not continue: a clip "
-        "that starts from the last one's final frame stays in that place whatever the text says."))
+        "that starts from the last one's final frame stays in that place whatever the text says. A beat that continues with a "
+        "new framing starts a new clip from the last frame, so the shot changes at a cut."))
     sounds: str | None = Field(None, max_length=200, description=(
         "What this beat sounds like, made with the clip (an espresso machine hissing, milk steaming). Any beat with sounds makes "
         "every clip with sound; some models charge more for it. Not speech and not music: the narrator and music are their own tracks."))
@@ -91,17 +92,24 @@ def actions(beat: FilmBeat) -> int:
 
 def split(beats: list[FilmBeat], pictured: frozenset[str] | set[str] = frozenset()) -> list[list[int]]:
     """Beat numbers (from 0) grouped into clips: a beat that continues stays in the clip before it while the clip fits, in
-    seconds and in actions (CLIP_MAX_ACTIONS). A clip cut off this way starts from the last frame of the one before.
+    seconds and in actions (CLIP_MAX_ACTIONS), and does not change the shot. A clip cut off this way starts from the last
+    frame of the one before.
     pictured: subjects with a picture; a clip made from text (not continued) that shows one in every beat holds up to
     PICTURED_MAX_SECONDS: it takes the picture, and a clip from a last frame cannot."""
     seconds = lambda clip: sum(beats[i].seconds for i in clip)
     fits = lambda clip: seconds(clip) <= (PICTURED_MAX_SECONDS if not beats[clip[0]].continues
                                           and pictured.intersection(*(beats[i].subjects for i in clip)) else CLIP_MAX_SECONDS)
     count = lambda clip: sum(actions(beats[i]) for i in clip)
+    shot, changes = set(), set()
+    for n, beat in enumerate(beats):   # the interns' fix for a new shot in a clip: give it its own clip, from the last frame
+        shot = shot if beat.continues else set()
+        if shot and framing(beat.text) - shot:
+            changes.add(n)
+        shot = framing(beat.text) or shot
     cut: list[list[int]] = []
-    for n, beat in enumerate(beats):   # no cut on actions before a clip is long enough to make
-        if (n and beat.continues and fits([*cut[-1], n])
-                and (count(cut[-1]) + actions(beat) <= CLIP_MAX_ACTIONS or seconds(cut[-1]) < CLIP_MIN_SECONDS)):
+    for n, beat in enumerate(beats):   # no cut on actions or shots before a clip is long enough to make
+        if (n and beat.continues and fits([*cut[-1], n]) and (seconds(cut[-1]) < CLIP_MIN_SECONDS
+                or (count(cut[-1]) + actions(beat) <= CLIP_MAX_ACTIONS and n not in changes))):
             cut[-1].append(n)
         else:
             cut.append([n])
@@ -109,7 +117,8 @@ def split(beats: list[FilmBeat], pictured: frozenset[str] | set[str] = frozenset
     for clip in cut:   # a leftover too short to make takes the last beat of the clip before, or else goes back into it (with the warning)
         if clips and beats[clip[0]].continues and seconds(clip) < CLIP_MIN_SECONDS:
             moved = [clips[-1][-1], *clip]
-            if seconds(clips[-1][:-1]) >= CLIP_MIN_SECONDS <= seconds(moved) and fits(moved) and count(moved) <= CLIP_MAX_ACTIONS:
+            if (seconds(clips[-1][:-1]) >= CLIP_MIN_SECONDS <= seconds(moved) and fits(moved) and count(moved) <= CLIP_MAX_ACTIONS
+                    and not changes.intersection(moved[1:])):
                 clips[-1].pop()
                 clip = moved
             elif fits(clips[-1] + clip):
@@ -205,15 +214,17 @@ def plan(story: FilmStory) -> dict[str, Any]:
                 "seven in 12 s: a man rose into the air with the plane; three: he stayed on the sand). Give each action its own beat that "
                 "continues, with seconds enough for two clips of 4 s or more.")
         shot = shot if carried else set()   # a carried clip starts on the shot the last one ended on
-        for beat in beats:
-            cut, shot = bool(shot and framing(beat.text) - shot), framing(beat.text) or shot
-            if cut:
-                break
-        if cut:
+        changed = []
+        for k, beat in enumerate(beats):   # a new shot on a carried clip's first beat is at the cut
+            if k and shot and framing(beat.text) - shot:
+                changed.append(beat.text)
+            shot = framing(beat.text) or shot
+        if changed:
             warnings.append(
-                f"Clip {n + 1} changes the shot with no cut ({beat.text[:40]}...). The model turns a new shot inside a clip into an unclear move (in testing, "
-                "close two-shot then wide from behind: a second umbrella came in front of the camera). Set continues to false on the beat "
-                "with the new shot and say again where it is.")
+                f"Clip {n + 1} changes the shot with no cut ({changed[0][:40]}...). The model turns a new shot inside a clip into an unclear move (in testing, "
+                "close two-shot then wide from behind: a second umbrella came in front of the camera). The plan cuts at a new shot when "
+                "both sides make clips of 4 s or more; here one would be shorter. Lengthen the beats, or set continues to false on the "
+                "beat with the new shot and say again where it is.")
     total, sound, starts = sum(clip["seconds"] for clip in clips), [], [sum(b.seconds for b in story.beats[:n]) for n in range(len(story.beats))]
     lines = [(n + 1, starts[n], beat.says) for n, beat in enumerate(story.beats) if beat.says]   # each line starts with its beat
     for (n, at, says), (_, until, _) in zip(lines, [*lines[1:], (0, total, "")]):
