@@ -15,6 +15,7 @@ from mcp.shared.exceptions import McpError
 
 from .chatgpt_media import attachment_fields, is_openai_request, with_curated_voices
 from .openapi_policies import (
+    CREDIT_PACK_ACCESS,
     IMAGE_DEFAULT_MODELS,
     SHORTER_VIDEO_GUIDANCE,
     VIDEO_QUOTE_TOOLS,
@@ -64,7 +65,7 @@ class APIErrorRecoveryMiddleware(Middleware):
                                 "If that call fails, link https://magichour.ai/pricing#credit-pack. "
                                 "If the user asks about a subscription, show https://magichour.ai/pricing. "
                                 "Ask them to use the same Magic Hour account and return here to continue. "
-                                "A qualifying pack purchase or successful Auto Reload unlocks premium models and resolutions in the web editor only. API and MCP plan limits still apply. "
+                                f"{CREDIT_PACK_ACCESS} "
                                 "When the user asks to continue, refresh get_account_info and recheck the "
                                 "original request's eligibility; balance alone is not proof. Preserve supplied "
                                 "media and explicit settings. Do not purchase, change plans or retry "

@@ -25,6 +25,12 @@ PROJECT_WAIT_TOOL_BY_ASSET = {
 
 MCP_APP_VIEW_URI = "ui://magic-hour/project-result-v1.html"
 
+CREDIT_PACK_ACCESS = (
+    "On Free, a qualifying credit pack purchase or successful Auto Reload can unlock Creator-tier "
+    "models and resolutions in the web editor, API and MCP without changing the subscription tier. "
+    "Each generation still uses credits."
+)
+
 VIDEO_CREATE_INVOCATION = {
     "invoking": "Starting your video…",
     "invoked": "Video request sent",
@@ -43,9 +49,9 @@ API_TOOL_METADATA = {
         "get_account_info",
         "Get account info",
         "Returns credit balance and subscription details for the connected account. Use to inspect "
-        "account information before choosing generation settings. Use tier, not the subscription "
-        "name or credit balance, for plan access. Read-only; this is not a request-specific cost "
-        "quote or model-eligibility check.",
+        "account information before choosing generation settings. Use tier for the current plan. "
+        "Do not infer access from a subscription name or balance. A Free account may have additional "
+        "model access from a credit pack. This read-only call cannot verify a request's price or eligibility.",
     ),
     ("GET", "/v1/saved-items"): (
         "list_saved_items",
@@ -723,7 +729,7 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
     if method == "POST" and asset_type and not is_estimate:
         guidance = (
             " Before choosing settings, read get_account_info and the current parameter "
-            "constraints. For a Free account, choose models and settings available on Free. "
+            "constraints. On Free, use Free settings unless additional access is verified. "
             "If the request needs a paid-only option, explain the requirement and any verified "
             "cost, and get explicit user opt-in before submitting it. Preserve explicit "
             "requirements and supplied inputs. Explain incompatible combinations instead of "
