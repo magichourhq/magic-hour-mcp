@@ -79,7 +79,8 @@ WORKFLOWS = {
             "Otherwise, edit only for a requested change or a problem that prevents the shot.",
             "Describe subject and camera motion in style.prompt. Preserve identity, style and lighting. "
             "Call create_video_from_image once with a supported model, resolution and duration in end_seconds.",
-            "Let the ChatGPT video card track the render. If there is no card or the user asks to wait, call wait_for_video_project with the returned id.",
+            "Let the ChatGPT video card track the render. If there is no card, the user asks to wait, or a later step needs the video "
+            "(the next clip or assemble_film in a plan_film plan), call wait_for_video_project with the returned id.",
         ],
         "example_request": "Turn this product photo into a five-second Instagram Reel. Push in slowly and keep the label in focus.",
         "follow_up": "Keep the accepted footage for captions, lip sync or later editing. For a new shot, reuse the same reference image.",
@@ -207,7 +208,8 @@ def workflow_guide(workflow: str) -> dict:
             "In ChatGPT, prefer the matching attachment fields. When a path is needed, use upload_chatgpt_image or upload_chatgpt_media. "
             "Only clients outside ChatGPT that can upload file bytes should use get_upload_urls.",
             "Save the project ID and preserve signed download URLs exactly. Use the matching wait_for_*_project tool to track progress. "
-            "If a ChatGPT video card is tracking the render, call wait_for_video_project only when the user asks to wait.",
+            "If a ChatGPT video card is tracking the render, call wait_for_video_project only when the user asks to wait "
+            "or a later step needs the video, such as the next clip or assemble_film in a plan_film plan.",
             "Record the initial credits_charged with the project ID. Reconcile that entry with "
             "the terminal project response's credits_charged when available.",
             "A timeout or failed inline download is not permission to create a replacement job. Resume the same project id; after completion, retrieve its existing download URLs.",
