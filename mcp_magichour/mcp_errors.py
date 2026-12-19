@@ -14,7 +14,12 @@ from jsonschema.validators import validator_for
 from mcp.shared.exceptions import McpError
 
 from .chatgpt_media import attachment_fields, is_openai_request, with_curated_voices
-from .openapi_policies import IMAGE_DEFAULT_MODELS, sorted_resolutions
+from .openapi_policies import (
+    IMAGE_DEFAULT_MODELS,
+    SHORTER_VIDEO_GUIDANCE,
+    VIDEO_QUOTE_TOOLS,
+    sorted_resolutions,
+)
 
 
 class APIErrorRecoveryMiddleware(Middleware):
@@ -132,6 +137,13 @@ class APIErrorRecoveryMiddleware(Middleware):
                             ):
                                 payload["error"]["credit_shortfall"] = shortfall
                             if code == "insufficient_credits":
+                                quote_tool = VIDEO_QUOTE_TOOLS.get(context.message.name)
+                                if quote_tool:
+                                    payload["error"]["next_action"] += (
+                                        " Explain the gap and refresh get_account_info. If Auto Reload is pending, "
+                                        f"wait for the balance to update. {SHORTER_VIDEO_GUIDANCE} "
+                                        f"Use tool='{quote_tool}' for the estimate."
+                                    )
                                 if no_checkout:
                                     payload["error"]["check_balance_only"] = True
                                 required = body.get("credits_required")

@@ -462,6 +462,16 @@ GENERATION_PARAMETER_DESCRIPTIONS = {
     },
 }
 
+VIDEO_QUOTE_TOOLS = {
+    "create_video_from_image": "image-to-video",
+    "create_video_from_text": "text-to-video",
+}
+SHORTER_VIDEO_GUIDANCE = (
+    "If credits fall short and estimate_video is available, price one shorter supported duration "
+    "only if it still meets the request. Keep the model, media and other settings. Offer the clip "
+    "with its cost only if eligible and within the balance. Get approval before changing duration."
+)
+
 # Observed from API 402 plan_upgrade_required errors; no published source. The API enforces the cap.
 _FREE_CAP_TAIL = (
     "enforced by the API and may change. When the user gave no duration, choose one within it. "
@@ -719,6 +729,13 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
             "requirements and supplied inputs. Explain incompatible combinations instead of "
             "submitting them. Credit balance alone does not establish eligibility or affordability."
         )
+        quote_tool = VIDEO_QUOTE_TOOLS.get(metadata[0]) if metadata else None
+        if quote_tool:
+            guidance += (
+                " On Free with Auto Reload disabled, if estimate_video is listed, call it before submitting "
+                f"with tool='{quote_tool}' and the same pricing inputs. If estimated_credits exceeds "
+                f"get_account_info.credits, explain the gap and do not submit. {SHORTER_VIDEO_GUIDANCE}"
+            )
         if guidance not in operation.get("description", ""):
             operation["description"] = operation.get("description", "") + guidance
         if metadata and _operation_mentions_file_path(operation) and not attachment_fields(metadata[0]):
