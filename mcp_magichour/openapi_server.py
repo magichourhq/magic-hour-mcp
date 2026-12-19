@@ -127,31 +127,32 @@ Create and edit images and video, generate music and speech, clone voices, and r
 Sign in for tool calls.
 Quote with tool and accepted pricing fields; quotes don't check balance or model eligibility. For a complete request, default to one eligible result without a budget question. Respect explicit settings and limits; never invent a quote. Estimates never authorize spending.
 get_workflow_guide gives static inputs/docs/review, not account eligibility.
-After creation, use matching wait_for_*_project unless a video card shows.
+After creation, use matching wait_for_*_project unless a video card shows and nothing later needs it.
 For *_file_path, never send sandbox paths (/mnt/data/...). Upload native attachments with upload_chatgpt_image or upload_chatgpt_media; use returned file_path. PUT other local bytes via get_upload_urls. Public URLs must fetch raw bytes. Preserve signed URLs and query parameters; never append expiry metadata.
 Omit unrequested options only when defaults are eligible. Image Editor defaults fit the plan; omit model, resolution and count unless the user chose them.
 Balance does not unlock restricted settings.
-If credits are short, keep inputs and recheck after refill.
+If credits are short, keep inputs; recheck on refill.
 On tier restrictions, explain the block; never retry unchanged or blindly remove fields.
 
 Choose video from inputs:
 
-- Approved image -> create_video_from_image; edit only for a requested visual change or a source problem that prevents the shot.
+- Approved image -> create_video_from_image; edit only for a requested visual change or a source problem blocking the shot.
 - Still portrait + audio -> create_talking_photo; text alone is not audio.
 - Existing video + replacement audio -> create_lip_sync_video.
 - Choose models from the current schema that fit the inputs, settings and verified account eligibility.
-- Keep explicit aspect_ratio. If omitted: 9:16 TikTok/Reels/Shorts, 16:9 YouTube/web, 1:1 feed/profile.
-- Preserve an explicitly requested model or provider; explain unsupported settings before proposing a change.
+- Keep explicit aspect_ratio. Else: 9:16 TikTok/Reels/Shorts, 16:9 YouTube/web, 1:1 feed.
+- Preserve an explicitly requested model or provider; explain unsupported settings before proposing changes.
 - Include complete spoken sentences.
 - No start image -> Text-to-Video; if listed, plan_film plans scenes; photo refs OK.
-- Reuse references; preserve identity, style, color, lighting and aspect ratio across scenes.
+- Reuse references; preserve identity, style, color, lighting, aspect ratio across scenes.
   """.strip()
 VIDEO_ACCEPTED_MESSAGE = "Magic Hour accepted this video request. Rendering has not finished yet."
 # For the model, not the card. In ChatGPT a wait call would replace the live card with its own.
 VIDEO_NEXT_STEP = (
     "The result card tracks this render until Play and Download appear. "
     "Call wait_for_video_project with this id only if the user asks, no card is shown, or a later step needs "
-    "this video, such as the next clip or assemble_film in a plan_film plan: then make every step without stopping."
+    "this video, such as the next clip or assemble_film in a plan_film plan: then go on to the next planned step. "
+    "Stop to tell or ask the user where the plan says to, or if a clip fails."
 )
 MCP_SERVER_CARD_PATH = "/.well-known/mcp/server-card.json"
 MCP_CLIENT_CONFIG_PATHS = ("/mcp.json", "/.well-known/mcp.json")
