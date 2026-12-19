@@ -28,6 +28,14 @@ the finished video. Check account eligibility and cost before spending credits.â
 Use `get_workflow_guide` for the ordered tool steps and output review.
 After a tool-name update, refresh the clientâ€™s cached tool catalog or reconnect.
 Use the names returned by `tools/list`; dated example receipts keep their original IDs.
+
+If tool definitions take up too much context, connect to
+`https://mcp.magichour.ai/?profile=core`. This filters `tools/list` to the
+[core tools](mcp_magichour/tool_profiles.py), including `get_account_info` and
+`get_upload_urls`. To see `get_workflow_guide` and the `estimate_*` tools,
+remove `?profile=core` and refresh the tool list. The server ignores the
+profile for requests it identifies as OpenAI or ChatGPT.
+
 For documentation search while coding, use the separate
 [API Docs MCP](https://docs.magichour.ai/integration/api-docs-mcp).
 
