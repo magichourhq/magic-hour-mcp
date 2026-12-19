@@ -1,0 +1,11 @@
+{
+  "name": "magichourhq",
+  "owner": { "name": "Magic Hour" },
+  "plugins": [
+    {
+      "name": "magic-hour-mcp",
+      "description": "Create images, video and audio or retrieve an existing Magic Hour project by ID.",
+      "source": "./plugins/magic-hour-mcp"
+    }
+  ]
+}

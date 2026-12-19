@@ -39,6 +39,23 @@ Docs:
 - `docs/detailed-step-by-step-integration.md` - full backend integration guide
 - `docs/api-reference.md` - generated API reference
 
+### GitHub Copilot CLI
+
+If you already use the hosted Magic Hour server in Copilot, keep that connection.
+Otherwise, install the [Magic Hour MCP](https://magichour.ai/mcp) plugin from this repository:
+
+```sh
+copilot plugin marketplace add magichourhq/magic-hour-mcp
+copilot plugin install magic-hour-mcp@magichourhq
+copilot mcp list
+```
+
+Open a new Copilot session and use `/mcp show` to find the server. If sign-in is
+required, run `/mcp auth <server-name>` with the name shown and authorize Magic Hour
+in your browser. Verify access with `get_account_info` before spending credits.
+If a job is still rendering, give Copilot its project ID and ask it to wait for
+that project. Starting a new generation can charge you again.
+
 ## Evaluate a paid workflow
 
 Use the [workload evaluation guide](https://docs.magichour.ai/integration/evaluating-media-apis)
