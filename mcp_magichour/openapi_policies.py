@@ -702,6 +702,20 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
             "endpoint with that id to retrieve detected faces before doing individual face swaps."
         )
 
+    if method == "GET" and path == "/v1/estimate/video":
+        additions.append(
+            "For `image-to-video` and `text-to-video`, check the matching create tool's duration and "
+            "resolution limits before quoting. A quote can price an unsupported duration. "
+            "When eligible, omit unrequested `model` or `resolution` fields from both the quote "
+            "and create request. For example, `kling-4.5-preview` defaults to `480p` and rejects "
+            "`720p`. The legacy `kling-2.5-audio` option requests audio by default, but its "
+            "replacement, Kling 2.6, cannot generate audio. Ask before switching models or muting it. "
+            "For `ai-ugc-ad` and `character-replace`, include both a specific "
+            "`model` (never `default`) and a supported `resolution`. For `audio-to-video` and "
+            "`ai-video-upscaler`, include `resolution`. Match the intended create settings. "
+            "Ask before changing an explicit choice."
+        )
+
     is_estimate = method == "POST" and path in GENERATION_ESTIMATE_PATHS
     if is_estimate:
         additions.append(
