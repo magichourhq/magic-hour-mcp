@@ -3,13 +3,14 @@ import { useEffect, useEffectEvent, useRef, useState, type MouseEvent, type Synt
 import { captureUiError, captureUiResult } from "./analytics";
 import { compareWith, followCompared, startComparing, type ComparedOutputs } from "./features/compare/compare";
 import { ComparePane, CompareView } from "./features/compare/compare-view";
-import { draftReadyMessage, followUpsFor, sourceInstructionsFor, type FollowUp } from "./features/follow-ups/follow-ups";
+import { draftReadyMessage, followUpsFor, sourceInstructionsFor, type DraftAction } from "./features/follow-ups/follow-ups";
 import { MoreMenu } from "./features/follow-ups/more-menu";
 
 type MediaType = "image" | "video" | "audio" | "media";
 /** Media types whose finished results can open follow-up drafts. */
 const DRAFT_MEDIA_TYPES: MediaType[] = ["image", "video", "audio"];
 const UI_READ_ORIGIN = "magic-hour/ui-read";
+const MAGIC_HOUR_LIBRARY_URL = "https://magichour.ai/my-library";
 type ReadAction = "status" | "preview" | "download";
 type ResultState = {
   toolOutput: unknown;
@@ -252,6 +253,7 @@ export default function App() {
   const { toolOutput, selectedOutput, comparedOutputs, previewRevision, pendingRead, feedback } = result;
   const activeRead = useRef<ResultState["pendingRead"]>(null);
   const [trackingRevision, setTrackingRevision] = useState(0);
+  const handledRevision = useRef(0);
   const [canFullscreen, setCanFullscreen] = useState(false);
   const [openingDraft, setOpeningDraft] = useState(false);
   const [draftFeedback, setDraftFeedback] = useState<string | null>(null);
@@ -321,9 +323,10 @@ export default function App() {
   const hostCanOpenDrafts = Boolean(hostCapabilities?.message?.text && hostCapabilities.experimental?.["openai/message"]);
   const canOpenDraft = Boolean(status === "complete" && DRAFT_MEDIA_TYPES.includes(type) && project.project_type === type
     && projectId && downloadUrl && hostCanOpenDrafts);
-  /** Follow-up actions for this result: on the card and under More. */
-  const followUps = followUpsFor(type, project.type);
-  const showFollowUps = canOpenDraft && followUps.visible.length > 0;
+  const canOpenExternalLink = Boolean(chatGpt?.openExternal || hostCapabilities?.openLinks);
+  const libraryVideoId = projectId ?? optionalText(project.library_video_id);
+  const canOpenInMagicHour = canOpenExternalLink && libraryVideoId !== null && status === "complete" && project.project_type === "video"
+    && rawUrls.length === 1;
   const canReadProject = Boolean(projectId && ["image", "video", "audio"].includes(String(project.project_type))
     && !isFailed(status) && hostCapabilities?.serverTools);
   const waitingForResult = WAITING_STATUSES.has(status);
@@ -334,6 +337,25 @@ export default function App() {
   const model = optionalText(project.model) ?? optionalText(style.model);
   const tone = toneOf(status);
   const message = cardMessage({ project, status, tone, showVideoHint: type === "video" && waitingForResult && canReadProject });
+
+  const openExternalLink = async (href: string) => {
+    if (chatGpt?.openExternal) await chatGpt.openExternal({ href, redirectUrl: false });
+    else if ((await app?.openLink({ url: href }))?.isError) throw new Error("External link rejected");
+  };
+
+  const openInMagicHour = async () => {
+    if (!canOpenInMagicHour || openingDraft) return;
+    const libraryUrl = `${MAGIC_HOUR_LIBRARY_URL}?${new URLSearchParams({ videoId: libraryVideoId })}`;
+    setDraftFeedback(null);
+    setOpeningDraft(true);
+    try {
+      await openExternalLink(libraryUrl);
+    } catch {
+      setDraftFeedback("Could not open Magic Hour. Try again.");
+    } finally {
+      setOpeningDraft(false);
+    }
+  };
 
   const openDownload = async (event: MouseEvent<HTMLAnchorElement>) => {
     if (projectId && downloadUrl && type !== "media") void captureUiResult("download_requested", projectId, type, downloadUrl);
@@ -385,8 +407,8 @@ export default function App() {
       if (activeRead.current !== request) return true;
       if (!canReadProject) throw new Error("Project recovery unavailable");
       const response = await app.callServerTool({
-        name: `wait_for_${projectType}_project`,
-        arguments: { id, timeout_seconds: 5, include_inline_downloads: false, max_inline_downloads: 0 },
+        name: `get_${projectType}_project`,
+        arguments: { id },
         _meta: { [UI_READ_ORIGIN]: readOrigin },
       });
       if (activeRead.current !== request) return true;
@@ -427,12 +449,15 @@ export default function App() {
   };
 
   const trackProject = useEffectEvent(async (action: "resume" | "check" | "pause") => {
-    if (!canReadProject || (action !== "resume" && (!waitingForResult || feedback))) return "stop";
+    // Mount and tab-return resumes read only waiting projects; a Check status click (new revision) always reads.
+    const manual = action === "resume" && handledRevision.current !== trackingRevision;
+    if (!canReadProject || (!manual && !waitingForResult) || (action !== "resume" && feedback)) return "stop";
     if (action === "pause") {
       setResult((current) => ({ ...current, feedback: { message: "This is taking longer than expected. You can keep checking this result.", action: "status", label: "Continue checking" } }));
       return "stop";
     }
     if (activeRead.current) return "busy";
+    handledRevision.current = trackingRevision;
     await readProject();
     return "checked";
   });
@@ -496,7 +521,7 @@ export default function App() {
    * It never calls a tool, so nothing is generated or charged until the user sends it.
    * @param action The follow-up action the user clicked.
    */
-  const openDraft = async (action: FollowUp) => {
+  const openDraft = async (action: DraftAction) => {
     if (!app || !canOpenDraft || !projectId || !downloadUrl || openingDraft) return;
     const outputNumber = rawUrls.findIndex((value) => safeMediaUrl(value) === downloadUrl) + 1;
     const sourceInstructions = sourceInstructionsFor(type);
@@ -523,6 +548,12 @@ export default function App() {
       setOpeningDraft(false);
     }
   };
+
+  const followUps = followUpsFor(project.project_type, project.type, {
+    openDraft: canOpenDraft ? openDraft : undefined,
+    openInMagicHour: canOpenInMagicHour ? openInMagicHour : undefined,
+  });
+  const showFollowUps = followUps.visible.length > 0 || followUps.more.length > 0;
 
   const hasImageOutputs = urls.length > 1 && type === "image";
   const compared = hasImageOutputs ? comparedOutputs : null;
@@ -593,12 +624,11 @@ export default function App() {
     const checkOnly = Boolean(chatGpt || apiError.check_balance_only === true);
     const creditMessage = shortfall ? `This request needs ${shortfall} more credit${shortfall === 1 ? "" : "s"}` : "This request needs more credits";
     const viewPlans = async (event: MouseEvent<HTMLAnchorElement>) => {
-      if (!chatGpt?.openExternal && !hostCapabilities?.openLinks) return;
+      if (!canOpenExternalLink) return;
       event.preventDefault();
       const href = event.currentTarget.href;
       try {
-        if (chatGpt?.openExternal) await chatGpt.openExternal({ href, redirectUrl: false });
-        else if ((await app?.openLink({ url: href }))?.isError) throw new Error();
+        await openExternalLink(href);
       } catch {
         setDraftFeedback(`Could not open the pricing page. Visit ${href} in your browser.`);
       }
@@ -700,7 +730,11 @@ export default function App() {
         {status === "complete" && pendingRead && <p className="draft-feedback" role="status">{readBusyLabel}</p>}
         {feedback && <div className="draft-feedback" role="status">
           <p>{feedback.message}</p>
-          {(canReadProject || feedback.action === "download") && <button className="action action-secondary" type="button" disabled={pendingRead !== null} onClick={() => feedback.action === "status" ? setTrackingRevision((revision) => revision + 1) : void readProject(feedback.action)}>{feedback.label ?? "Try again"}</button>}
+          <div className="media-actions">
+            {(canReadProject || feedback.action === "download") && <button className="action action-secondary" type="button" disabled={pendingRead !== null} onClick={() => feedback.action === "status" ? setTrackingRevision((revision) => revision + 1) : void readProject(feedback.action)}>{feedback.label ?? "Try again"}</button>}
+
+            {feedback.action === "download" && followUps.downloadError && <button className="action action-secondary" type="button" disabled={openingDraft} onClick={followUps.downloadError.onClick}>{followUps.downloadError.label}</button>}
+          </div>
         </div>}
         {hasImageOutputs && <div className="output-row">
           <div className="output-thumbnails" role="group" aria-label="Image outputs">
@@ -751,10 +785,10 @@ export default function App() {
         </div>
         {showFollowUps && <div className="media-actions" role="group" aria-label="Follow-up actions">
           {followUps.visible.map((action) => (
-            <button key={action.id} className="action action-secondary" type="button" disabled={openingDraft} onClick={() => openDraft(action)}>{action.label}</button>
+            <button key={action.id} className="action action-secondary" type="button" disabled={openingDraft} onClick={action.onClick}>{action.label}</button>
           ))}
           {/** Keyed by the selected output's path, so picking another output closes the menu but a re-signed URL doesn't. */}
-          <MoreMenu key={`${projectId}:${new URL(downloadUrl).pathname}`} items={followUps.more} disabled={openingDraft} onSelect={(action) => void openDraft(action)} />
+          <MoreMenu key={`${projectId}:${downloadUrl ? new URL(downloadUrl).pathname : ""}`} items={followUps.more} disabled={openingDraft} />
         </div>}
         {draftFeedback && <p className="draft-feedback" role="status">{draftFeedback}</p>}
       </section>

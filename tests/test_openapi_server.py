@@ -1,3 +1,4 @@
+import asyncio
 import json
 import re
 import unittest
@@ -115,6 +116,41 @@ class OpenApiServerTests(unittest.IsolatedAsyncioTestCase):
                     [item["expires_at"] for item in project["download_expiration_metadata"]],
                     [item["expires_at"] for item in expected],
                 )
+
+    async def test_card_status_read_uses_get_project_and_keeps_ui_read_origin(self):
+        from uuid import uuid4
+
+        from mcp_magichour.openapi_auth import BearerPassthroughAuth, _authorization_header
+        from mcp_magichour.project_result_app import UI_READ_ORIGIN
+
+        origin = str(uuid4())
+        seen = []
+        body = {
+            "id": "vid-1", "name": "Clip", "status": "rendering", "type": "TEXT_TO_VIDEO", "created_at": "2026-01-01T00:00:00Z",
+            "width": 512, "height": 512, "enabled": True, "start_seconds": 0, "end_seconds": 5, "credits_charged": 1,
+            "fps": 30, "error": None, "downloads": [],
+        }
+
+        def upstream(request):
+            seen.append((request.method, request.url.path))
+            return httpx.Response(200, json=body)
+
+        token = _authorization_header.set("Bearer synthetic-test-token")
+        try:
+            async with httpx.AsyncClient(
+                base_url="https://api.example.test", auth=BearerPassthroughAuth(), transport=httpx.MockTransport(upstream),
+            ) as api:
+                with patch("mcp_magichour.openapi_server.build_api_client", return_value=api):
+                    server = create_mcp()
+                async with Client(server) as caller:
+                    result = await caller.call_tool("get_video_project", {"id": "vid-1"}, meta={UI_READ_ORIGIN: origin})
+        finally:
+            _authorization_header.reset(token)
+
+        self.assertEqual(seen, [("GET", "/v1/video-projects/vid-1")])
+        project = result.structured_content
+        self.assertEqual((project["id"], project["status"], project["project_type"]), ("vid-1", "rendering", "video"))
+        self.assertEqual(project[UI_READ_ORIGIN], origin)
 
     async def test_metadata_fits_claude_code_utf8_budget(self):
         from mcp_magichour.openapi_server import MCP_SERVER_INSTRUCTIONS
@@ -237,6 +273,16 @@ class OpenApiServerTests(unittest.IsolatedAsyncioTestCase):
     async def test_media_fetch_rejects_non_magic_hour_url(self):
         with self.assertRaisesRegex(ValueError, "download_url must use https://videos.magichour.ai"):
             await _fetch_media_bytes("https://example.test/output.mp4", "video/", 1024)
+        with patch("mcp_magichour.openapi_server.httpx.AsyncClient") as client:
+            for url in (
+                "https://videos.magichour.ai:8443/output.mp4",
+                "https://user:pass@videos.magichour.ai/output.mp4",
+                "https://videos.magichour.ai/output.mp4#frag",
+                "https://videos.magichour.ai:bad/output.mp4",
+            ):
+                with self.subTest(url=url), self.assertRaisesRegex(ValueError, "download_url must use"):
+                    await _fetch_media_bytes(url, "video/", 1024)
+        client.assert_not_called()
 
     async def test_fetch_refreshes_only_the_same_output_of_the_existing_project(self):
         old = "https://videos.magichour.ai/p/second.png?sig=old"
@@ -422,6 +468,47 @@ class OpenApiServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(structured_content["downloads"], [{"url": "https://videos.magichour.ai/id/output.wav?sig=123"}])
         self.assertNotIn("expires_at", structured_content["downloads"][0])
         self.assertEqual(structured_content["download_expiration_metadata"][0]["expires_at"], "2026-07-04T15:23:44.751Z")
+
+
+class SharedApiClientTests(unittest.IsolatedAsyncioTestCase):
+    """Against a real loopback HTTP server that counts accepted TCP connections."""
+
+    async def asyncSetUp(self):
+        self.connections = 0
+
+        async def serve(reader, writer):
+            self.connections += 1
+            while True:
+                try:
+                    path = (await reader.readuntil(b"\r\n\r\n")).split()[1]
+                except asyncio.IncompleteReadError:
+                    break
+                body = json.dumps({"id": "acc-1", "email": None, "tier": "free", "credits": 10, "subscription": None,
+                                   "auto_reload": {"status": "disabled"}} if path == b"/v1/account" else
+                                  {"id": "p1", "status": "complete", "downloads": []}).encode()
+                writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body))
+            writer.close()
+
+        server = await asyncio.start_server(serve, "127.0.0.1", 0)
+        self.addAsyncCleanup(server.wait_closed)
+        self.addCleanup(server.close)
+        base_url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        self.enterContext(patch.dict("os.environ", {"MAGIC_HOUR_API_BASE_URL": base_url}))
+        self.mcp = create_mcp()
+        from mcp_magichour.openapi_auth import _authorization_header
+        self.addCleanup(_authorization_header.reset, _authorization_header.set("Bearer synthetic-test-token"))
+
+    async def test_openapi_tools_work_after_a_lifespan_restart(self):
+        for _ in range(2):
+            async with Client(self.mcp) as caller:
+                result = await caller.call_tool("get_account_info", {})
+                self.assertEqual(result.structured_content["id"], "acc-1")
+
+    async def test_repeated_custom_tool_calls_reuse_one_connection(self):
+        async with Client(self.mcp) as caller:
+            for _ in range(5):
+                await caller.call_tool("wait_for_video_project", {"id": "p1", "poll_interval_seconds": 0})
+        self.assertEqual(self.connections, 1)
 
 
 if __name__ == "__main__":

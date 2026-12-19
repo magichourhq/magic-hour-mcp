@@ -49,9 +49,9 @@ class AgentWorkflowTests(unittest.IsolatedAsyncioTestCase):
             if request.url.host == "files.oaiusercontent.com":   # a ChatGPT attachment
                 return httpx.Response(200, content=VIDEO, headers={"Content-Type": "video/mp4"})
             if request.url.host == "videos.magichour.ai":
-                self.assertEqual(str(request.url), DOWNLOAD)
+                self.assertIn(str(request.url), (DOWNLOAD, DOWNLOAD + "&image=1"))
                 self.assertNotIn("authorization", request.headers)
-                return httpx.Response(200, content=VIDEO, headers={"Content-Type": "video/mp4"})
+                return httpx.Response(200, content=IMAGE if str(request.url).endswith("&image=1") else VIDEO)
             self.assertEqual(request.url.host, "api.example.test", "Unexpected network target")
             path = request.url.path
             if path == "/v1/account":
@@ -77,7 +77,7 @@ class AgentWorkflowTests(unittest.IsolatedAsyncioTestCase):
                 if path == "/v1/ai-ugc-ad":
                     result["estimated_frame_cost"] = 1
                 return httpx.Response(200, json=result)
-            if path.startswith(("/v1/video-projects/", "/v1/audio-projects/")):
+            if path.startswith(("/v1/video-projects/", "/v1/audio-projects/", "/v1/image-projects/")):
                 if self.poll_error_once:
                     self.poll_error_once = False
                     return httpx.Response(503, json={"message": "Synthetic temporary outage"})
@@ -87,7 +87,8 @@ class AgentWorkflowTests(unittest.IsolatedAsyncioTestCase):
                 job["polls"] += 1
                 result = {"id": project_id, "status": status, "credits_charged": 1}
                 if status == "complete":
-                    result["downloads"] = [{"url": DOWNLOAD, "expires_at": "2030-01-01T00:00:00Z"}]
+                    url = DOWNLOAD + "&image=1" if "/image-projects/" in path else DOWNLOAD   # an image project holds a picture
+                    result["downloads"] = [{"url": url, "expires_at": "2030-01-01T00:00:00Z"}]
                 elif status == "error":
                     result["error"] = {"code": "TEST_ERROR", "message": "Synthetic provider failure"}
                 return httpx.Response(200, json=result)
@@ -181,6 +182,22 @@ class AgentWorkflowTests(unittest.IsolatedAsyncioTestCase):
         scored = data(await self.caller.call_tool("add_sound_to_video", {"id": "job-1", "audio_id": "job-1"}))
         self.assertIn(("GET", "https://api.example.test/v1/audio-projects/job-1"), self.requests)   # the sound is read as an audio project
         self.assertAlmostEqual(self.jobs[scored["id"]]["payload"]["end_seconds"], 1.0, delta=0.1)   # the video's length
+        marked = data(await self.caller.call_tool("add_picture_to_video", {"id": "job-1", "image_id": "job-1"}))
+        self.assertIn(("GET", "https://api.example.test/v1/image-projects/job-1"), self.requests)   # the picture is read as an image project
+        self.assertEqual(self.jobs[marked["id"]]["path"], "/v1/video-import")
+
+    async def test_film_plan_groups_beats_into_clips_and_names_the_calls(self):
+        beat = {"text": "Dev sits down.", "seconds": 7}
+        plan = data(await self.caller.call_tool("plan_film", {"story": {"aspect_ratio": "9:16", "look": "A barber shop.", "music": "soul", "beats": [
+            {**beat, "says": "Every Saturday."}, {**beat, "continues": True}, {**beat, "continues": True}, beat,
+        ]}}))
+        self.assertEqual([clip["beats"] for clip in plan["clips"]], [[1, 2], [3], [4]])   # 15 s a clip: beat 3 starts a new one
+        self.assertEqual([[step["tool"] for step in clip["steps"]] for clip in plan["clips"]], [
+            ["create_video_from_text"], ["get_last_frame", "create_video_from_image"], ["create_video_from_text"]])
+        self.assertEqual(plan["assemble"]["arguments"]["narration"], [{"id": "<id for the line of beat 1>", "clip": 1, "at": 0}])
+        self.upload_host, self.jobs["job-1"] = "videos.magichour.ai", {"path": "/v1/text-to-video", "payload": {}, "polls": 1}
+        film = data(await self.caller.call_tool("assemble_film", {"ids": ["job-1"], "music_id": "job-1"}))   # one clip with music is a film too
+        self.assertAlmostEqual(self.jobs[film["id"]]["payload"]["end_seconds"], 1.0, delta=0.1)
 
     async def test_video_create_result_opens_pending_card(self):
         result = await self.caller.call_tool("create_video_from_text", {

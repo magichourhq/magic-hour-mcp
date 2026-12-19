@@ -44,14 +44,14 @@ On tier restrictions, explain the block; never retry unchanged or blindly remove
 
 Choose video from inputs:
 
-- Approved image -> create_video_from_image directly; edit only for a requested visual change or a source problem that prevents the shot.
+- Approved image -> create_video_from_image; edit only for a requested visual change or a source problem that prevents the shot.
 - Still portrait + audio -> create_talking_photo; text alone is not audio.
 - Existing video + replacement audio -> create_lip_sync_video.
 - Choose models from the current schema that fit the inputs, settings and verified account eligibility.
 - Keep explicit aspect_ratio. If omitted: 9:16 TikTok/Reels/Shorts, 16:9 YouTube/web, 1:1 feed/profile.
 - Preserve an explicitly requested model or provider; explain unsupported settings before proposing a change.
 - Include complete spoken sentences.
-- Use Text-to-Video when no supplied starting image is required.
+- No start image -> Text-to-Video; if listed, plan_film plans scenes; photo refs OK.
 - Reuse references; preserve identity, style, color, lighting and aspect ratio across scenes.
   """.strip()
 
@@ -159,6 +159,7 @@ class ChatGPTDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(style_response.status_code, 200)
         self.assertEqual(script_response.headers["access-control-allow-origin"], "*")
         self.assertEqual(style_response.headers["access-control-allow-origin"], "*")
+        self.assertEqual(script_response.headers["cache-control"], "public, max-age=31536000, immutable")
         self.assertIn("ui/notifications/tool-result", script_response.text)
         self.assertIn("ui/download-file", script_response.text)
         self.assertIn("ui/request-display-mode", script_response.text)
@@ -217,7 +218,8 @@ class ChatGPTDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(
             all(
                 {"name", "description"} <= tool.keys()
-                and ("inputSchema" in tool or "parameters" in tool)
+                and "inputSchema" in tool
+                and not {"parameters", "output_schema", "tags"} & tool.keys()
                 for tool in card["tools"]
             )
         )

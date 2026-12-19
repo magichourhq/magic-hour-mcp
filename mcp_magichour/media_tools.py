@@ -6,6 +6,7 @@ ffmpeg comes from the PATH, else from the imageio-ffmpeg package (a server with 
 from __future__ import annotations
 
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -54,17 +55,20 @@ def _ffmpeg(args: list[str], capture: bool = False) -> str:
 
 def probe(file: Path) -> dict:
     """Length, size and whether there is a sound track. With ffprobe when it exists, else from ffmpeg's own report.
-    The size is as shown: a phone video stored sideways with a rotation flag reports its turned width and height."""
+    The size is as shown: a phone video stored sideways with a rotation flag reports its turned width and height.
+    sar: how wide a pixel is shown, 1 for square pixels (a 1440x1080 video with sar 4/3 is shown 1920x1080)."""
     if shutil.which("ffprobe"):
-        raw = _run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height,avg_frame_rate:stream_side_data=rotation",
+        raw = _run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height,avg_frame_rate,sample_aspect_ratio:stream_side_data=rotation",
                     "-of", "json", str(file)], check=True, stdout=subprocess.PIPE).stdout
         data = json.loads(raw)
         video = next((s for s in data["streams"] if s["codec_type"] == "video"), {})   # a voice track has no picture
         turned = any(abs(d.get("rotation", 0)) % 180 == 90 for d in video.get("side_data_list", []))
         sides = (video.get("width", 0), video.get("height", 0))[::-1 if turned else 1]
         rate, per = map(float, video.get("avg_frame_rate", "0/1").split("/"))
+        wide, high = map(float, video.get("sample_aspect_ratio", "1:1").split(":"))   # "0:1" when the file does not say
         return {"seconds": float(data["format"].get("duration") or 0), "width": sides[0], "height": sides[1],
-                "audio": any(s["codec_type"] == "audio" for s in data["streams"]), "fps": rate / per if per else 0.0}
+                "audio": any(s["codec_type"] == "audio" for s in data["streams"]), "fps": rate / per if per else 0.0,
+                "sar": wide / high if wide and high else 1.0}
     report = _ffmpeg(["-i", str(file)], capture=True)
     duration = re.search(r"Duration: (\d+):(\d+):(\d+\.?\d*)", report)
     size = re.search(r"Video: .*? (\d{2,5})x(\d{2,5})", report)
@@ -74,13 +78,19 @@ def probe(file: Path) -> dict:
     turned = re.search(r"rotation of (-?\d+)", report)
     sides = ((int(size[1]), int(size[2])) if size else (0, 0))[::-1 if turned and abs(int(turned[1])) % 180 == 90 else 1]
     fps = re.search(r"Video: .*? (\d+\.?\d*) fps", report)
+    sar = re.search(r"Video: .*?SAR (\d+):(\d+)", report)
     return {"seconds": int(h) * 3600 + int(m) * 60 + float(sec), "width": sides[0], "height": sides[1], "audio": "Audio:" in report,
-            "fps": float(fps[1]) if fps else 0.0}
+            "fps": float(fps[1]) if fps else 0.0, "sar": int(sar[1]) / int(sar[2]) if sar and int(sar[1]) and int(sar[2]) else 1.0}
+
+
+# A frame as shown: an attached camera file can have pixels that are not square. The width is capped because the pixel
+# ratio is a header field: a 130 KB 3840x2160 file marked 8:1 made a 30720 px wide frame and took 3.9 GB.
+SHOWN = "scale='min(iw*sar,8192)':ih"
 
 
 def last_frame(video: Path, out: Path) -> Path:
     # no -frames:v 1: each frame of the last second overwrites `out`, so the true last frame is the one kept
-    grab = ["-i", str(video), "-update", "1", "-q:v", "2", str(out)]
+    grab = ["-i", str(video), "-vf", SHOWN, "-update", "1", "-q:v", "2", str(out)]
     try:
         _ffmpeg(["-sseof", "-1", *grab])
     except RuntimeError:
@@ -94,7 +104,7 @@ def last_frame(video: Path, out: Path) -> Path:
 
 def first_frame(video: Path, out: Path) -> Path:
     """The end frame of a clip made to fit before this one."""
-    _ffmpeg(["-i", str(video), "-frames:v", "1", "-q:v", "2", str(out)])
+    _ffmpeg(["-i", str(video), "-vf", SHOWN, "-frames:v", "1", "-q:v", "2", str(out)])
     return out
 
 
@@ -155,6 +165,8 @@ def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int]
     infos = [probe(f) for f in files]
     if any(not i["width"] for i in infos):
         raise ValueError("Some files have no picture.")
+    for info in infos:   # as shown: an attached camera file can have pixels that are not square, and each clip's graph makes them square
+        info["width"] = round(info["width"] * info["sar"])
     width, height = size or (infos[0]["width"] - infos[0]["width"] % 2, infos[0]["height"] - infos[0]["height"] % 2)
     with tempfile.TemporaryDirectory() as folder:   # the working files go even when a step fails
         parts = []
@@ -164,7 +176,9 @@ def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int]
             # apad + -shortest: the sound ends with the picture, or the next clip would start late and the picture freeze
             sound = ["-i", str(file), "-af", "apad", "-shortest"] if audio and info["audio"] else silent
             graph, _ = frame_filter(info["width"], info["height"], width, height)
-            _ffmpeg([*sound, "-vf", f"{graph},fps={infos[0]['fps'] or 24:.3f},format=yuv420p",
+            # -t: -shortest alone let the endless sound of a still 1080p card run 15 s past its 3 s picture
+            length = ["-t", f"{info['seconds']:.3f}"] if info["seconds"] else []
+            _ffmpeg([*sound, *length, "-vf", f"scale=iw*sar:ih,setsar=1,{graph},fps={infos[0]['fps'] or 24:.3f},format=yuv420p",
                      "-c:v", "libx264", "-crf", "18", "-c:a", "aac", "-ar", "48000", "-ac", "2", str(part)])
             parts.append(part)
         listing = Path(folder) / "parts.txt"
@@ -180,12 +194,14 @@ def reframe(source: Path, aspect: str, out: Path, how: str = "auto", focus: floa
     if not info["width"]:
         raise ValueError("This file has no picture.")
     ratio = {"16:9": 16 / 9, "9:16": 9 / 16, "1:1": 1.0}[aspect]
+    info["width"] = round(info["width"] * info["sar"])   # as shown; the graph starts by making the pixels square
     long_side = (min if ratio == 1 else max)(info["width"], info["height"])   # a square from the long side would be scaled up
     if ratio >= 1:
         target = (long_side - long_side % 2, round(long_side / ratio / 2) * 2)
     else:
         target = (round(long_side * ratio / 2) * 2, long_side - long_side % 2)
     graph, way = frame_filter(info["width"], info["height"], *target, how, focus, color)
+    graph = f"scale=iw*sar:ih,setsar=1,{graph}"
     if out.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"):
         _ffmpeg(["-i", str(source), "-vf", graph, "-frames:v", "1", str(out)])
     else:
@@ -206,7 +222,7 @@ def join_audio(files: list[Path], out: Path) -> Path:
 
 
 def add_sound(video: Path, sound: Path, out: Path, keep_own: bool = True, volume: float = 1.0) -> Path:
-    """`sound` laid on a video from its start, at `volume` (1 = as it is). The picture is copied as it is; the sound is
+    """`sound` laid on a video from its start, at `volume` (1 = as it is). An H.264 picture is copied as it is, any other is encoded as H.264; the sound is
     cut, or followed by silence, to the video's length. keep_own: the video's own sound stays, mixed with the new one."""
     info = probe(video)
     if not info["width"]:
@@ -214,9 +230,72 @@ def add_sound(video: Path, sound: Path, out: Path, keep_own: bool = True, volume
     new = f"[1:a]aresample=48000,aformat=channel_layouts=stereo,volume={volume:.3f},apad"
     if keep_own and info["audio"]:   # first_pts=0 and apad: own sound that starts late or ends early does not move or cut the new one
         new += "[new];[0:a]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,apad[own];[own][new]amix=inputs=2:normalize=0"
+    # an attached WebM or MOV can hold VP8 or ProRes, which MP4 cannot take, or VP9 or HEVC, which not every player shows
+    picture = (["-c:v", "copy"] if "Video: h264" in _ffmpeg(["-i", str(video)], capture=True)
+               else ["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p", "-c:v", "libx264", "-crf", "18"])
     # alimiter: sounds summed, or one raised by `volume`, would clip. -shortest: both sounds are endless, so the picture sets the length
     _ffmpeg(["-i", str(video), "-i", str(sound), "-filter_complex", f"{new},alimiter=limit=0.89:level=0[a]", "-map", "0:v:0", "-map", "[a]",
-             "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", str(out)])
+             *picture, "-c:a", "aac", "-b:a", "192k", "-shortest", str(out)])
+    return out
+
+
+# A film's sound, in layers: 1 the narrator, 2 the music, 3 the clips' own sound. A layer is lowered only under a higher one.
+# The levels are the interns', set by ear over their test films and measured (ENG-7084, their #241).
+MUSIC_UNDER_SPEECH_DB = 9    # music under the narrator (18, then 12, left too little music)
+EFFECTS_UNDER_DB = 10        # the clips' own sound under narration or music
+TARGET_LUFS = -16.0          # the whole film: social video
+DUCK_RAMP = 0.3              # seconds to go down or up
+DUCK_BRIDGE = 1.0            # a gap shorter than this between two lines stays lowered (no pumping)
+
+
+
+
+def loudness(file: Path, seconds: float | None = None) -> float | None:
+    """Integrated loudness in LUFS of the file, or of its first `seconds`; None when nothing is heard."""
+    cut = ["-t", f"{seconds:.3f}"] if seconds else []
+    found = re.findall(r"I:\s+(-?\d+\.?\d*) LUFS", _ffmpeg([*cut, "-i", str(file), "-af", "ebur128", "-vn", "-f", "null", "-"], capture=True))
+    return float(found[-1]) if found and float(found[-1]) > -69 else None
+
+
+def film_sound(film: Path, lines: list[tuple[Path, float]], music: Path | None, out: Path, music_volume: float = 1.0,
+               clips_talk: bool = False) -> Path:
+    """A film's sound track mixed from its layers and set to TARGET_LUFS. lines: the narrator's lines, each a file and the second
+    it starts. The music is set MUSIC_UNDER_SPEECH_DB under the measured voice and fades out; the film's own sound goes
+    EFFECTS_UNDER_DB down while a line plays, and all through when there is music too. clips_talk: people speak in the clips; with
+    no narrator they lead, and the music goes under them. music_volume: times the level set this way."""
+    info = probe(film)
+    seconds, work = info["seconds"], out.parent
+    fit = f"aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,apad=whole_dur={seconds:.3f},atrim=0:{seconds:.3f}"
+    inputs, chain, spans, under, voice = ["-i", str(film)], [], [], "0", None
+    if lines:
+        speech = mix_audio([{"file": file, "at": at} for file, at in lines], work / "speech.wav", seconds)
+        for start, end in sorted((at, at + probe(file)["seconds"]) for file, at in lines):   # merged: a short gap stays lowered
+            spans = [*spans[:-1], (spans[-1][0], max(spans[-1][1], end))] if spans and start - spans[-1][1] < DUCK_BRIDGE else [*spans, (start, end)]
+        under = "max(" * (len(spans) - 1) + ",".join(   # 1 while a line plays, 0 elsewhere, a linear ramp at each edge
+            f"clip(min((t-{a - DUCK_RAMP:.3f})/{DUCK_RAMP},({b + DUCK_RAMP:.3f}-t)/{DUCK_RAMP}),0,1)" + (")" if n else "") for n, (a, b) in enumerate(spans))
+        inputs += ["-i", str(speech)]
+        chain.append(f"[1:a]{fit}[l0]")
+    if music:
+        leads = clips_talk and info["audio"] and not lines   # people speak in the clips and no narrator: they are not lowered
+        voice, track = loudness(speech) if lines else loudness(film) if leads else None, loudness(music, seconds)   # of the part that is used
+        # a steady bed under the voice, however loud either file came out
+        level = music_volume * (10 ** ((voice - MUSIC_UNDER_SPEECH_DB - track) / 20) if voice is not None and track is not None else 1.0)
+        inputs += ["-i", str(music)]
+        chain.append(f"[{len(chain) + 1}:a]{fit},volume={level:.4f},afade=t=in:d=1,afade=t=out:st={max(0, seconds - 2):.2f}:d=2[l{len(chain)}]")
+    if info["audio"]:
+        depth = 1 - 10 ** (-EFFECTS_UNDER_DB / 20)
+        chain.append(f"[0:a]{fit},volume='1-{depth:.4f}*({under if not music else '0' if leads else '1'})':eval=frame[l{len(chain)}]")
+    mix = work / "mix.wav"
+    _ffmpeg([*inputs, "-filter_complex", ";".join(chain) + ";" + "".join(f"[l{i}]" for i in range(len(chain)))
+             + f"amix=inputs={len(chain)}:normalize=0[a]", "-map", "[a]", "-vn", "-c:a", "pcm_f32le", "-t", f"{seconds:.3f}", str(mix)])   # float: a sum over full level is not cut flat before the limiter
+    before = loudness(mix)
+    gain = 0 if before is None else TARGET_LUFS - before
+    if music and not lines and loudness(film) is None:   # the music alone (joined clips get a silent track): the set loudness would undo
+        # a quieter music_volume. Never louder: a song past the set loudness is squashed
+        gain += min(0.0, 20 * math.log10(music_volume))
+    _ffmpeg(["-i", str(film), "-i", str(mix), "-map", "0:v:0", "-map", "1:a", "-c:v", "copy",
+             "-af", f"volume={gain:.2f}dB,alimiter=limit=0.89:level=0", "-c:a", "aac", "-b:a", "192k",
+             "-t", f"{seconds:.3f}", str(out)])
     return out
 
 
@@ -225,8 +304,9 @@ TEXT_SIZES = {"small": 0.032, "normal": 0.052, "large": 0.075}   # letter height
 TEXT_FONT = Path(__file__).with_name("fonts") / "ArchivoBlack-Regular.ttf"   # open licence beside it; Latin letters only
 
 
-def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: float) -> Path:
-    """`text` on a clear picture of `size`: white letters with a black outline, centred, wrapped to the width."""
+def text_lines(text: str, size: tuple[int, int], share: float) -> tuple[object, int, list[str]]:
+    """The font, its size and the lines `text` wraps to in a picture of `size`. ValueError if the font has no letter for
+    a character, or the text does not fit."""
     from PIL import Image, ImageDraw, ImageFont
 
     width, height = size
@@ -236,8 +316,7 @@ def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: flo
     missing = sorted(c for c in set(text) if not c.isspace() and bytes(font.getmask(c)) == blank)
     if missing:
         raise ValueError(f"The text font has no letter for: {' '.join(missing)}. It draws Latin letters, digits and common signs.")
-    image = Image.new("RGBA", size, (0, 0, 0, 0))
-    draw = ImageDraw.Draw(image)
+    draw = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
     lines = []
     for given in text.split("\n"):
         current = ""
@@ -251,6 +330,18 @@ def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: flo
     line_height = round(points * 1.3)
     if line_height * len(lines) > height - points or max(draw.textlength(line, font=font) for line in lines) > width * 0.96:
         raise ValueError("A text does not fit in the picture. Use fewer words or a smaller size, or split it into several texts.")
+    return font, points, lines
+
+
+def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: float) -> Path:
+    """`text` on a clear picture of `size`: white letters with a black outline, centred, wrapped to the width."""
+    from PIL import Image, ImageDraw
+
+    width, height = size
+    font, points, lines = text_lines(text, size, share)
+    image = Image.new("RGBA", size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    line_height = round(points * 1.3)
     top = round(height * at) - line_height * len(lines) // 2
     top = max(round(points * 0.5), min(top, height - line_height * len(lines) - round(points * 0.5)))   # the text stays inside the frame
     for i, line in enumerate(lines):
@@ -283,6 +374,63 @@ def add_text(video: Path, texts: list[dict], out: Path) -> Path:
     return out
 
 
+def card(texts: list[dict], out: Path, seconds: float = 3.0, size: tuple[int, int] = (1920, 1080), color: str = "black",
+         fps: float = 30.0) -> Path:
+    """A still video of one color with words on it (texts as for add_text), with a silent sound track so it joins
+    with clips that have sound. size and fps: those of the clips it will join, since join follows its first clip."""
+    if not re.fullmatch(r"(#|0x)?[0-9A-Fa-f]{6}|[a-z]+", color):   # it goes into the filter graph as written
+        raise ValueError("background is a code like #1B2A4A or a name like black.")
+    blank = out.with_name("blank.mp4")
+    try:
+        _ffmpeg(["-f", "lavfi", "-i", f"color=c={color}:s={size[0] - size[0] % 2}x{size[1] - size[1] % 2}:r={fps:.3f}", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+                 "-t", f"{seconds:.2f}", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(blank)])   # -t, not -shortest: see join
+    except RuntimeError as error:
+        if "Cannot find color" not in str(error):
+            raise
+        raise ValueError(f"{color} is not a color name ffmpeg knows. Use a code like #1B2A4A.") from None
+    return add_text(blank, texts, out)
+
+
+PICTURE_PLACES = {"top_left": ("{m}", "{m}"), "top_right": ("W-w-{m}", "{m}"), "bottom_left": ("{m}", "H-h-{m}"),
+                  "bottom_right": ("W-w-{m}", "H-h-{m}"), "center": ("(W-w)/2", "(H-h)/2")}
+
+
+def add_picture(video: Path, picture: Path, out: Path, place: str = "top_right", size: float = 0.15, opacity: float = 1.0,
+                start: float = 0.0, end: float | None = None) -> Path:
+    """A picture (a logo; a clear background stays clear, an animation repeats) on a video, from `start` to `end` (default: its whole
+    length). size: the share of the video's width and height the picture fits in. Keeps the sound."""
+    info = probe(video)
+    if not info["width"]:
+        raise ValueError("This file has no picture.")
+    if (end is not None and end <= start) or (info["seconds"] and start >= info["seconds"]):
+        raise ValueError(f"The picture would never show: it starts at {start:g} s" + (f" and ends at {end:g} s" if end is not None else "") + f", and the video is {info['seconds']:.1f} s long.")
+    shown_at = f":enable='gte(t,{start:.3f})" + (f"*lt(t,{end:.3f})'" if end is not None else "'") if start or end is not None else ""
+    x, y = (p.format(m=round(min(info["width"], info["height"]) * 0.03)) for p in PICTURE_PLACES[place])   # a gap to the edges
+    w, h = max(2, round(info["width"] * size)), max(2, round(info["height"] * size))
+    from PIL import Image
+    try:
+        with Image.open(picture) as shown:   # reads the header only
+            (wide, high), frames = shown.size, getattr(shown, "n_frames", 1)
+    except Image.DecompressionBombError:   # Pillow's own refusal, far past the limit below
+        raise ValueError("The picture is too large. The largest this tool takes is 4096x4096.") from None
+    except OSError:
+        raise ValueError("The picture could not be read.") from None
+    # ffmpeg holds the picture, and every frame of an animation at its shown size, in memory: a 0.8 MiB 16000x16000 PNG took 3.9 GB
+    if wide * high > 4096 * 4096:
+        raise ValueError(f"The picture is {wide}x{high}. The largest this tool takes is 4096x4096.")
+    if frames * w * h * 4 > 256 * 2**20:
+        raise ValueError(f"The animated picture has {frames} frames, too many to show this large. Use a smaller size.")
+    # square pixels first, or the picture is stretched with the video. premultiply: no dark edge from the clear pixels' hidden color.
+    # No side under 2 px: a 3000x40 banner scaled to 26x0 failed. Looped whole (an animation plays on), with shortest=1:
+    # a single frame is dropped when the video starts a moment after 0 s
+    graph = ("[0:v]scale=trunc(iw*sar/2)*2:ih,setsar=1[b];[1:v]format=rgba,premultiply=inplace=1,"
+             f"scale=w='max(2,min({w},iw*{h}/ih))':h='max(2,min({h},ih*{w}/iw))',unpremultiply=inplace=1,"
+             f"colorchannelmixer=aa={opacity:.2f},loop=-1:32767[p];"
+             f"[b][p]overlay={x}:{y}:shortest=1{shown_at},scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p[v]")
+    _ffmpeg(["-i", str(video), "-i", str(picture), "-filter_complex", graph, "-map", "[v]", "-map", "0:a:0?", "-c:v", "libx264", "-crf", "18", "-c:a", "aac", str(out)])
+    return out
+
+
 def recolor(video: Path, out: Path, warmth: float = 0.0, saturation: float = 1.0, brightness: float = 0.0, contrast: float = 1.0) -> Path:
     """Only the colors of a video change, nothing is redrawn. warmth -1 (cooler) to 1 (warmer), saturation 0 (black and
     white) to 2, brightness -0.5 to 0.5, contrast 0.5 to 2. Keeps the sound."""
@@ -303,19 +451,21 @@ MIX_MAX_SECONDS = 600   # the longest mix (a mix padded to seconds=1e6 wrote a 6
 
 def mix_audio(tracks: list[dict], out: Path, seconds: float | None = None, fade_out: float = 0.0) -> Path:
     """Sound files laid over each other into one sound file (a voice over music, no picture).
-    tracks: [{file, at (seconds into the mix), volume (1 = as it is), fade_in (seconds)}]. seconds: the mix length
+    tracks: [{file, at (seconds into the mix), volume (1 = as it is), fade_in (seconds), fade_out (seconds, at the end of the mix)}]. seconds: the mix length
     (default: to the end of the longest track), at most MIX_MAX_SECONDS. fade_out: seconds of fade at the end of the mix."""
     if (seconds is not None and seconds <= 0) or fade_out < 0:
         raise ValueError("seconds must be more than 0, and fade_out 0 or more")
     inputs, chain = [], []
+    total = seconds or max(float(t.get("at", 0)) + probe(Path(t["file"]))["seconds"] for t in tracks)
     for i, t in enumerate(tracks):
         inputs += ["-i", str(t["file"])]
         steps = [f"aresample=48000,aformat=channel_layouts=stereo,volume={float(t.get('volume', 1)):.3f}"]
         if t.get("fade_in"):
             steps.append(f"afade=t=in:d={float(t['fade_in']):.2f}")
+        if t.get("fade_out"):   # this track alone: music fades under a voice that does not
+            steps.append(f"afade=t=out:st={max(0, total - float(t.get('at', 0)) - float(t['fade_out'])):.2f}:d={float(t['fade_out']):.2f}")
         steps.append(f"adelay={int(float(t.get('at', 0)) * 1000)}:all=1")
         chain.append(f"[{i}:a]{','.join(steps)}[t{i}]")
-    total = seconds or max(float(t.get("at", 0)) + probe(Path(t["file"]))["seconds"] for t in tracks)
     if total > MIX_MAX_SECONDS:
         raise ValueError(f"The mix would be {total:.0f} s long; the most is {MIX_MAX_SECONDS} s.")
     end = f",afade=t=out:st={max(0, total - fade_out):.2f}:d={fade_out:.2f}" if fade_out else ""

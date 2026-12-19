@@ -8,6 +8,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
+import mcp.types as mt
+from fastmcp import FastMCP
 from fastmcp.server.dependencies import get_http_request
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 from fastmcp.tools.base import Tool, ToolResult
@@ -23,6 +25,7 @@ from .openapi_auth import AuthError, current_authorization_header
 # it returns a Magic Hour API key as the access token. This app is only the protected resource.
 AUTHORIZATION_SERVER_URL = "https://magichour.ai"
 OAUTH_SECURITY_SCHEMES = [{"type": "oauth2", "scopes": []}]
+MAX_UNAUTHENTICATED_BODY_BYTES = 256 * 1024
 
 
 @dataclass(frozen=True)
@@ -101,8 +104,14 @@ class MCPBearerChallengeMiddleware:
 
             # Discovery stays public, but protected calls need an HTTP challenge:
             # a tool-level error alone does not start OAuth in standard MCP clients.
-            request = Request(scope, receive)
-            body = await request.body()
+            # Discovery bodies are tiny; never buffer an unbounded unauthenticated body.
+            chunks, size = [], 0
+            async for chunk in Request(scope, receive).stream():
+                size += len(chunk)
+                if size > MAX_UNAUTHENTICATED_BODY_BYTES:
+                    break
+                chunks.append(chunk)
+            body = b"".join(chunks)
             try:
                 message = json.loads(body)
             except (ValueError, UnicodeDecodeError):
@@ -117,7 +126,9 @@ class MCPBearerChallengeMiddleware:
                 body_replayed = True
                 return {"type": "http.request", "body": body, "more_body": False}
 
-            if not isinstance(message, dict) or message.get("method") != "tools/call":
+            batch = message if isinstance(message, list) else [message]
+            is_tool_call = any(isinstance(m, dict) and m.get("method") == "tools/call" for m in batch)
+            if size <= MAX_UNAUTHENTICATED_BODY_BYTES and not is_tool_call:
                 await self.app(scope, replay_body, send)
                 return
 
@@ -153,6 +164,21 @@ class _OAuthListedTool(Tool):
         tool = super().to_mcp_tool(**overrides)
         tool.securitySchemes = OAUTH_SECURITY_SCHEMES
         return tool
+
+
+def install_oauth_list_tools(mcp: FastMCP) -> None:
+    """Stamp OAuth securitySchemes on every listed tool, including SDK-injected virtual tools."""
+    handler = mcp._mcp_server.request_handlers[mt.ListToolsRequest]
+
+    async def handle(request: mt.ListToolsRequest | None) -> mt.ServerResult:
+        response = await handler(request)
+        result = getattr(response, "root", response)
+        if isinstance(result, mt.ListToolsResult):
+            for tool in result.tools:
+                tool.securitySchemes = OAUTH_SECURITY_SCHEMES
+        return response
+
+    mcp._mcp_server.request_handlers[mt.ListToolsRequest] = handle
 
 
 class MCPToolOAuthMiddleware(Middleware):

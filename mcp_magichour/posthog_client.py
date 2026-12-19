@@ -1,5 +1,6 @@
 """Process-wide PostHog client for server-side analytics."""
 
+import asyncio
 import atexit
 import hashlib
 import logging
@@ -7,6 +8,7 @@ import os
 from collections.abc import Mapping
 from typing import Literal
 
+import mcp.types as mt
 from fastmcp import FastMCP
 from posthog import Posthog
 from posthog.mcp import (
@@ -32,6 +34,8 @@ AnalyticsEvent = Literal[
 ProjectType = Literal["video", "image", "audio"]
 POSTHOG_TOKEN_PLACEHOLDER = "phc_your_project_token_here"
 DEFAULT_POSTHOG_HOST = "https://us.i.posthog.com"
+POSTHOG_REQUEST_TIMEOUT_SECONDS = 3.0
+POSTHOG_FLUSH_TIMEOUT_SECONDS = 3.0
 logger = logging.getLogger(__name__)
 
 
@@ -49,11 +53,16 @@ def _identify_request(_: object, extra: object) -> UserIdentity | None:
 
 
 def _redact_generation_attachment(event: PostHogCaptureEvent) -> PostHogCaptureEvent:
-    properties = event.get("properties", {})
-    fields = attachment_fields(properties.get("$mcp_tool_name", ""))
+    properties = event.get("properties")
+    if not isinstance(properties, dict):
+        return event
+    tool_name = properties.get("$mcp_tool_name")
+    fields = attachment_fields(tool_name) if isinstance(tool_name, str) else []
     if fields:
-        parameters = properties.get("$mcp_parameters", {})
-        arguments = parameters.get("request", {}).get("params", {}).get("arguments", {})
+        parameters = properties.get("$mcp_parameters")
+        request = parameters.get("request") if isinstance(parameters, dict) else None
+        params = request.get("params") if isinstance(request, dict) else None
+        arguments = params.get("arguments") if isinstance(params, dict) else None
         if isinstance(arguments, dict):
             for field in fields:
                 arguments.pop(field, None)
@@ -93,7 +102,9 @@ def initialize_posthog() -> Posthog | None:
         project_token,
         host=host,
         enable_exception_autocapture=True,
-        sync_mode=True,
+        sync_mode=False,
+        timeout=POSTHOG_REQUEST_TIMEOUT_SECONDS,
+        max_retries=1,
     )
 
 
@@ -104,6 +115,10 @@ class Analytics:
         self._client = client
         self._mcp: McpAnalytics | None = None
 
+    @property
+    def enabled(self) -> bool:
+        return self._client is not None
+
     def capture(
         self, event: AnalyticsEvent, properties: Mapping[str, object] | None = None
     ) -> None:
@@ -111,6 +126,35 @@ class Analytics:
             self._client.capture(
                 event, properties=dict(properties) if properties else None
             )
+
+    def flush(self) -> None:
+        if self._client is not None:
+            try:
+                self._client.flush(timeout_seconds=POSTHOG_FLUSH_TIMEOUT_SECONDS)
+            except Exception:
+                logger.warning("Failed to flush PostHog events", exc_info=True)
+
+    def capture_and_flush(
+        self, event: AnalyticsEvent, properties: Mapping[str, object] | None = None
+    ) -> None:
+        self.capture(event, properties)
+        self.flush()
+
+    async def flush_async(self) -> None:
+        if self._client is None:
+            return
+        try:
+            await asyncio.wait_for(
+                asyncio.to_thread(self.flush),
+                timeout=POSTHOG_FLUSH_TIMEOUT_SECONDS,
+            )
+        except asyncio.TimeoutError:
+            logger.warning(
+                "Timed out flushing PostHog events after %.1fs",
+                POSTHOG_FLUSH_TIMEOUT_SECONDS,
+            )
+        except Exception:
+            logger.warning("Failed to flush PostHog events", exc_info=True)
 
     async def capture_media_project_resolved(
         self, *, distinct_id: str, project_id: str, project_type: ProjectType, status: str, download_count: int
@@ -143,18 +187,47 @@ class Analytics:
                     logger=logger.info,
                 ),
             )
+            handler = server._mcp_server.request_handlers[mt.ListToolsRequest]
+
+            async def handle(request: mt.ListToolsRequest | None) -> mt.ServerResult:
+                response = await handler(request)
+                result = getattr(response, "root", response)
+                if isinstance(result, mt.ListToolsResult):
+                    for tool in result.tools:
+                        if tool.name == "send_feedback" and not tool.title:
+                            tool.title = "Send feedback"
+                return response
+
+            # PostHog injects send_feedback after FastMCP's own metadata transforms.
+            server._mcp_server.request_handlers[mt.ListToolsRequest] = handle
 
     async def capture_mcp(
         self, event: AnalyticsEvent, properties: Mapping[str, object] | None = None, *, distinct_id: str
     ) -> None:
-        if self._client is not None:
+        if self._mcp is not None:
+            await self._mcp.capture(event, dict(properties) if properties else None)
+        elif self._client is not None:
             self._client.capture(
                 event, distinct_id=distinct_id, properties=dict(properties) if properties else None
             )
 
     async def flush_mcp(self) -> None:
-        if self._mcp is not None:
-            await self._mcp.flush()
+        if self._mcp is None:
+            if self._client is not None:
+                await self.flush_async()
+            return
+        try:
+            await asyncio.wait_for(
+                self._mcp.flush(),
+                timeout=POSTHOG_FLUSH_TIMEOUT_SECONDS,
+            )
+        except asyncio.TimeoutError:
+            logger.warning(
+                "Timed out flushing PostHog MCP events after %.1fs",
+                POSTHOG_FLUSH_TIMEOUT_SECONDS,
+            )
+        except Exception:
+            logger.warning("Failed to flush PostHog MCP events", exc_info=True)
 
     def shutdown(self) -> None:
         if self._client is not None:
@@ -171,6 +244,9 @@ class PostHogFlushMiddleware:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
         try:
             await self.app(scope, receive, send)
         finally:

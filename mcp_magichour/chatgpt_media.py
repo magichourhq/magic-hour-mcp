@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import weakref
 from collections.abc import MutableMapping, MutableSequence
 from copy import deepcopy
 from typing import Any, Literal
@@ -98,15 +99,64 @@ def is_openai_request(context: MiddlewareContext[Any] | CallToolRequestParams) -
     return is_chatgpt_request(context) or bool(re.fullmatch(r"openai-mcp/\S+", get_http_headers().get("user-agent", "")))
 
 
+_CURATED_VOICE_TOOLS: dict[int, tuple[weakref.ref[Tool], dict[str, Any], Tool]] = {}
+
+
+_COMPACT_VOICE_TOOLS: dict[int, tuple[weakref.ref[Tool], dict[str, Any], Tool]] = {}
+
+
+def _evict_compact_voice_tool(ref: weakref.ref[Tool], tool_id: int) -> None:
+    cached = _COMPACT_VOICE_TOOLS.get(tool_id)
+    if cached is not None and cached[0] is ref:
+        _COMPACT_VOICE_TOOLS.pop(tool_id, None)
+
+
+def without_inline_voice_enum(tool: Tool) -> Tool:
+    if tool.name != "ai_voice_generator_create_audio":
+        return tool
+    tool_id = id(tool)
+    cached = _COMPACT_VOICE_TOOLS.get(tool_id)
+    if cached is not None and cached[0]() is tool and cached[1] is tool.parameters:
+        return cached[2]
+    parameters = deepcopy(tool.parameters)
+    voice = parameters.get("properties", {}).get("style", {}).get("properties", {}).get("voice_name")
+    if not isinstance(voice, dict) or "enum" not in voice:
+        return tool
+    voice.pop("enum", None)
+    # Hosts mostly took the first voice listed for every speaker.
+    voice["description"] = (
+        "Voice ID for speech synthesis. Call voices_list to discover available voice IDs and previews. Pick the voice that best "
+        "matches the person or character who speaks. Do not take the first voice listed as a default.")
+    compact = tool.model_copy(update={"parameters": parameters})
+    try:
+        ref = weakref.ref(tool, lambda r, key=tool_id: _evict_compact_voice_tool(r, key))
+    except TypeError:
+        return compact
+    _COMPACT_VOICE_TOOLS[tool_id] = (ref, tool.parameters, compact)
+    return compact
+
+
+def _evict_curated_voice_tool(ref: weakref.ref[Tool], tool_id: int) -> None:
+    cached = _CURATED_VOICE_TOOLS.get(tool_id)
+    if cached is not None and cached[0] is ref:
+        _CURATED_VOICE_TOOLS.pop(tool_id, None)
+
+
 def with_curated_voices(tool: Tool, context: MiddlewareContext[Any] | CallToolRequestParams) -> Tool:
     if tool.name != "ai_voice_generator_create_audio" or not is_openai_request(context):
         return tool
+    tool_id = id(tool)
+    cached = _CURATED_VOICE_TOOLS.get(tool_id)
+    if cached is not None and cached[0]() is tool and cached[1] is tool.parameters:
+        return cached[2]
     # Discovery and call validation share the schema. Keep the original for other clients.
     parameters = deepcopy(tool.parameters)
     style = parameters["properties"]["style"]
     voice = style["properties"]["voice_name"]
     voice["enum"] = [name for name in voice["enum"] if name.startswith("cv-")]
-    voice["description"] = "Choose a curated voice ID from the listed cv- presets."
+    voice["description"] = (
+        "Choose a curated voice ID from the listed cv- presets: the one that best matches who speaks "
+        "(voices_list gives each voice's name and a preview). Do not take the first voice listed as a default.")
     if voice["enum"]:
         voice["example"] = voice["enum"][0]
         if "example" in style:
@@ -114,15 +164,29 @@ def with_curated_voices(tool: Tool, context: MiddlewareContext[Any] | CallToolRe
     else:
         voice.pop("example", None)
         style.pop("example", None)
-    return tool.model_copy(update={"parameters": parameters})
+    curated = tool.model_copy(update={"parameters": parameters})
+    try:
+        ref = weakref.ref(tool, lambda r, key=tool_id: _evict_curated_voice_tool(r, key))
+    except TypeError:
+        return curated
+    _CURATED_VOICE_TOOLS[tool_id] = (ref, tool.parameters, curated)
+    return curated
 
 
 def attachment_fields(tool_name: str) -> list[str]:
     if tool_name == "upload_chatgpt_image":
         return ["image"]
+    if tool_name == "add_picture_to_video":
+        return ["video", "image"]
     if tool_name == "upload_chatgpt_media":
         return ["file"]
-    if tool_name in {"trim_video", "reframe_video", "add_text_to_video", "adjust_video_colors"}:
+    if tool_name == "add_sound_to_video":
+        return ["video", "audio"]
+    if tool_name == "join_videos":
+        return ["videos"]
+    if tool_name == "assemble_film":
+        return ["music"]
+    if tool_name in {"trim_video", "reframe_video", "add_text_to_video", "adjust_video_colors", "get_first_frame", "get_last_frame"}:
         return ["video"]
     names = [name for tools in ASSET_FIELDS.values() for name in tools.get(tool_name, {})]
     if reference := REFERENCE_GROUPS.get(tool_name):
