@@ -151,8 +151,8 @@ VIDEO_ACCEPTED_MESSAGE = "Magic Hour accepted this video request. Rendering has 
 VIDEO_NEXT_STEP = (
     "The result card tracks this render until Play and Download appear. "
     "Call wait_for_video_project with this id only if the user asks, no card is shown, or a later step needs "
-    "this video, such as the next clip or assemble_film in a plan_film plan: then go on to the next planned step. "
-    "Stop only where the plan says to ask the user, or if a clip fails."
+    "this video, such as the next clip or assemble_film in a plan_film plan. Once it is complete, carry on with the "
+    "plan as its how text says, without waiting for the user unless the plan says to ask."
 )
 MCP_SERVER_CARD_PATH = "/.well-known/mcp/server-card.json"
 MCP_CLIENT_CONFIG_PATHS = ("/mcp.json", "/.well-known/mcp.json")
