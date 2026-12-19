@@ -679,10 +679,12 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
 
     if method == "GET" and path == "/v1/estimate/video":
         additions.append(
-            "For `image-to-video` and `text-to-video`, check the model's supported resolutions in the "
-            "matching create tool before quoting. Some models reject `480p`. If the user chose neither "
-            "a model nor a resolution and the defaults are eligible, omit both fields from the quote "
-            "and the create request. For `ai-ugc-ad` and `character-replace`, include both a specific "
+            "For `image-to-video` and `text-to-video`, check the matching create tool's duration and "
+            "resolution limits before quoting. A quote can price an unsupported duration. "
+            "When eligible, omit unrequested `model` or `resolution` fields from both the quote "
+            "and create request. For example, `kling-4.5-preview` defaults to `480p` and rejects "
+            "`720p`. Ask for a different model if given the retired `kling-2.5-audio`. "
+            "For `ai-ugc-ad` and `character-replace`, include both a specific "
             "`model` (never `default`) and a supported `resolution`. For `audio-to-video` and "
             "`ai-video-upscaler`, include `resolution`. Match the intended create settings. "
             "Ask before changing an explicit choice."
