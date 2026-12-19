@@ -25,12 +25,6 @@ PROJECT_WAIT_TOOL_BY_ASSET = {
 
 MCP_APP_VIEW_URI = "ui://magic-hour/project-result-v1.html"
 
-CREDIT_PACK_ACCESS = (
-    "On Free, a qualifying credit pack purchase or successful Auto Reload can unlock Creator-tier "
-    "models and resolutions in the web editor, API and MCP without changing the subscription tier. "
-    "Each generation still uses credits."
-)
-
 VIDEO_CREATE_INVOCATION = {
     "invoking": "Starting your video…",
     "invoked": "Video request sent",
@@ -49,9 +43,9 @@ API_TOOL_METADATA = {
         "get_account_info",
         "Get account info",
         "Returns credit balance and subscription details for the connected account. Use to inspect "
-        "account information before choosing generation settings. Use tier for the current plan. "
-        "Do not infer access from a subscription name or balance. A Free account may have additional "
-        "model access from a credit pack. This read-only call cannot verify a request's price or eligibility.",
+        "account information before choosing generation settings. Use tier, not the subscription "
+        "name or credit balance, for plan access. Read-only; this is not a request-specific cost "
+        "quote or model-eligibility check.",
     ),
     ("GET", "/v1/saved-items"): (
         "list_saved_items",
@@ -473,9 +467,9 @@ VIDEO_QUOTE_TOOLS = {
     "create_video_from_text": "text-to-video",
 }
 SHORTER_VIDEO_GUIDANCE = (
-    "For a shortfall, quote one shorter supported duration only if it still serves the request. "
-    "Keep the model, media and other settings. Offer the shorter clip with its cost only if "
-    "eligible and within the balance. Get approval before using it."
+    "If credits fall short and estimate_video is available, price one shorter supported duration "
+    "only if it still meets the request. Keep the model, media and other settings. Offer the clip "
+    "with its cost only if eligible and within the balance. Get approval before changing duration."
 )
 
 # Observed from API 402 plan_upgrade_required errors; no published source. The API enforces the cap.
@@ -729,7 +723,7 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
     if method == "POST" and asset_type and not is_estimate:
         guidance = (
             " Before choosing settings, read get_account_info and the current parameter "
-            "constraints. On Free, use Free settings unless additional access is verified. "
+            "constraints. For a Free account, choose models and settings available on Free. "
             "If the request needs a paid-only option, explain the requirement and any verified "
             "cost, and get explicit user opt-in before submitting it. Preserve explicit "
             "requirements and supplied inputs. Explain incompatible combinations instead of "
@@ -738,9 +732,9 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
         quote_tool = VIDEO_QUOTE_TOOLS.get(metadata[0]) if metadata else None
         if quote_tool:
             guidance += (
-                " Before submitting on Free with Auto Reload disabled, use estimate_video "
-                f"(if listed) with tool='{quote_tool}' and the same pricing inputs. If estimated_credits exceeds "
-                "get_account_info.credits, explain the gap and do not submit. " + SHORTER_VIDEO_GUIDANCE
+                " On Free with Auto Reload disabled, if estimate_video is listed, call it before submitting "
+                f"with tool='{quote_tool}' and the same pricing inputs. If estimated_credits exceeds "
+                f"get_account_info.credits, explain the gap and do not submit. {SHORTER_VIDEO_GUIDANCE}"
             )
         if guidance not in operation.get("description", ""):
             operation["description"] = operation.get("description", "") + guidance

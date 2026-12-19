@@ -51,7 +51,6 @@ from .openapi_auth import BearerPassthroughAuth, BearerPassthroughMiddleware, cu
 from .mcp_errors import APIErrorRecoveryMiddleware, UnsupportedResolutionMiddleware, install_structured_tool_errors
 from .oauth_compat import MCPToolOAuthMiddleware, create_oauth_compatibility_app, install_oauth_list_tools
 from .openapi_policies import (
-    CREDIT_PACK_ACCESS,
     GENERATION_ESTIMATE_PATHS,
     PROJECT_CONTENT_BLOCK_GUIDANCE,
     apply_magic_hour_policies,
@@ -748,8 +747,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         title="Create Credit Checkout",
         description=(
             "Returns a checkout link for a one-time credit pack purchase on the connected Magic Hour account. "
-            f"{CREDIT_PACK_ACCESS} "
-            "Pass credit_shortfall from an insufficient_credits refusal to start with enough packs. "
+            "A qualifying credit pack purchase or successful Auto Reload unlocks premium models and resolutions in the web editor. Each generation still uses credits. API and MCP requests still follow your plan’s model and resolution limits. Pass credit_shortfall from an insufficient_credits refusal to start with enough packs. "
             "Charges nothing; the user pays on the checkout page. Show checkout_url unchanged."
         ),
         annotations=ToolAnnotations(title="Create Credit Checkout", readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False),

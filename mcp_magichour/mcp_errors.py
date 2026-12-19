@@ -15,7 +15,6 @@ from mcp.shared.exceptions import McpError
 
 from .chatgpt_media import attachment_fields, is_openai_request, with_curated_voices
 from .openapi_policies import (
-    CREDIT_PACK_ACCESS,
     IMAGE_DEFAULT_MODELS,
     SHORTER_VIDEO_GUIDANCE,
     VIDEO_QUOTE_TOOLS,
@@ -60,12 +59,13 @@ class APIErrorRecoveryMiddleware(Middleware):
                             "insufficient_credits": (
                                 402,
                                 "Nothing was generated or charged. Explain that the connected account lacks credits. "
-                                "State the shortfall if the API reports it. "
-                                "Call create_credit_checkout with the shortfall and lead with its checkout_url as [Add credits]. "
+                                "State the shortfall if the API reports it. In ChatGPT the card shows Add credits and "
+                                "Continue buttons; do not repeat them. Elsewhere, "
+                                "call create_credit_checkout with the shortfall and lead with its checkout_url as [Add credits]. "
                                 "If that call fails, link https://magichour.ai/pricing#credit-pack. "
                                 "If the user asks about a subscription, show https://magichour.ai/pricing. "
                                 "Ask them to use the same Magic Hour account and return here to continue. "
-                                f"{CREDIT_PACK_ACCESS} "
+                                "A qualifying pack purchase or successful Auto Reload unlocks premium models and resolutions in the web editor only. API and MCP plan limits still apply. "
                                 "When the user asks to continue, refresh get_account_info and recheck the "
                                 "original request's eligibility; balance alone is not proof. Preserve supplied "
                                 "media and explicit settings. Do not purchase, change plans or retry "
@@ -140,10 +140,9 @@ class APIErrorRecoveryMiddleware(Middleware):
                                 quote_tool = VIDEO_QUOTE_TOOLS.get(context.message.name)
                                 if quote_tool:
                                     payload["error"]["next_action"] += (
-                                        " Explain the credit gap and refresh get_account_info. If Auto Reload is "
-                                        "pending, wait for the balance to update. Otherwise, if credits remain "
-                                        f"and estimate_video is listed, use tool='{quote_tool}'. "
-                                        + SHORTER_VIDEO_GUIDANCE
+                                        " Explain the gap and refresh get_account_info. If Auto Reload is pending, "
+                                        f"wait for the balance to update. {SHORTER_VIDEO_GUIDANCE} "
+                                        f"Use tool='{quote_tool}' for the estimate."
                                     )
                                 if no_checkout:
                                     payload["error"]["check_balance_only"] = True
