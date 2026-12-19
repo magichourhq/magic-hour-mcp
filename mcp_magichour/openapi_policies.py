@@ -42,10 +42,10 @@ API_TOOL_METADATA = {
     ("GET", "/v1/account"): (
         "get_account_info",
         "Get account info",
-        "Returns credit balance and subscription details for the connected account. Use to inspect "
-        "account information before choosing generation settings. Use tier, not the subscription "
-        "name or credit balance, for plan access. Read-only; this is not a request-specific cost "
-        "quote or model-eligibility check.",
+        "Returns credits, subscription tier, entitlements and Auto Reload status. Choose models and "
+        "resolutions using entitlements.model_tier, which can be creator even when tier is free. "
+        "Individual tools and models may have lower limits than entitlements.max_video_resolution. "
+        "Read-only. Does not quote a specific request.",
     ),
     ("GET", "/v1/saved-items"): (
         "list_saved_items",
@@ -333,14 +333,14 @@ API_TOOL_METADATA = {
         "Swap face in photo",
         "Swaps faces in a supplied photo using a source face image or selected face mappings. "
         "It changes the face only; to carry the hair and head shape too, use swap_head_in_photo. "
-        "Costs 10 credits; output size depends on subscription. Returns a project id for "
+        "Cost starts at 10 credits and depends on resolution. Returns a project id for "
         "wait_for_image_project.",
     ),
     ("POST", "/v1/head-swap"): (
         "swap_head_in_photo",
         "Swap head in photo",
         "Swaps a head from a supplied image onto a supplied body image. It has no person choice: "
-        "on a photo of several people it picks one itself. Costs 10 credits; returns "
+        "on a photo of several people it picks one itself. Cost starts at 10 credits and depends on resolution. Returns "
         "a project id for wait_for_image_project.",
     ),
     ("POST", "/v1/image-background-remover"): (
@@ -432,10 +432,10 @@ GENERATION_PARAMETER_DESCRIPTIONS = {
         ("style",): "Text to speak in the supplied voice, with language and speech-speed options.",
     },
     "/v1/lip-sync": {
-        ("style", "generation_mode"): "Select the lip-sync mode. `lite` costs 1 credit per video frame. "
+        ("style", "generation_mode"): "Select the lip-sync mode. Without a resolution preset, `lite` costs 1 credit per video frame. "
         "`standard` costs 1 credit per video frame; `pro` costs 2. Both `standard` and `pro` require "
-        "visible mouth movement in the opening seconds of the input video. `pro` requires a Creator, "
-        "Pro or Business tier. For a still image, including a static image saved as video, use "
+        "visible mouth movement in the opening seconds of the input video. `pro` requires Creator, "
+        "Pro or Business model access. For a still image, including a static image saved as video, use "
         "`create_talking_photo` with the original image and audio.",
     },
     "/v1/face-swap": {
@@ -468,13 +468,13 @@ _FREE_CAP_TAIL = (
     "Keep an explicitly requested longer one, explain the Free limit and ask before changing it."
 )
 FREE_DURATION_GUIDANCE = {
-    "/v1/text-to-video": "Free plans are currently limited to 10 seconds, " + _FREE_CAP_TAIL,
-    "/v1/image-to-video": "Free plans are currently limited to 10 seconds, " + _FREE_CAP_TAIL,
-    "/v1/audio-to-video": "Free plans are currently limited to 15 seconds of output, " + _FREE_CAP_TAIL,
-    "/v1/ai-video-editor": "Free plans are currently limited to 10 seconds of clip "
+    "/v1/text-to-video": "Accounts with free model access are currently limited to 10 seconds, " + _FREE_CAP_TAIL,
+    "/v1/image-to-video": "Accounts with free model access are currently limited to 10 seconds, " + _FREE_CAP_TAIL,
+    "/v1/audio-to-video": "Accounts with free model access are currently limited to 15 seconds of output, " + _FREE_CAP_TAIL,
+    "/v1/ai-video-editor": "Accounts with free model access are currently limited to 10 seconds of clip "
     "(`end_seconds` minus `start_seconds`), " + _FREE_CAP_TAIL
     + " Do not default to the source video's full length.",
-    "/v1/character-replace": "Free plans are currently limited to 10 seconds of clip "
+    "/v1/character-replace": "Accounts with free model access are currently limited to 10 seconds of clip "
     "(`end_seconds` minus `start_seconds`), " + _FREE_CAP_TAIL
     + " Do not default to the source video's full length.",
 }
@@ -666,7 +666,7 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
         resolution_guidance = "If the user asks for a resolution, pick a model whose supported resolutions include it. "
         if path == "/v1/ai-image-editor":
             resolution_guidance += (
-                f"`default` is {default_model} on paid plans. "
+                f"`default` is {default_model} with Creator model access or above. "
                 "The API chooses and validates the default model for the account's plan. "
             )
         elif default_resolutions:
@@ -678,7 +678,7 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
             model["description"] = resolution_guidance + model.get("description", "")
         if path == "/v1/ai-image-generator":
             resolution = properties.get("resolution", {})
-            note = "Omit unless explicitly requested. Free plans support 640px. Model support alone does not grant plan access. "
+            note = "Omit unless explicitly requested. Free model access supports 640px. Model support alone does not grant plan access. "
             if not resolution.get("description", "").startswith(note):
                 resolution["description"] = note + resolution.get("description", "")
             guidance = (
@@ -713,7 +713,7 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
     if method == "POST" and asset_type and not is_estimate:
         guidance = (
             " Before choosing settings, read get_account_info and the current parameter "
-            "constraints. For a Free account, choose models and settings available on Free. "
+            "constraints. Choose models and resolutions using entitlements.model_tier. "
             "If the request needs a paid-only option, explain the requirement and any verified "
             "cost, and get explicit user opt-in before submitting it. Preserve explicit "
             "requirements and supplied inputs. Explain incompatible combinations instead of "

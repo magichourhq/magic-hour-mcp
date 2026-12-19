@@ -59,7 +59,7 @@ class FilmBeat(BaseModel, extra="forbid"):
         "How long it lasts. An action the user gives a length (it flies for 12 seconds) is a beat of that length; its "
         "start and its end (the take-off, the landing) are beats of their own. A beat that does not continue, or that "
         "does not fit in the clip before it, is a clip of its own and needs 4 s or more; split an action over 15 s "
-        "(10 s on a Free account) into beats that continue."))
+        "(10 s with free model access) into beats that continue."))
     subjects: list[str] = Field(default=[], description="Names of the subjects seen in this beat.")
     continues: bool = Field(False, description=(
         "True when it carries on from the beat before: same place, same people, no cut. Keep one motion that goes on "
@@ -91,10 +91,10 @@ class FilmStory(BaseModel, extra="forbid"):
     subjects: list[FilmSubject] = Field(default=[], max_length=6)
     beats: list[FilmBeat] = Field(min_length=1, max_length=20, description=(
         "The story, in order. Beats that continue share a clip of up to 15 s and three actions (30 s when a subject with a picture "
-        "is in every one of them: a clip cut from a last frame cannot take the picture; 10 s for either on a Free account); "
+        "is in every one of them: a clip cut from a last frame cannot take the picture; 10 s for either with free model access); "
         "the film has at most 10 clips."))
     free: bool = Field(False, description=(
-        f"True when get_account_info's tier is Free: its videos are at most {FREE_CLIP_SECONDS} s, so the clips are cut shorter."))
+        f"True when get_account_info returns free for entitlements.model_tier: its videos are at most {FREE_CLIP_SECONDS} s, so the clips are cut shorter."))
     voice: str | None = Field(None, description="The narrator: a voice_name from voices_list. Omit to choose one when the plan comes back.")
     music: str | None = Field(None, max_length=300, description=(
         "The music under the film: genre, mood, instruments. A reel, an ad or a social post gets music unless the user says "
@@ -261,7 +261,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
                 **({"references": [{"name": tags[name], "file_path": pictures[name]} for name in pictured]} if pictured else {})}}]
         clips.append({"clip": n + 1, "beats": [i + 1 for i in group], "seconds": seconds, "steps": steps})
         if story.free and seconds > FREE_CLIP_SECONDS and not footage:   # one beat longer than a clip
-            problems.append(f"Clip {n + 1} (from beat {group[0] + 1}) is {seconds} s; a Free account makes {FREE_CLIP_SECONDS} s at most. Split the beat into beats that continue.")
+            problems.append(f"Clip {n + 1} (from beat {group[0] + 1}) is {seconds} s; free model access allows {FREE_CLIP_SECONDS} s at most. Split the beat into beats that continue.")
         if seconds < CLIP_MIN_SECONDS and not footage:
             problems.append(f"Clip {n + 1} (from beat {group[0] + 1}) is {seconds} s; a clip is at least {CLIP_MIN_SECONDS} s. Lengthen it, or "
                             + ("set continues to false: a beat cannot join footage." if carried and story.beats[group[0] - 1].footage else "shorten the beats before it so it joins them."))
@@ -341,7 +341,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
              "plan again with that length before anything is generated. " if any(b.footage for b in story.beats) else "") +
             "Make the clips in order: run each clip's steps, then wait_for_video_project, and keep its id. A clip that starts "
             "from a last frame needs the clip before it finished. Leave model and resolution out unless the user chose them "
-            f"(with subjects' pictures the clips name {REFERENCE_MODEL}: on a Free account add resolution 480p. A model the user "
+            f"(with subjects' pictures the clips name {REFERENCE_MODEL}: with free model access add resolution 480p. A model the user "
             "chose replaces it only if create_video_from_text says it takes that many image references at that length, with a "
             "resolution that model offers on the account's plan in place of 480p; "
             "else tell the user the pictures would be dropped and ask; without them, plan again with no pictures); "
@@ -365,7 +365,7 @@ def register_film_plan(mcp: FastMCP) -> None:
             "it is free, and the plan it returns is the one the tools can make. A single shot goes straight to create_video_from_text. "
             "Photos of its people or products go in as the subjects' pictures, the user's own videos as beats' footage and music "
             "they attached as own_music; other reference files are not for this tool. "
-            "Call get_account_info first: on the Free tier set free, or the longer clips are refused. Write the story "
+            "Call get_account_info first: when entitlements.model_tier is free, set free, or the longer clips are refused. Write the story "
             "as beats first. With no story from the user, write one: a hook first, then the body, then the close; "
             "for an ad, aim the hook and the close at its audience and end on a call to action in the narrator's line, with "
             "no made-up price, date or web address; for an explainer or a list, one point per beat. Fill the length: no stretching, no pauses. "

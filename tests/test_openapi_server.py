@@ -484,6 +484,7 @@ class SharedApiClientTests(unittest.IsolatedAsyncioTestCase):
                 except asyncio.IncompleteReadError:
                     break
                 body = json.dumps({"id": "acc-1", "email": None, "tier": "free", "credits": 10, "subscription": None,
+                                   "entitlements": {"model_tier": "free", "credit_pack_unlocked": False, "max_video_resolution": "480p"},
                                    "auto_reload": {"status": "disabled"}} if path == b"/v1/account" else
                                   {"id": "p1", "status": "complete", "downloads": []}).encode()
                 writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body))

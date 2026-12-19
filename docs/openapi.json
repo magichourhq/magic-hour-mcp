@@ -3,7 +3,7 @@
   "paths": {
     "/v1/account": {
       "get": {
-        "description": "Get the current credit balance and subscription details of the account that owns the API key.",
+        "description": "Get the credit balance, model and resolution entitlements, Auto Reload status and subscription details of the account that owns the API key.",
         "summary": "Get account details",
         "tags": [
           "Account"
@@ -39,6 +39,37 @@
                       ],
                       "example": "pro",
                       "description": "Subscription tier in effect for the account. `free` if there is no active subscription, including while a subscription is `past_due`."
+                    },
+                    "entitlements": {
+                      "type": "object",
+                      "properties": {
+                        "model_tier": {
+                          "type": "string",
+                          "enum": [
+                            "free",
+                            "creator",
+                            "pro",
+                            "business"
+                          ],
+                          "description": "Effective tier for model and resolution access. Use this instead of the subscription tier when choosing generation settings.",
+                          "example": "creator"
+                        },
+                        "credit_pack_unlocked": {
+                          "type": "boolean",
+                          "description": "Whether a qualifying credit pack purchase or successful Auto Reload has unlocked Creator access. Enabling Auto Reload alone does not qualify.",
+                          "example": true
+                        },
+                        "max_video_resolution": {
+                          "type": "string",
+                          "description": "Highest video preset available across supported tools. Individual models, tools and source videos may have lower limits.",
+                          "example": "4k"
+                        }
+                      },
+                      "required": [
+                        "model_tier",
+                        "credit_pack_unlocked",
+                        "max_video_resolution"
+                      ]
                     },
                     "credits": {
                       "type": "integer",
@@ -168,6 +199,7 @@
                     "id",
                     "email",
                     "tier",
+                    "entitlements",
                     "credits",
                     "subscription",
                     "auto_reload"
@@ -270,7 +302,7 @@
     },
     "/v1/account/checkout": {
       "post": {
-        "description": "Create a Stripe Checkout link for the account that owns the API key. Nothing is charged until the checkout is completed in a browser.",
+        "description": "Return a one-time Stripe Checkout link or open Auto Reload settings. For Auto Reload, sign in with the account that owns the API key to choose refill settings and confirm. This request does not charge or enable Auto Reload.",
         "summary": "Create checkout",
         "tags": [
           "Account"
@@ -288,9 +320,10 @@
                   "type": {
                     "type": "string",
                     "enum": [
-                      "credit_pack"
+                      "credit_pack",
+                      "auto_reload"
                     ],
-                    "description": "What to buy. `credit_pack` is a one-time credit purchase."
+                    "description": "`credit_pack` buys credits once. `auto_reload` opens setup and ignores pack_count and credit_shortfall."
                   },
                   "pack_count": {
                     "type": "integer",
@@ -324,7 +357,7 @@
                     "checkout_url": {
                       "type": "string",
                       "example": "https://pay.magichour.ai/c/pay/cs_live_...",
-                      "description": "Open in a browser to complete the purchase."
+                      "description": "Open in a browser to complete the purchase or configure Auto Reload."
                     }
                   },
                   "required": [
@@ -473,7 +506,7 @@
           {
             "name": "resolution",
             "in": "query",
-            "description": "The `resolution` of the create request. Used by `ai-image-generator`, `ai-image-editor`, `body-swap`. One of `640px`, `1k`, `2k`, `4k`. `ai-image-generator` and `ai-image-editor` default to the resolution the create request uses for your model and plan.",
+            "description": "The `resolution` of the create request. Used by `ai-image-generator`, `ai-image-editor`, `body-swap`, `head-swap`, `face-swap-photo`. One of `640px`, `1k`, `2k`, `4k`. `ai-image-generator` and `ai-image-editor` default to the resolution the create request uses for your model and plan.",
             "schema": {
               "type": "string",
               "example": "2k"
@@ -734,7 +767,7 @@
           {
             "name": "resolution",
             "in": "query",
-            "description": "The `resolution` of the create request. Used by `image-to-video`, `text-to-video`, `ai-ugc-ad`, `ai-video-editor`, `character-replace`, `audio-to-video`, `ai-video-translator`, `ai-video-upscaler`. `image-to-video`, `text-to-video` and `ai-video-editor` default to the resolution the create request uses for your model and plan. `ai-video-translator` defaults to `480p`.",
+            "description": "The `resolution` of the create request. Used by `image-to-video`, `text-to-video`, `ai-ugc-ad`, `ai-video-editor`, `character-replace`, `audio-to-video`, `ai-video-translator`, `ai-video-upscaler`, `face-swap`. `image-to-video`, `text-to-video` and `ai-video-editor` default to the resolution the create request uses for your model and plan. `ai-video-translator` defaults to `480p`.",
             "schema": {
               "type": "string",
               "example": "720p"
@@ -4894,7 +4927,7 @@
                       "720p",
                       "1080p"
                     ],
-                    "description": "Output video resolution. Defaults to 480p. 720p and 1080p require a paid plan.",
+                    "description": "Output video resolution. Defaults to 480p. 720p and 1080p require Creator model access or above.",
                     "example": "480p"
                   },
                   "assets": {
@@ -5246,7 +5279,7 @@
                       "2k",
                       "4k"
                     ],
-                    "description": "Output resolution. `720p` and `1080p` set the output's short side, `2k` and `4k` its long side; the aspect ratio is kept. Requires a paid plan.",
+                    "description": "Output resolution. `720p` and `1080p` set the output's short side, `2k` and `4k` its long side; the aspect ratio is kept. Requires Creator model access or above.",
                     "example": "1080p"
                   },
                   "assets": {
@@ -7625,6 +7658,17 @@
                     "example": "My Face Swap video",
                     "default": "Face Swap - dateTime"
                   },
+                  "resolution": {
+                    "type": "string",
+                    "enum": [
+                      "480p",
+                      "720p",
+                      "1080p",
+                      "4k"
+                    ],
+                    "description": "Output preset, limited by the source video. 720p and higher require Creator model access or above. Setting a preset charges per started second at the selected rate. Omit for legacy per-frame billing and output limits.",
+                    "example": "1080p"
+                  },
                   "start_seconds": {
                     "type": "number",
                     "minimum": 0,
@@ -8450,6 +8494,17 @@
                     "example": "My Lip Sync video",
                     "default": "Lip Sync - dateTime"
                   },
+                  "resolution": {
+                    "type": "string",
+                    "enum": [
+                      "480p",
+                      "720p",
+                      "1080p",
+                      "4k"
+                    ],
+                    "description": "Output preset, limited by the source video. 720p and higher require Creator model access or above. Setting a preset charges per started second at the selected rate. Omit for legacy per-frame billing and output limits.",
+                    "example": "1080p"
+                  },
                   "start_seconds": {
                     "type": "number",
                     "minimum": 0,
@@ -8521,7 +8576,7 @@
                           "standard",
                           "pro"
                         ],
-                        "description": "A specific version of our lip sync system, optimized for different needs.\n* `lite` -  Fast lip sync - best for simple videos. Costs 1 credit per frame of video.\n* `standard` -  Natural, accurate lip sync - best for most creators. Requires visible mouth movement in the opening seconds of the input video. Costs 1 credit per frame of video.\n* `pro` -  Premium fidelity with enhanced detail - best for professionals. Requires visible mouth movement in the opening seconds of the input video. Costs 2 credits per frame of video.\n\nIf your source is a still image, including a still image saved as a static video, use [AI Talking Photo](https://docs.magichour.ai/api-reference/video-projects/ai-talking-photo) with the original image and your audio instead.\n\nNote: `pro` is only available for users on Creator, Pro, and Business tiers.\n              ",
+                        "description": "A specific version of our lip sync system, optimized for different needs.\n* `lite` -  Fast lip sync - best for simple videos. Costs 1 credit per frame of video.\n* `standard` -  Natural, accurate lip sync - best for most creators. Requires visible mouth movement in the opening seconds of the input video. Costs 1 credit per frame of video.\n* `pro` -  Premium fidelity with enhanced detail - best for professionals. Requires visible mouth movement in the opening seconds of the input video. Costs 2 credits per frame of video.\n\nIf your source is a still image, including a still image saved as a static video, use [AI Talking Photo](https://docs.magichour.ai/api-reference/video-projects/ai-talking-photo) with the original image and your audio instead.\n\nPer-frame rates apply when resolution is omitted. `pro` requires Creator model access or above.\n              ",
                         "example": "lite"
                       }
                     },
@@ -14470,7 +14525,7 @@
     },
     "/v1/face-swap-photo": {
       "post": {
-        "description": "Create a face swap photo. Each photo costs 10 credits. The height/width of the output image depends on your subscription. Please refer to our [pricing](https://magichour.ai/pricing) page for more details",
+        "description": "Create a face swap photo. Photos start at 10 credits. Cost depends on the selected resolution.",
         "summary": "Face Swap Photo",
         "tags": [
           "Image Projects"
@@ -14500,6 +14555,17 @@
                     "description": "Give your image a custom name for easy identification.",
                     "example": "My Face Swap image",
                     "default": "Face Swap - dateTime"
+                  },
+                  "resolution": {
+                    "type": "string",
+                    "enum": [
+                      "640px",
+                      "1k",
+                      "2k",
+                      "4k"
+                    ],
+                    "description": "Output preset. 1k and above require Creator model access or above. Omit for the original plan limit and flat rate.",
+                    "example": "1k"
                   },
                   "assets": {
                     "type": "object",
@@ -14845,7 +14911,7 @@
     },
     "/v1/head-swap": {
       "post": {
-        "description": "Swap a head onto a body image. Each image costs 10 credits. Output resolution depends on your subscription; you may set `max_resolution` lower than your plan maximum if desired.",
+        "description": "Swap a head onto a body image. Images start at 10 credits. Cost depends on the selected resolution.",
         "summary": "Head Swap",
         "tags": [
           "Image Projects"
@@ -14875,6 +14941,16 @@
                     "description": "Give your image a custom name for easy identification.",
                     "example": "My Head Swap image",
                     "default": "Head Swap - dateTime"
+                  },
+                  "resolution": {
+                    "type": "string",
+                    "enum": [
+                      "640px",
+                      "1k",
+                      "2k"
+                    ],
+                    "description": "Output preset. Overrides max_resolution. 1k and 2k require Creator model access or above.",
+                    "example": "1k"
                   },
                   "max_resolution": {
                     "type": "integer",

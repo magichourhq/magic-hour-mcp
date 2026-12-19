@@ -57,6 +57,7 @@ class AgentWorkflowTests(unittest.IsolatedAsyncioTestCase):
             if path == "/v1/account":
                 return httpx.Response(200, json={
                     "id": "test-account", "credits": 1000, "tier": "pro",
+                    "entitlements": {"model_tier": "pro", "credit_pack_unlocked": False, "max_video_resolution": "4k"},
                     "subscription": None, "email": None, "auto_reload": {"status": "disabled"},
                 })
             if path == "/v1/files/upload-urls":

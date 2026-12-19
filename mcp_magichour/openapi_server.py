@@ -765,18 +765,21 @@ def register_custom_tools(mcp: FastMCP) -> None:
         name="create_credit_checkout",
         title="Create Credit Checkout",
         description=(
-            "Returns a checkout link for a one-time credit pack purchase on the connected Magic Hour account. "
-            "A qualifying credit pack purchase or successful Auto Reload unlocks premium models and resolutions in the web editor. Each generation still uses credits. API and MCP requests still follow your plan’s model and resolution limits. Pass credit_shortfall from an insufficient_credits refusal to start with enough packs. "
-            "Charges nothing; the user pays on the checkout page. Show checkout_url unchanged."
+            "Returns a one-time credit pack checkout link or an Auto Reload setup link. Sign in with the connected Magic Hour account to configure and confirm recurring refills. "
+            "A qualifying credit pack purchase or successful Auto Reload unlocks Creator-level models and resolutions on the web and in supported API and MCP tools. Each generation still uses credits. Pass credit_shortfall from an insufficient_credits refusal to start with enough packs. "
+            "Creating a link does not charge or enable Auto Reload. Show checkout_url unchanged."
         ),
         annotations=ToolAnnotations(title="Create Credit Checkout", readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False),
     )
     async def create_credit_checkout(
         credit_shortfall: Annotated[float | None, Field(ge=1, description="Credits the refused request is missing.")] = None,
         pack_count: Annotated[int | None, Field(ge=1, description="Credit packs to start with, when the user names a number. Takes priority over credit_shortfall.")] = None,
+        type: Annotated[Literal["credit_pack", "auto_reload"], Field(description="Use auto_reload for recurring top-up setup. Pack count and shortfall only apply to credit_pack.")] = "credit_pack",
     ) -> dict[str, str]:
         options = {"credit_shortfall": credit_shortfall, "pack_count": pack_count}
-        body = {"type": "credit_pack"} | {name: value for name, value in options.items() if value is not None}
+        body = {"type": type}
+        if type == "credit_pack":
+            body.update({name: value for name, value in options.items() if value is not None})
         async with _pooled("api", build_api_client) as client:
             response = await client.post("/v1/account/checkout", json=body, headers={"Authorization": current_authorization_header()})
             response.raise_for_status()

@@ -201,7 +201,7 @@ def workflow_guide(workflow: str) -> dict:
             "This guide reads static documentation only; it spends no generation credits and does not verify account access.",
             "Inspect the current creation tool schema and check model eligibility and estimated credits before generating.",
             "Check request credits at https://docs.magichour.ai/api-reference/models.md and with the available read-only credit estimators. "
-            "Compare subscription and credit-pack terms at https://docs.magichour.ai/billing/overview.md. A qualifying credit pack purchase or successful Auto Reload unlocks premium models and resolutions in the web editor. Each generation still uses credits. API and MCP requests still follow your plan’s model and resolution limits. "
+            "Compare subscription and credit-pack terms at https://docs.magichour.ai/billing/overview.md. A qualifying credit pack purchase or successful Auto Reload unlocks Creator-level models and resolutions on the web and in supported API and MCP tools. Each generation still uses credits. "
             "Match the model, resolution, audio, duration and reference inputs.",
             "An effective annual allocation assumes use of all included credits; it is not a standalone per-output purchase. This static guide is not an account-specific price or eligibility quote.",
             "In ChatGPT, prefer the matching attachment fields. When a path is needed, use upload_chatgpt_image or upload_chatgpt_media. "

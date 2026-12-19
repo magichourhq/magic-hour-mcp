@@ -54,6 +54,7 @@ class AuthenticatedMCPTests(unittest.IsolatedAsyncioTestCase):
                     "tier": "free",
                     "credits": 10,
                     "subscription": None,
+                    "entitlements": {"model_tier": "free", "credit_pack_unlocked": False, "max_video_resolution": "480p"},
                     "auto_reload": {"status": "disabled"},
                 },
             )
