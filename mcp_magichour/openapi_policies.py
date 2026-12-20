@@ -333,15 +333,15 @@ API_TOOL_METADATA = {
         "Swap face in photo",
         "Swaps faces in a supplied photo using a source face image or selected face mappings. "
         "It changes the face only; to carry the hair and head shape too, use swap_head_in_photo. "
-        "Costs 10 credits; output size depends on subscription. Returns a project id for "
+        "Cost depends on resolution (from 10 credits); returns a project id for "
         "wait_for_image_project.",
     ),
     ("POST", "/v1/head-swap"): (
         "swap_head_in_photo",
         "Swap head in photo",
         "Swaps a head from a supplied image onto a supplied body image. It has no person choice: "
-        "on a photo of several people it picks one itself. Costs 10 credits; returns "
-        "a project id for wait_for_image_project.",
+        "on a photo of several people it picks one itself. Cost depends on resolution (from 10 "
+        "credits); returns a project id for wait_for_image_project.",
     ),
     ("POST", "/v1/image-background-remover"): (
         "remove_image_background",
@@ -432,10 +432,10 @@ GENERATION_PARAMETER_DESCRIPTIONS = {
         ("style",): "Text to speak in the supplied voice, with language and speech-speed options.",
     },
     "/v1/lip-sync": {
-        ("style", "generation_mode"): "Select the lip-sync mode. `lite` costs 1 credit per video frame. "
-        "`standard` costs 1 credit per video frame; `pro` costs 2. Both `standard` and `pro` require "
-        "visible mouth movement in the opening seconds of the input video. `pro` requires a Creator, "
-        "Pro or Business tier. For a still image, including a static image saved as video, use "
+        ("style", "generation_mode"): "Select the lip-sync mode. Each started second is billed at the "
+        "selected resolution; `pro` costs twice the `standard` rate. Both `standard` and `pro` require "
+        "visible mouth movement in the opening seconds of the input video. `pro` requires a paid "
+        "account. For a still image, including a static image saved as video, use "
         "`create_talking_photo` with the original image and audio.",
     },
     "/v1/face-swap": {
@@ -477,9 +477,13 @@ _FREE_CAP_TAIL = (
     "enforced by the API and may change. When the user gave no duration, choose one within it. "
     "Keep an explicitly requested longer one, explain the Free limit and ask before changing it."
 )
+_FREE_VIDEO_CAP = (
+    "Free plans are currently limited to 10 seconds until a qualifying credit pack purchase or "
+    "successful Auto Reload, " + _FREE_CAP_TAIL
+)
 FREE_DURATION_GUIDANCE = {
-    "/v1/text-to-video": "Free plans are currently limited to 10 seconds, " + _FREE_CAP_TAIL,
-    "/v1/image-to-video": "Free plans are currently limited to 10 seconds, " + _FREE_CAP_TAIL,
+    "/v1/text-to-video": _FREE_VIDEO_CAP,
+    "/v1/image-to-video": _FREE_VIDEO_CAP,
     "/v1/audio-to-video": "Free plans are currently limited to 15 seconds of output, " + _FREE_CAP_TAIL,
     "/v1/ai-video-editor": "Free plans are currently limited to 10 seconds of clip "
     "(`end_seconds` minus `start_seconds`), " + _FREE_CAP_TAIL
