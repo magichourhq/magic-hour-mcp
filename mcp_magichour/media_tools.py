@@ -43,8 +43,8 @@ def _run(command: list, **options) -> subprocess.CompletedProcess:
         raise RuntimeError(f"{Path(command[0]).name} ran longer than {FFMPEG_TIMEOUT} s and was stopped") from None
 
 
-def _ffmpeg(args: list[str], capture: bool = False) -> str:
-    exe = ffmpeg_exe()
+def _ffmpeg(args: list[str], capture: bool = False, exe: str | None = None) -> str:
+    exe = exe or ffmpeg_exe()
     if exe is None:
         raise RuntimeError("ffmpeg is not available")
     if capture:
@@ -302,11 +302,16 @@ def film_sound(film: Path, lines: list[tuple[Path, float]], music: Path | None, 
 
 
 TEXT_PLACES = {"top": 0.15, "middle": 0.5, "bottom": 0.80}     # where the middle of the text is, as a share of the height
+NO_FIT = "A text does not fit in the picture. Use fewer words or a smaller size, or split it into several texts."
 TEXT_SIZES = {"small": 0.032, "normal": 0.052, "large": 0.075}   # letter height, as a share of the short side
 FONT_DIR = Path(__file__).with_name("fonts")   # open licences beside them
 # the first with every letter of a text draws it: Latin; Greek, Cyrillic and Vietnamese; Armenian; Chinese, Japanese and Korean.
-# Only scripts whose letters stand alone: Arabic or Hindi letters join, and Pillow would draw them apart
+# Only scripts whose letters stand alone: Pillow would draw joined letters apart, see JOINED_FONTS
 TEXT_FONTS = ("ArchivoBlack-Regular.ttf", "NotoSans-Black.ttf", "NotoSansArmenian-Black.ttf", "NotoSansCJK-Black.ttc")
+# scripts whose letters join, drawn by ffmpeg's subtitle renderer: their letters, the font, its name, and its room above and below the baseline
+JOINED_FONTS = (("[\u0600-\u06ff\u0750-\u077f\ufb50-\ufdff\ufe70-\ufefc]", "NotoSansArabic-Black.ttf", "Noto Sans Arabic Black", 1.431, 0.738),   # Persian and Urdu too
+                ("[\u0900-\u097f]", "NotoSansDevanagari-Black.ttf", "Noto Sans Devanagari Black", 1.348, 0.558),   # Hindi, Marathi and Nepali
+                ("[\u0c80-\u0cff]", "NotoSansKannada-Black.ttf", "Noto Sans Kannada Black", 1.105, 0.540))
 KANA, HANGUL, HAN = "\u3040-\u30ff\uff66-\uff9f", "\uac00-\ud7a3", "\u3005\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff"
 NO_SPACES = KANA + HAN   # Chinese and Japanese: a line can break at any letter
 OPENS, CLOSES = "（「『【《〈〔", "）」』】》〉〕、。，．！？：；…”’!?,.:;)%ーぁぃぅぇぉっゃゅょァィゥェォッャュョ々ｧ-ｰﾞﾟ・･·ヵヶゝゞヽヾ〜～"   # but not after, or before, these
@@ -340,6 +345,17 @@ def _cjk_face(text: str, others: str) -> int:
     return 2
 
 
+def _missing(font, text: str) -> list[str]:
+    """The letters of `text` the font does not have."""
+    blank = bytes(font.getmask("\U0010ffff"))   # what the font draws for a letter it does not have
+    return sorted(c for c in set(text) if not c.isspace() and bytes(font.getmask(c)) == blank)
+
+
+def _no_letter(missing: list[str]) -> ValueError:
+    return ValueError(f"The text font has no letter for: {' '.join(missing)}. One text can have Latin letters, digits and most common signs, "
+                      "with one of: Greek and Cyrillic; Armenian; Arabic, Persian and Urdu; Hindi; Kannada; Chinese, Japanese and Korean.")
+
+
 def _text_font(text: str, points: int, others: str):
     """The first of TEXT_FONTS with every letter of `text`. ValueError if there is none. others: the video's other texts."""
     from PIL import ImageFont
@@ -347,13 +363,68 @@ def _text_font(text: str, points: int, others: str):
     lacks = []
     for name in TEXT_FONTS:
         font = ImageFont.truetype(str(FONT_DIR / name), points, index=_cjk_face(text, others) if name.endswith(".ttc") else 0)
-        blank = bytes(font.getmask("\U0010ffff"))   # what the font draws for a letter it does not have
-        missing = sorted(c for c in set(text) if not c.isspace() and (unicodedata.combining(c) or bytes(font.getmask(c)) == blank))   # Pillow draws a loose accent beside its letter
+        missing = sorted({*_missing(font, text), *filter(unicodedata.combining, text)})   # Pillow draws a loose accent beside its letter
         if not missing:
             return font
         lacks.append(missing)
-    raise ValueError(f"The text font has no letter for: {' '.join(min(lacks, key=len))}. One text can have Latin letters, digits and "
-                     "most common signs, with one of: Greek and Cyrillic; Armenian; Chinese, Japanese and Korean.")
+    raise _no_letter(min(lacks, key=len))
+
+
+def _joined_lines(text: str, size: tuple[int, int], share: float) -> tuple[list, int, int] | None:
+    """If `text` has letters that join: a picture of each line it wraps to, where the baseline is in it, and the line
+    height. The same look, wrapping and errors as text_lines and _text_png."""
+    import imageio_ffmpeg
+    from PIL import Image, ImageFont
+
+    script = next((s for s in JOINED_FONTS if re.search(s[0], text)), None)
+    if script is None:
+        return None
+    letters, file, name, above, below = script
+    width, height = size
+    points = round(min(width, height) * share)
+    text = "".join(c for c in unicodedata.normalize("NFC", text.strip()) if unicodedata.category(c) != "Cf" or c in "\u200c\u200d")   # these two say which letters join
+    text = re.sub("[\ufe00-\ufe0f]", "", text)
+    if missing := _missing(ImageFont.truetype(str(FONT_DIR / file), points), re.sub("[\u200c\u200d]", "", text)):
+        raise _no_letter(missing)
+    if "Arabic" in name:   # a line reads from the right, also one that starts with an English name
+        text = re.sub("^", "\u200f" if len(re.findall(letters, text)) >= len(re.findall("[A-Za-z]", text)) else "\u200e", text, flags=re.M)
+    words = text.replace("\\", "\\\u2060").replace("{", "\\{").replace("}", "\\}")   # else a typed \N or {...} is a command
+    words = "\\N".join(line.strip() or "\u200c" for line in words.splitlines())   # an empty line would be half as high
+    row, margin = points * (above + below), round(width * 0.08)
+    with tempfile.TemporaryDirectory() as folder:   # with the one font: the renderer reads every font of its folder
+        shutil.copy(FONT_DIR / file, folder)
+        (Path(folder) / "text.ass").write_text(f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {width}
+PlayResY: {height * 2}
+WrapStyle: 1
+YCbCr Matrix: None
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Text,{name},{row:.2f},&H00FFFFFF,&H00000000,1,{max(2, round(points * 0.09))},0,8,{margin},{margin},0,-1
+
+[Events]
+Format: Start, End, Style, Text
+Dialogue: 0:00:00.00,0:00:09.00,Text,{words}
+""", encoding="utf-8")
+        # the ffmpeg on the PATH can be built without the subtitle renderer
+        _ffmpeg(["-f", "lavfi", "-i", f"color=black@0:s={width}x{height * 2},format=rgba", "-vf", f"ass='{folder}/text.ass':fontsdir='{folder}':alpha=1",
+                 "-frames:v", "1", f"{folder}/text.png"], exe=imageio_ffmpeg.get_ffmpeg_exe())
+        with Image.open(f"{folder}/text.png") as picture:
+            image = picture.convert("RGBA")
+    left, _, right, bottom = image.getbbox() or (0, 0, 0, 0)
+    lines = [image.crop((0, round(i * row), width, round((i + 1) * row))) for i in range(math.ceil(bottom / row))]
+    line_height = round(points * 1.6)   # the renderer leaves 1.9 to 2.2
+    if line_height * len(lines) > height - points or right - left > width * 0.96:
+        raise ValueError(NO_FIT)
+    return lines, round(points * above), line_height
+
+
+def check_text(text: str, size: tuple[int, int], share: float) -> None:
+    """ValueError if `text` cannot be drawn on a picture of `size`."""
+    if _joined_lines(text, size, share) is None:
+        text_lines(text, size, share)
 
 
 def text_lines(text: str, size: tuple[int, int], share: float, others: str = "") -> tuple[object, int, list[str]]:
@@ -385,7 +456,7 @@ def text_lines(text: str, size: tuple[int, int], share: float, others: str = "")
         lines.append(current)
     line_height = round(points * 1.3)
     if line_height * len(lines) > height - points or max(draw.textlength(line, font=font) for line in lines) > width * 0.96:
-        raise ValueError("A text does not fit in the picture. Use fewer words or a smaller size, or split it into several texts.")
+        raise ValueError(NO_FIT)
     return font, points, lines
 
 
@@ -394,15 +465,26 @@ def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: flo
     from PIL import Image, ImageDraw
 
     width, height = size
-    font, points, lines = text_lines(text, size, share, others)
+    joined = _joined_lines(text, size, share)
+    if joined:
+        lines, baseline, line_height = joined
+        points = round(min(size) * share)
+    else:
+        font, points, lines = text_lines(text, size, share, others)
+        line_height = round(points * 1.3)
     image = Image.new("RGBA", size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
-    line_height = round(points * 1.3)
     top = round(height * at) - line_height * len(lines) // 2
     top = max(round(points * 0.5), min(top, height - line_height * len(lines) - round(points * 0.5)))   # the text stays inside the frame
     for i, line in enumerate(lines):   # placed by the baseline: the fonts leave different room above their letters
-        draw.text(((width - draw.textlength(line, font=font)) / 2, top + i * line_height + math.ceil(points * 0.878)), line, font=font, anchor="ls", fill="white",
-                  stroke_width=max(2, round(points * 0.09)), stroke_fill="black")
+        base = top + i * line_height + math.ceil(points * 0.878)
+        if joined:
+            whole = Image.new("RGBA", size, (0, 0, 0, 0))
+            whole.paste(line, (0, base - baseline))
+            image.alpha_composite(whole)
+        else:
+            draw.text(((width - draw.textlength(line, font=font)) / 2, base), line, font=font, anchor="ls", fill="white",
+                      stroke_width=max(2, round(points * 0.09)), stroke_fill="black")
     image.save(out)
     return out
 
