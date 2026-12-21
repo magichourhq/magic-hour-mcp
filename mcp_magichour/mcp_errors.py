@@ -14,7 +14,12 @@ from jsonschema.validators import validator_for
 from mcp.shared.exceptions import McpError
 
 from .chatgpt_media import attachment_fields, is_openai_request, with_curated_voices
-from .openapi_policies import IMAGE_DEFAULT_MODELS, sorted_resolutions
+from .openapi_policies import (
+    IMAGE_DEFAULT_MODELS,
+    SHORTER_VIDEO_GUIDANCE,
+    VIDEO_QUOTE_TOOLS,
+    sorted_resolutions,
+)
 
 
 class APIErrorRecoveryMiddleware(Middleware):
@@ -119,6 +124,17 @@ class APIErrorRecoveryMiddleware(Middleware):
                             }}
                             if code == "insufficient_credits":
                                 _apply_credit_recovery(payload["error"], body, openai=no_checkout)
+                                quote_tool = VIDEO_QUOTE_TOOLS.get(context.message.name)
+                                if quote_tool:
+                                    wait = (
+                                        "Wait until the failed payment is resolved."
+                                        if payload["error"].get("auto_reload_reason") == "payment_failed"
+                                        else "If Auto Reload is pending, wait for the balance to update."
+                                    )
+                                    payload["error"]["next_action"] += (
+                                        f" {wait} Use the refreshed balance. {SHORTER_VIDEO_GUIDANCE} "
+                                        f"Use tool='{quote_tool}' for the estimate."
+                                    )
                             return ToolResult(
                                 content=json.dumps(payload), structured_content=payload,
                                 # ChatGPT shows no card for an error result.

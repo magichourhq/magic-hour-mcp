@@ -31,6 +31,7 @@ def have_ffmpeg() -> bool:
 
 
 FFMPEG_TIMEOUT = 600   # seconds; an ffmpeg run still going after this is stopped (one call cannot run for ever)
+H264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18"]   # medium, the default, made a 100 s film too slowly to finish in one tool call
 
 
 def _run(command: list, **options) -> subprocess.CompletedProcess:
@@ -121,7 +122,7 @@ def trim(source: Path, out: Path, start: float = 0.0, end: float | None = None) 
         codec = {".wav": ["-c:a", "pcm_s16le"], ".mp3": ["-c:a", "libmp3lame", "-q:a", "2"]}.get(out.suffix.lower(), ["-c:a", "aac"])
         _ffmpeg(["-ss", f"{start:.3f}", "-i", str(source), "-t", f"{end - start:.3f}", "-vn", *codec, str(out)])
     else:
-        _ffmpeg(["-ss", f"{start:.3f}", "-i", str(source), "-t", f"{end - start:.3f}", "-c:v", "libx264", "-crf", "18",
+        _ffmpeg(["-ss", f"{start:.3f}", "-i", str(source), "-t", f"{end - start:.3f}", *H264,
                  "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-pix_fmt", "yuv420p", "-c:a", "aac", str(out)])   # x264 needs even sides
     return out
 
@@ -179,7 +180,7 @@ def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int]
             # -t: -shortest alone let the endless sound of a still 1080p card run 15 s past its 3 s picture
             length = ["-t", f"{info['seconds']:.3f}"] if info["seconds"] else []
             _ffmpeg([*sound, *length, "-vf", f"scale=iw*sar:ih,setsar=1,{graph},fps={infos[0]['fps'] or 24:.3f},format=yuv420p",
-                     "-c:v", "libx264", "-crf", "18", "-c:a", "aac", "-ar", "48000", "-ac", "2", str(part)])
+                     *H264, "-c:a", "aac", "-ar", "48000", "-ac", "2", str(part)])
             parts.append(part)
         listing = Path(folder) / "parts.txt"
         listing.write_text("".join(f"file '{p}'\n" for p in parts))
@@ -205,7 +206,7 @@ def reframe(source: Path, aspect: str, out: Path, how: str = "auto", focus: floa
     if out.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"):
         _ffmpeg(["-i", str(source), "-vf", graph, "-frames:v", "1", str(out)])
     else:
-        _ffmpeg(["-i", str(source), "-vf", f"{graph},format=yuv420p", "-c:v", "libx264", "-crf", "18", "-c:a", "aac", str(out)])
+        _ffmpeg(["-i", str(source), "-vf", f"{graph},format=yuv420p", *H264, "-c:a", "aac", str(out)])
     return {"width": target[0], "height": target[1], "way": way, "lost": round(crop_share(info["width"], info["height"], *target), 2) if way == "crop" else 0}
 
 
@@ -232,7 +233,7 @@ def add_sound(video: Path, sound: Path, out: Path, keep_own: bool = True, volume
         new += "[new];[0:a]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,apad[own];[own][new]amix=inputs=2:normalize=0"
     # an attached WebM or MOV can hold VP8 or ProRes, which MP4 cannot take, or VP9 or HEVC, which not every player shows
     picture = (["-c:v", "copy"] if "Video: h264" in _ffmpeg(["-i", str(video)], capture=True)
-               else ["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p", "-c:v", "libx264", "-crf", "18"])
+               else ["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p", *H264])
     # alimiter: sounds summed, or one raised by `volume`, would clip. -shortest: both sounds are endless, so the picture sets the length
     _ffmpeg(["-i", str(video), "-i", str(sound), "-filter_complex", f"{new},alimiter=limit=0.89:level=0[a]", "-map", "0:v:0", "-map", "[a]",
              *picture, "-c:a", "aac", "-b:a", "192k", "-shortest", str(out)])
@@ -304,8 +305,9 @@ TEXT_SIZES = {"small": 0.032, "normal": 0.052, "large": 0.075}   # letter height
 TEXT_FONT = Path(__file__).with_name("fonts") / "ArchivoBlack-Regular.ttf"   # open licence beside it; Latin letters only
 
 
-def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: float) -> Path:
-    """`text` on a clear picture of `size`: white letters with a black outline, centred, wrapped to the width."""
+def text_lines(text: str, size: tuple[int, int], share: float) -> tuple[object, int, list[str]]:
+    """The font, its size and the lines `text` wraps to in a picture of `size`. ValueError if the font has no letter for
+    a character, or the text does not fit."""
     from PIL import Image, ImageDraw, ImageFont
 
     width, height = size
@@ -315,8 +317,7 @@ def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: flo
     missing = sorted(c for c in set(text) if not c.isspace() and bytes(font.getmask(c)) == blank)
     if missing:
         raise ValueError(f"The text font has no letter for: {' '.join(missing)}. It draws Latin letters, digits and common signs.")
-    image = Image.new("RGBA", size, (0, 0, 0, 0))
-    draw = ImageDraw.Draw(image)
+    draw = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
     lines = []
     for given in text.split("\n"):
         current = ""
@@ -330,6 +331,18 @@ def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: flo
     line_height = round(points * 1.3)
     if line_height * len(lines) > height - points or max(draw.textlength(line, font=font) for line in lines) > width * 0.96:
         raise ValueError("A text does not fit in the picture. Use fewer words or a smaller size, or split it into several texts.")
+    return font, points, lines
+
+
+def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: float) -> Path:
+    """`text` on a clear picture of `size`: white letters with a black outline, centred, wrapped to the width."""
+    from PIL import Image, ImageDraw
+
+    width, height = size
+    font, points, lines = text_lines(text, size, share)
+    image = Image.new("RGBA", size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    line_height = round(points * 1.3)
     top = round(height * at) - line_height * len(lines) // 2
     top = max(round(points * 0.5), min(top, height - line_height * len(lines) - round(points * 0.5)))   # the text stays inside the frame
     for i, line in enumerate(lines):
@@ -358,7 +371,7 @@ def add_text(video: Path, texts: list[dict], out: Path) -> Path:
         inputs += ["-loop", "1", "-framerate", "1", "-i", str(png)]
         chain.append(f"[{f'v{i - 1}' if i else '0:v'}][{i + 1}:v]overlay=shortest=1:enable='gte(t,{start:.2f})*lt(t,{end:.2f})'[v{i}]")
     chain.append(f"[v{len(texts) - 1}]scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p[v]")   # x264 needs even sides
-    _ffmpeg([*inputs, "-filter_complex", ";".join(chain), "-map", "[v]", "-map", "0:a:0?", "-c:v", "libx264", "-crf", "18", "-c:a", "aac", str(out)])
+    _ffmpeg([*inputs, "-filter_complex", ";".join(chain), "-map", "[v]", "-map", "0:a:0?", *H264, "-c:a", "aac", str(out)])
     return out
 
 
@@ -371,7 +384,7 @@ def card(texts: list[dict], out: Path, seconds: float = 3.0, size: tuple[int, in
     blank = out.with_name("blank.mp4")
     try:
         _ffmpeg(["-f", "lavfi", "-i", f"color=c={color}:s={size[0] - size[0] % 2}x{size[1] - size[1] % 2}:r={fps:.3f}", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
-                 "-t", f"{seconds:.2f}", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(blank)])   # -t, not -shortest: see join
+                 "-t", f"{seconds:.2f}", *H264, "-pix_fmt", "yuv420p", "-c:a", "aac", str(blank)])   # -t, not -shortest: see join
     except RuntimeError as error:
         if "Cannot find color" not in str(error):
             raise
@@ -415,7 +428,7 @@ def add_picture(video: Path, picture: Path, out: Path, place: str = "top_right",
              f"scale=w='max(2,min({w},iw*{h}/ih))':h='max(2,min({h},ih*{w}/iw))',unpremultiply=inplace=1,"
              f"colorchannelmixer=aa={opacity:.2f},loop=-1:32767[p];"
              f"[b][p]overlay={x}:{y}:shortest=1{shown_at},scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p[v]")
-    _ffmpeg(["-i", str(video), "-i", str(picture), "-filter_complex", graph, "-map", "[v]", "-map", "0:a:0?", "-c:v", "libx264", "-crf", "18", "-c:a", "aac", str(out)])
+    _ffmpeg(["-i", str(video), "-i", str(picture), "-filter_complex", graph, "-map", "[v]", "-map", "0:a:0?", *H264, "-c:a", "aac", str(out)])
     return out
 
 
@@ -430,7 +443,7 @@ def recolor(video: Path, out: Path, warmth: float = 0.0, saturation: float = 1.0
     # warmth last, so black and white can be tinted (sepia). Warmer: more red, less blue
     steps.append(f"colorchannelmixer=rr={1 + 0.4 * warmth:.3f}:gg={1 + 0.08 * warmth:.3f}:bb={1 - 0.4 * warmth:.3f}")
     steps.append("scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p")   # x264 needs even sides
-    _ffmpeg(["-i", str(video), "-vf", ",".join(steps), "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "libx264", "-crf", "18", "-c:a", "aac", str(out)])
+    _ffmpeg(["-i", str(video), "-vf", ",".join(steps), "-map", "0:v:0", "-map", "0:a:0?", *H264, "-c:a", "aac", str(out)])
     return out
 
 

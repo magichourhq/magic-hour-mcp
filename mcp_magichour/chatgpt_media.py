@@ -184,6 +184,8 @@ def attachment_fields(tool_name: str) -> list[str]:
         return ["video", "audio"]
     if tool_name == "join_videos":
         return ["videos"]
+    if tool_name == "assemble_film":
+        return ["music"]
     if tool_name in {"trim_video", "reframe_video", "add_text_to_video", "adjust_video_colors", "get_first_frame", "get_last_frame"}:
         return ["video"]
     names = [name for tools in ASSET_FIELDS.values() for name in tools.get(tool_name, {})]
@@ -197,6 +199,15 @@ def _file_schema(description: str, max_items: int | None = None) -> dict[str, An
     if max_items is None:
         return {**file, "description": description}
     return {"type": "array", "items": file, "minItems": 1, "maxItems": max_items, "description": description}
+
+
+def _apply_file_rules(schema: dict[str, Any], rules: dict[str, Any]) -> None:
+    # Some clients render only the branches of anyOf, allOf or oneOf and lose
+    # sibling fields. Tool arguments and reference entries already require
+    # objects, so this condition keeps the same checks and the fields visible.
+    if "anyOf" in rules or "allOf" in rules or "oneOf" in rules:
+        rules = {"if": {"type": "object"}, "then": rules}
+    schema.update(rules)
 
 
 def add_chatgpt_media_inputs(tool: Tool) -> None:
@@ -257,7 +268,7 @@ def add_chatgpt_media_inputs(tool: Tool) -> None:
         item = group.get("items", {})
         if file_field in item.get("required", []):
             item["required"].remove(file_field)
-            item["oneOf"] = [{"required": [file_field]}]
+            sources = [{"required": [file_field]}]
             for media_type, (name, limit) in reference_fields.items():
                 max_items = min(group["maxItems"], limit)
                 index = f"{media_type}_index"
@@ -269,14 +280,14 @@ def add_chatgpt_media_inputs(tool: Tool) -> None:
                     "type": "integer", "minimum": 1, "maximum": max_items,
                     "description": f"Position in {name}, starting at 1. Use exactly one attachment index or {file_field}.",
                 }
-                item["oneOf"].append({"required": [index]})
+                sources.append({"required": [index]})
                 attachment_names.append(name)
+            _apply_file_rules(item, {"oneOf": sources})
 
     if alternatives:
-        if len(alternatives) == 1 and "anyOf" not in schema:
-            schema.update(alternatives[0])
-        else:
-            schema.setdefault("allOf", []).extend(alternatives)
+        rules = alternatives[0] if len(alternatives) == 1 else {"allOf": alternatives}
+        _apply_file_rules(schema, rules)
+
     if attachment_names:
         if schema.get("required") == []:
             del schema["required"]
