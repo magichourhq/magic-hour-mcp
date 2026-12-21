@@ -1142,8 +1142,8 @@ async def _frame_file_path(project_id: str | bytes, take: Callable[[Path, Path],
             raise ToolError(f"Frame upload failed (HTTP {error.response.status_code}). Check the Magic Hour connection, then retry.") from None
 
 
-TEXT_DESCRIPTION = ("The words, drawn as written. Long lines wrap; a line break starts a new line. Arabic, Persian or Hindi "
-                    "as typed, not reversed: their letters are joined and ordered here.")
+TEXT_DESCRIPTION = ("The words, drawn as written. Long lines wrap; a line break starts a new line. Right-to-left text "
+                    "(Arabic, Persian, Urdu) as typed, not reversed: it is joined and ordered here.")
 
 
 class VideoText(BaseModel, extra="forbid"):

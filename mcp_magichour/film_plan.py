@@ -74,7 +74,7 @@ class FilmBeat(BaseModel, extra="forbid"):
         f"{VOICE_WORDS_PER_SECOND} words a second (10 words in 4 s). Fill that time; a line that is short leaves silence."))
     words: str | None = Field(None, max_length=200, description=(
         "Words on screen for this beat (a title, a price, a call to action), drawn over the film at assembly, spelled as given; "
-        "a video model misspells them. Arabic, Persian or Hindi as typed, not reversed."))
+        "a video model misspells them. Arabic, Persian or Urdu as typed, not reversed."))
     footage: str | None = Field(None, description=(
         "The user's own video, shown in this beat as it is instead of a generated clip: the id of a completed video project, "
         "or \"attached\" for a video the user attached in ChatGPT. The part from footage_start for seconds is used, so it must "
