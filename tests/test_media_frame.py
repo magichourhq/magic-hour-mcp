@@ -57,10 +57,13 @@ class FrameTests(unittest.TestCase):
         lines = m.text_lines(text, (540, 310), 0.075)[2]
         self.assertGreater(len(lines), 1)
         self.assertEqual("".join(lines), text)
+        self.assertEqual(m.text_lines("我们 don’t stop", (1920, 1080), 0.052)[2], ["我们 don't stop"])
         self.assertFalse([line for line in lines if line[0] in "，。！"])
-        for text, others, face in [("直行便", "東京へようこそ", 0), ("欢迎光临", "ようこそ 환영합니다", 2), ("免費運送", "", 3)]:
+        for text, others, face in [("直行便", "東京へようこそ", 0), ("欢迎光临", "ようこそ 환영합니다", 2), ("免費運送", "", 3),
+                                   ("直接", "免費運送", 3), ("営業中", "", 0), ("★ Don’t wait", "", 0)]:
             self.assertEqual(m.text_lines(text, (1920, 1080), 0.052, others)[0].index, face)
-        self.assertGreater(len(m.text_lines("ﾒﾘｰｸﾘｽﾏｽ" * 6, (1080, 1920), 0.052)[2]), 1)
+        for text in ("ﾒﾘｰｸﾘｽﾏｽ" * 6, "支持Instagram、YouTube、TikTok、Facebook"):
+            self.assertGreater(len(m.text_lines(text, (1080, 1920), 0.052)[2]), 1)
         self.assertEqual(m.text_lines("\ufa19谷\u200f e\u0301\ufe0f", (1920, 1080), 0.052)[2], ["\ufa19谷 é"])
         with self.assertRaisesRegex(ValueError, "no letter for"):
             m.text_lines("М\u0301осква", (1920, 1080), 0.052)

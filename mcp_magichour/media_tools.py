@@ -310,26 +310,33 @@ TEXT_FONTS = ("ArchivoBlack-Regular.ttf", "NotoSans-Black.ttf", "NotoSansArmenia
 KANA, HANGUL, HAN = "\u3040-\u30ff\uff66-\uff9f", "\uac00-\ud7a3", "\u3005\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff"
 NO_SPACES = KANA + HAN   # Chinese and Japanese: a line can break at any letter
 OPENS, CLOSES = "（「『【《〈〔", "）」』】》〉〕、。，．！？：；…”’!?,.:;)%ーぁぃぅぇぉっゃゅょァィゥェォッャュョ々ｧ-ｰﾞﾟ"   # but not after, or before, these
-PIECES = re.compile(rf"\s*(?:[{OPENS}“‘(]*[{NO_SPACES}][{CLOSES}]*|[{OPENS}]*[^\s{OPENS}{NO_SPACES}]+|\S)")
+WIDE_STOPS = "）」』】》〉〕、。，．！？：；"   # a line can break after these in a list of Latin names too
+PIECES = re.compile(rf"\s*(?:[{OPENS}“‘(]*[{NO_SPACES}][{CLOSES}]*|[{OPENS}]*[^\s{OPENS}{NO_SPACES}{WIDE_STOPS}]+[{WIDE_STOPS}]*|\S)")
 
 
 def _cjk_face(text: str, others: str) -> int:
     """Which shapes of the CJK font file to draw `text` with: 0 Japanese, 1 Korean, 2 Simplified and 3 Traditional Chinese.
-    For Chinese characters alone, the video's other texts tell, if that language has all of them; then the characters do."""
-    def fits(codec: str) -> bool:   # each country's codec has the characters it writes with
+    Chinese characters alone can be any of these: then the video's other texts tell, or a character only one of them has."""
+    def fits(words: str, codec: str) -> bool:   # each country's codec has the characters it writes with
         try:
-            "".join(re.findall(f"[{HAN}]", text)).encode(codec)
+            "".join(re.findall(f"[{HAN}]", words)).encode(codec)
         except UnicodeEncodeError:
             return False
         return True
 
     if script := re.search(f"([{KANA}])|[{HANGUL}]", text):
         return 0 if script[1] else 1
-    if re.search(f"[{KANA}]", others) and fits("cp932"):
+    if not re.search(f"[{HAN}]", text) or re.search(f"[{KANA}]", others) and fits(text, "cp932"):   # with no Chinese characters: the Chinese shapes have wide quotes
         return 0
-    if re.search(f"[{HANGUL}]", others) and fits("euc_kr"):
+    if re.search(f"[{HANGUL}]", others) and fits(text, "euc_kr"):
         return 1
-    return 3 if not fits("gb2312") and fits("big5hkscs") else 2
+    for words in (text, others):
+        simplified, traditional = fits(words, "gb2312"), fits(words, "big5")
+        if simplified != traditional:
+            return 2 if simplified else 3
+        if not simplified:
+            return 0 if fits(words, "cp932") else 3 if fits(words, "big5hkscs") else 2
+    return 2
 
 
 def _text_font(text: str, points: int, others: str):
@@ -360,6 +367,8 @@ def text_lines(text: str, size: tuple[int, int], share: float, others: str = "")
     text = "".join(c for c in text if unicodedata.category(c) != "Cf")   # invisible marks in pasted text, which some fonts draw
     text = re.sub("[\ufe00-\ufe0f\U000e0100-\U000e01ef]", "", text)   # and the ones that choose a form of the letter before, as in ™️
     font = _text_font(text, points, others)
+    if font.index in (2, 3):   # the Chinese shapes have a letter-wide ’, a gap in the middle of don’t
+        text = re.sub("(?<=[A-Za-z])’(?=[A-Za-z])", "'", text)
     draw = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
     lines = []
     for given in text.split("\n"):
