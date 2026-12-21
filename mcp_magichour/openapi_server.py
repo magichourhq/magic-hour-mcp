@@ -102,6 +102,7 @@ CHATGPT_STORAGE_HOSTS = frozenset({
     "oaisdmntpreastus3.blob.core.windows.net",
     "oaisdmntprindiasocentral.blob.core.windows.net",
     "oaisdmntpritalynorth.blob.core.windows.net",
+    "oaisdmntprjapaneast.blob.core.windows.net",
     "oaisdmntprkoreacentral.blob.core.windows.net",
     "oaisdmntprnorthcentralus.blob.core.windows.net",
     "oaisdmntprnortheu.blob.core.windows.net",
@@ -109,6 +110,7 @@ CHATGPT_STORAGE_HOSTS = frozenset({
     "oaisdmntprpolandcentral.blob.core.windows.net",
     "oaisdmntprseasia.blob.core.windows.net",
     "oaisdmntprsouthcentralus.blob.core.windows.net",
+    "oaisdmntprsoutheastus3.blob.core.windows.net",
     "oaisdmntprukwest.blob.core.windows.net",
     "oaisdmntprwestcentralus.blob.core.windows.net",
     "oaisdmntprwestus.blob.core.windows.net",
@@ -984,6 +986,16 @@ async def _upload_chatgpt_file(
 ) -> dict[str, Any]:
     """Uploads the attachment and returns its file_path, or returns what `use(media)` makes of it instead."""
     async def transfer() -> Any:
+        if not file.download_url.lower().startswith("https://"):
+            raise ToolError(
+                f"ChatGPT {media_type} source: HTTPS is required. Sandbox paths and file IDs are not download URLs. "
+                f"Ask the user to attach the {media_type} again through the file picker, then use the new attachment."
+            )
+        if file.download_url.startswith(f"{MCP_APP_MEDIA_ORIGIN}/"):
+            raise ToolError(
+                f"ChatGPT {media_type} source: this is already a Magic Hour file, not a ChatGPT attachment. "
+                "Do not upload it again. Use its project ID, or pass this URL in the tool's file path field."
+            )
         _require_file_host(
             file.download_url, "oaiusercontent.com",
             purpose=f"ChatGPT {media_type} source", allow_subdomains=True,
