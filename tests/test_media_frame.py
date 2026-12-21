@@ -90,6 +90,18 @@ class FrameTests(unittest.TestCase):
         first, blank, last = m._joined_lines("नमस्ते\r\n\r\nनमस्ते", (1920, 1080), 0.052)[0]
         self.assertIsNone(blank.getbbox())
         self.assertEqual(first.getbbox(), last.getbbox())
+        for text in ("ರಾಷ್ಟ್ರ", "كُلُّ", "عٍ", "گًّ", "\ufdfd"):   # marks far above or below stay in the picture of their one line
+            line, = m._joined_lines(text, (1920, 1080), 0.052)[0]
+            self.assertTrue(0 < line.getbbox()[1] < line.getbbox()[3] < line.height)
+        self.assertGreater(across("سلام \u06dd١٢"), across("سلام ١٢"))
+
+        def dot_at_left(text):   # the full stop is at the end of the line: at the left when it reads from the right
+            line = m._joined_lines(text, (1920, 1080), 0.052)[0][0]
+            box = line.getbbox()
+            return line.crop((box[0], 0, box[0] + 12, line.height)).getbbox()[1] > line.crop((box[2] - 12, 0, box[2], line.height)).getbbox()[1]
+
+        for text, from_right in (("عرض من Magic Hour.", True), ("Magic Hour بهترین ابزار است.", True), ("He said سلام to everyone.", False)):
+            self.assertEqual(dot_at_left(text), from_right, text)
         self.assertGreater(across("{\\b1}سلام\\Nسلام"), across("سلام سلام"))   # typed commands are drawn, not run
         with self.assertRaisesRegex(ValueError, "no letter for: ❤"):
             m.check_text("سلام ❤", (1920, 1080), 0.052)

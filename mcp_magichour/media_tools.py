@@ -9,6 +9,7 @@ import json
 import math
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import unicodedata
@@ -308,10 +309,11 @@ FONT_DIR = Path(__file__).with_name("fonts")   # open licences beside them
 # the first with every letter of a text draws it: Latin; Greek, Cyrillic and Vietnamese; Armenian; Chinese, Japanese and Korean.
 # Only scripts whose letters stand alone: Pillow would draw joined letters apart, see JOINED_FONTS
 TEXT_FONTS = ("ArchivoBlack-Regular.ttf", "NotoSans-Black.ttf", "NotoSansArmenian-Black.ttf", "NotoSansCJK-Black.ttc")
-# scripts whose letters join, drawn by ffmpeg's subtitle renderer: their letters, the font, its name, and its room above and below the baseline
-JOINED_FONTS = (("[\u0600-\u06ff\u0750-\u077f\ufb50-\ufdff\ufe70-\ufefc]", "NotoSansArabic-Black.ttf", "Noto Sans Arabic Black", 1.431, 0.738),   # Persian and Urdu too
-                ("[\u0900-\u097f]", "NotoSansDevanagari-Black.ttf", "Noto Sans Devanagari Black", 1.348, 0.558),   # Hindi, Marathi and Nepali
-                ("[\u0c80-\u0cff]", "NotoSansKannada-Black.ttf", "Noto Sans Kannada Black", 1.105, 0.540))
+# scripts whose letters join, drawn by ffmpeg's subtitle renderer: their letters, the font and its name
+JOINED_FONTS = (("[\u0600-\u06ff\u0750-\u077f\ufb50-\ufdff\ufe70-\ufefc]", "NotoSansArabic-Black.ttf", "Noto Sans Arabic Black"),   # Persian and Urdu too
+                ("[\u0900-\u097f]", "NotoSansDevanagari-Black.ttf", "Noto Sans Devanagari Black"),   # Hindi, Marathi and Nepali
+                ("[\u0c80-\u0cff]", "NotoSansKannada-Black.ttf", "Noto Sans Kannada Black"))
+ABOVE, BELOW = 1.9, 1.0   # the room these get around the baseline, in letter sizes: stacked marks go past the fonts' own
 KANA, HANGUL, HAN = "\u3040-\u30ff\uff66-\uff9f", "\uac00-\ud7a3", "\u3005\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff"
 NO_SPACES = KANA + HAN   # Chinese and Japanese: a line can break at any letter
 OPENS, CLOSES = "（「『【《〈〔", "）」』】》〉〕、。，．！？：；…”’!?,.:;)%ーぁぃぅぇぉっゃゅょァィゥェォッャュョ々ｧ-ｰﾞﾟ・･·ヵヶゝゞヽヾ〜～"   # but not after, or before, these
@@ -347,8 +349,14 @@ def _cjk_face(text: str, others: str) -> int:
 
 def _missing(font, text: str) -> list[str]:
     """The letters of `text` the font does not have."""
-    blank = bytes(font.getmask("\U0010ffff"))   # what the font draws for a letter it does not have
-    return sorted(c for c in set(text) if not c.isspace() and bytes(font.getmask(c)) == blank)
+    def drawn(letter: str) -> bytes | None:
+        try:
+            return bytes(font.getmask(letter))
+        except OSError:   # too wide for Pillow, as \ufdfd is, so the font has it
+            return None
+
+    blank = drawn("\U0010ffff")   # what the font draws for a letter it does not have
+    return sorted(c for c in set(text) if not c.isspace() and drawn(c) == blank)
 
 
 def _no_letter(missing: list[str]) -> ValueError:
@@ -379,20 +387,25 @@ def _joined_lines(text: str, size: tuple[int, int], share: float) -> tuple[list,
     script = next((s for s in JOINED_FONTS if re.search(s[0], text)), None)
     if script is None:
         return None
-    letters, file, name, above, below = script
+    letters, file, name = script
     width, height = size
     points = round(min(width, height) * share)
-    text = "".join(c for c in unicodedata.normalize("NFC", text.strip()) if unicodedata.category(c) != "Cf" or c in "\u200c\u200d")   # these two say which letters join
+    text = "".join(c for c in unicodedata.normalize("NFC", text.strip()) if unicodedata.category(c) != "Cf" or c in "\u200c\u200d\u06dd\u0600\u0601\u0602\u0603\u0604\u0605")   # two that say which letters join, and visible signs
     text = re.sub("[\ufe00-\ufe0f]", "", text)
     if missing := _missing(ImageFont.truetype(str(FONT_DIR / file), points), re.sub("[\u200c\u200d]", "", text)):
         raise _no_letter(missing)
-    if "Arabic" in name:   # a line reads from the right, also one that starts with an English name
-        text = re.sub("^", "\u200f" if len(re.findall(letters, text)) >= len(re.findall("[A-Za-z]", text)) else "\u200e", text, flags=re.M)
     words = text.replace("\\", "\\\u2060").replace("{", "\\{").replace("}", "\\}")   # else a typed \N or {...} is a command
-    words = "\\N".join(line.strip() or "\u200c" for line in words.splitlines())   # an empty line would be half as high
-    row, margin = points * (above + below), round(width * 0.08)
+    lines = [line.strip() or "\u200c" for line in words.splitlines()]   # an empty line would be half as high
+    if "Arabic" in name:   # each reads from the right if it starts in Arabic, or has mostly Arabic after an English name
+        lines = [("\u200f" if re.match(f"[^A-Za-z]*?{letters}", line) or len(re.findall(letters, line)) >= len(re.findall("[A-Za-z]", line)) else "\u200e") + line
+                 for line in lines]
+    joined = "\\N".join(lines)
+    row, margin = round(points * (ABOVE + BELOW)), round(width * 0.08)
+    font = bytearray((FONT_DIR / file).read_bytes())
+    metrics = struct.unpack_from(">I", font, font.index(b"OS/2") + 8)[0]   # the renderer takes a line's room from this table
+    struct.pack_into(">HH", font, metrics + 74, round(ABOVE * 1000), round(BELOW * 1000))   # these fonts have 1000 units to a letter size
     with tempfile.TemporaryDirectory() as folder:   # with the one font: the renderer reads every font of its folder
-        shutil.copy(FONT_DIR / file, folder)
+        (Path(folder) / file).write_bytes(font)
         (Path(folder) / "text.ass").write_text(f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {width}
@@ -402,11 +415,11 @@ YCbCr Matrix: None
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Text,{name},{row:.2f},&H00FFFFFF,&H00000000,1,{max(2, round(points * 0.09))},0,8,{margin},{margin},0,-1
+Style: Text,{name},{row},&H00FFFFFF,&H00000000,1,{max(2, round(points * 0.09))},0,8,{margin},{margin},0,-1
 
 [Events]
 Format: Start, End, Style, Text
-Dialogue: 0:00:00.00,0:00:09.00,Text,{words}
+Dialogue: 0:00:00.00,0:00:09.00,Text,{joined}
 """, encoding="utf-8")
         # the ffmpeg on the PATH can be built without the subtitle renderer
         _ffmpeg(["-f", "lavfi", "-i", f"color=black@0:s={width}x{height * 2},format=rgba", "-vf", f"ass='{folder}/text.ass':fontsdir='{folder}':alpha=1",
@@ -414,11 +427,11 @@ Dialogue: 0:00:00.00,0:00:09.00,Text,{words}
         with Image.open(f"{folder}/text.png") as picture:
             image = picture.convert("RGBA")
     left, _, right, bottom = image.getbbox() or (0, 0, 0, 0)
-    lines = [image.crop((0, round(i * row), width, round((i + 1) * row))) for i in range(math.ceil(bottom / row))]
-    line_height = round(points * 1.6)   # the renderer leaves 1.9 to 2.2
+    lines = [image.crop((0, i * row, width, (i + 1) * row)) for i in range(math.ceil(bottom / row))]
+    line_height = round(points * 1.6)
     if line_height * len(lines) > height - points or right - left > width * 0.96:
         raise ValueError(NO_FIT)
-    return lines, round(points * above), line_height
+    return lines, round(points * ABOVE), line_height
 
 
 def check_text(text: str, size: tuple[int, int], share: float) -> None:
