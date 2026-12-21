@@ -644,6 +644,7 @@ export default function App() {
     const showRefillNotice = reason === "spending_limit_reached" ||
       (reason === "auto_reload_pending" && !result.creditStatus?.coversRequest);
     const showBilling = paymentFailed && !checkOnly;
+    const showPlans = checkOnly && !reason;
     const showBalance = checkOnly || paymentFailed;
     const creditMessage = result.creditStatus?.heading ?? creditShortfall(shortfall);
     const creditFeedback = showBalance ? result.creditStatus?.feedback : draftFeedback;
@@ -658,14 +659,15 @@ export default function App() {
       });
     }
 
-    async function openBilling(event: MouseEvent<HTMLAnchorElement>) {
+    async function openCreditLink(event: MouseEvent<HTMLAnchorElement>) {
       if (!canOpenExternalLink) return;
       event.preventDefault();
       const href = event.currentTarget.href;
       try {
         await openExternalLink(href);
       } catch {
-        updateCreditStatus({ error: `Could not open billing. Visit ${href} in your browser.` });
+        const page = showBilling ? "billing" : "the pricing page";
+        updateCreditStatus({ error: `Could not open ${page}. Visit ${href} in your browser.` });
       }
     }
 
@@ -715,10 +717,13 @@ export default function App() {
           <div className="media-actions">
             {showBalance ? (
               <>
-                {showBilling && (
-                  <a className="action" href="https://magichour.ai/developer?tab=analytics-billing" target="_blank" rel="noopener noreferrer" onClick={openBilling}>Manage billing</a>
+                {showPlans && (
+                  <a className="action" href="https://magichour.ai/pricing" target="_blank" rel="noopener noreferrer" onClick={openCreditLink}>View plans</a>
                 )}
-                <button className={checkOnly ? "action" : "action action-secondary"} type="button" disabled={openingDraft} onClick={checkBalance}>{openingDraft ? "Checking…" : "Check balance"}</button>
+                {showBilling && (
+                  <a className="action" href="https://magichour.ai/developer?tab=analytics-billing" target="_blank" rel="noopener noreferrer" onClick={openCreditLink}>Manage billing</a>
+                )}
+                <button className={showPlans || showBilling ? "action action-secondary" : "action"} type="button" disabled={openingDraft} onClick={checkBalance}>{openingDraft ? "Checking…" : "Check balance"}</button>
               </>
             ) : (
               <>
