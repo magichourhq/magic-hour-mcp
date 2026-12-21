@@ -58,6 +58,10 @@ class FrameTests(unittest.TestCase):
         self.assertGreater(len(lines), 1)
         self.assertEqual("".join(lines), text)
         self.assertFalse([line for line in lines if line[0] in "，。！"])
+        self.assertEqual(m.text_lines("直行便", (1920, 1080), 0.052, "東京へようこそ")[0].index, 0)
+        self.assertEqual(m.text_lines("\ufa19谷\u200f e\u0301", (1920, 1080), 0.052)[2], ["\ufa19谷 é"])
+        with self.assertRaisesRegex(ValueError, "no letter for"):
+            m.text_lines("М\u0301осква", (1920, 1080), 0.052)
 
     def test_probe_reports_a_turned_phone_video_as_shown(self):
         phone = self.dir / "phone.mp4"   # stored 640x360 with a rotation flag, as a phone stores a portrait video

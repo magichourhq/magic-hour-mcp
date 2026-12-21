@@ -313,16 +313,18 @@ OPENS, CLOSES = "（「『【《〈〔", "）」』】》〉〕、。，．！�
 PIECES = re.compile(rf"\s*(?:[{OPENS}“‘(]*[{NO_SPACES}][{CLOSES}]*|[{OPENS}]*[^\s{OPENS}{NO_SPACES}]+|\S)")
 
 
-def _text_font(text: str, points: int):
-    """The first of TEXT_FONTS with every letter of `text`. ValueError if there is none."""
+def _text_font(text: str, points: int, others: str):
+    """The first of TEXT_FONTS with every letter of `text`. ValueError if there is none. others: the video's other texts,
+    which tell the language of one in Chinese characters alone."""
     from PIL import ImageFont
 
-    face = 0 if re.search(f"[{KANA}]", text) else 1 if re.search(f"[{HANGUL}]", text) else 2   # the CJK file's Japanese, Korean and Chinese shapes
+    script = re.search(f"([{KANA}])|[{HANGUL}]", text) or re.search(f"([{KANA}])|[{HANGUL}]", others)
+    face = 2 if not script else 0 if script[1] else 1   # the CJK file's Chinese, Japanese and Korean shapes
     lacks = []
     for name in TEXT_FONTS:
         font = ImageFont.truetype(str(FONT_DIR / name), points, index=face if name.endswith(".ttc") else 0)
         blank = bytes(font.getmask("\U0010ffff"))   # what the font draws for a letter it does not have
-        missing = sorted(c for c in set(text) if not c.isspace() and bytes(font.getmask(c)) == blank)
+        missing = sorted(c for c in set(text) if not c.isspace() and (unicodedata.combining(c) or bytes(font.getmask(c)) == blank))   # Pillow draws a loose accent beside its letter
         if not missing:
             return font
         lacks.append(missing)
@@ -330,15 +332,17 @@ def _text_font(text: str, points: int):
                      "common signs, with one of: Greek and Cyrillic; Armenian; Chinese, Japanese and Korean.")
 
 
-def text_lines(text: str, size: tuple[int, int], share: float) -> tuple[object, int, list[str]]:
+def text_lines(text: str, size: tuple[int, int], share: float, others: str = "") -> tuple[object, int, list[str]]:
     """The font, its size and the lines `text` wraps to in a picture of `size`. ValueError if the font has no letter for
     a character, or the text does not fit."""
     from PIL import Image, ImageDraw
 
     width, height = size
     points = round(min(width, height) * share)
-    text = unicodedata.normalize("NFC", text)   # é as one letter, not e and an accent drawn beside it
-    font = _text_font(text, points)
+    # é as one letter, not e and an accent. The old forms of characters in Japanese names stay: NFC makes them the new ones
+    text = re.sub("[^\uf900-\ufaff\U0002f800-\U0002fa1f]+", lambda part: unicodedata.normalize("NFC", part[0]), text)
+    text = "".join(c for c in text if unicodedata.category(c) != "Cf")   # invisible marks in pasted text, which some fonts draw
+    font = _text_font(text, points, others)
     draw = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
     lines = []
     for given in text.split("\n"):
@@ -358,12 +362,12 @@ def text_lines(text: str, size: tuple[int, int], share: float) -> tuple[object, 
     return font, points, lines
 
 
-def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: float) -> Path:
+def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: float, others: str = "") -> Path:
     """`text` on a clear picture of `size`: white letters with a black outline, centred, wrapped to the width."""
     from PIL import Image, ImageDraw
 
     width, height = size
-    font, points, lines = text_lines(text, size, share)
+    font, points, lines = text_lines(text, size, share, others)
     image = Image.new("RGBA", size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
     line_height = round(points * 1.3)
@@ -390,7 +394,8 @@ def add_text(video: Path, texts: list[dict], out: Path) -> Path:
         if any(place == t["place"] and start < b and a < end for place, a, b in spans):
             raise ValueError(f"Two texts are at the {t['place']} at the same time. Give them different places or times.")
         spans.append((t["place"], start, end))
-        png = _text_png(t["text"], (info["width"], info["height"]), out.with_name(f"text{i}.png"), TEXT_PLACES[t["place"]], TEXT_SIZES[t["size"]])
+        png = _text_png(t["text"], (info["width"], info["height"]), out.with_name(f"text{i}.png"), TEXT_PLACES[t["place"]], TEXT_SIZES[t["size"]],
+                        " ".join(other["text"] for other in texts))
         # looped, with shortest=1: a single frame is dropped when the video starts a moment after 0 s. 1 fps: 20 texts took 43 s at 25
         inputs += ["-loop", "1", "-framerate", "1", "-i", str(png)]
         chain.append(f"[{f'v{i - 1}' if i else '0:v'}][{i + 1}:v]overlay=shortest=1:enable='gte(t,{start:.2f})*lt(t,{end:.2f})'[v{i}]")
