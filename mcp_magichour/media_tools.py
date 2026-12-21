@@ -307,29 +307,45 @@ FONT_DIR = Path(__file__).with_name("fonts")   # open licences beside them
 # the first with every letter of a text draws it: Latin; Greek, Cyrillic and Vietnamese; Armenian; Chinese, Japanese and Korean.
 # Only scripts whose letters stand alone: Arabic or Hindi letters join, and Pillow would draw them apart
 TEXT_FONTS = ("ArchivoBlack-Regular.ttf", "NotoSans-Black.ttf", "NotoSansArmenian-Black.ttf", "NotoSansCJK-Black.ttc")
-KANA, HANGUL = "\u3040-\u30ff", "\uac00-\ud7a3"
-NO_SPACES = KANA + "\u3005\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff"   # Chinese and Japanese: a line can break at any letter
-OPENS, CLOSES = "（「『【《〈〔", "）」』】》〉〕、。，．！？：；…”’!?,.:;)%ーぁぃぅぇぉっゃゅょァィゥェォッャュョ々"   # but not after, or before, these
+KANA, HANGUL, HAN = "\u3040-\u30ff\uff66-\uff9f", "\uac00-\ud7a3", "\u3005\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff"
+NO_SPACES = KANA + HAN   # Chinese and Japanese: a line can break at any letter
+OPENS, CLOSES = "（「『【《〈〔", "）」』】》〉〕、。，．！？：；…”’!?,.:;)%ーぁぃぅぇぉっゃゅょァィゥェォッャュョ々ｧ-ｰﾞﾟ"   # but not after, or before, these
 PIECES = re.compile(rf"\s*(?:[{OPENS}“‘(]*[{NO_SPACES}][{CLOSES}]*|[{OPENS}]*[^\s{OPENS}{NO_SPACES}]+|\S)")
 
 
+def _cjk_face(text: str, others: str) -> int:
+    """Which shapes of the CJK font file to draw `text` with: 0 Japanese, 1 Korean, 2 Simplified and 3 Traditional Chinese.
+    For Chinese characters alone, the video's other texts tell, if that language has all of them; then the characters do."""
+    def fits(codec: str) -> bool:   # each country's codec has the characters it writes with
+        try:
+            "".join(re.findall(f"[{HAN}]", text)).encode(codec)
+        except UnicodeEncodeError:
+            return False
+        return True
+
+    if script := re.search(f"([{KANA}])|[{HANGUL}]", text):
+        return 0 if script[1] else 1
+    if re.search(f"[{KANA}]", others) and fits("cp932"):
+        return 0
+    if re.search(f"[{HANGUL}]", others) and fits("euc_kr"):
+        return 1
+    return 3 if not fits("gb2312") and fits("big5hkscs") else 2
+
+
 def _text_font(text: str, points: int, others: str):
-    """The first of TEXT_FONTS with every letter of `text`. ValueError if there is none. others: the video's other texts,
-    which tell the language of one in Chinese characters alone."""
+    """The first of TEXT_FONTS with every letter of `text`. ValueError if there is none. others: the video's other texts."""
     from PIL import ImageFont
 
-    script = re.search(f"([{KANA}])|[{HANGUL}]", text) or re.search(f"([{KANA}])|[{HANGUL}]", others)
-    face = 2 if not script else 0 if script[1] else 1   # the CJK file's Chinese, Japanese and Korean shapes
     lacks = []
     for name in TEXT_FONTS:
-        font = ImageFont.truetype(str(FONT_DIR / name), points, index=face if name.endswith(".ttc") else 0)
+        font = ImageFont.truetype(str(FONT_DIR / name), points, index=_cjk_face(text, others) if name.endswith(".ttc") else 0)
         blank = bytes(font.getmask("\U0010ffff"))   # what the font draws for a letter it does not have
         missing = sorted(c for c in set(text) if not c.isspace() and (unicodedata.combining(c) or bytes(font.getmask(c)) == blank))   # Pillow draws a loose accent beside its letter
         if not missing:
             return font
         lacks.append(missing)
     raise ValueError(f"The text font has no letter for: {' '.join(min(lacks, key=len))}. One text can have Latin letters, digits and "
-                     "common signs, with one of: Greek and Cyrillic; Armenian; Chinese, Japanese and Korean.")
+                     "most common signs, with one of: Greek and Cyrillic; Armenian; Chinese, Japanese and Korean.")
 
 
 def text_lines(text: str, size: tuple[int, int], share: float, others: str = "") -> tuple[object, int, list[str]]:
@@ -342,6 +358,7 @@ def text_lines(text: str, size: tuple[int, int], share: float, others: str = "")
     # é as one letter, not e and an accent. The old forms of characters in Japanese names stay: NFC makes them the new ones
     text = re.sub("[^\uf900-\ufaff\U0002f800-\U0002fa1f]+", lambda part: unicodedata.normalize("NFC", part[0]), text)
     text = "".join(c for c in text if unicodedata.category(c) != "Cf")   # invisible marks in pasted text, which some fonts draw
+    text = re.sub("[\ufe00-\ufe0f\U000e0100-\U000e01ef]", "", text)   # and the ones that choose a form of the letter before, as in ™️
     font = _text_font(text, points, others)
     draw = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
     lines = []
