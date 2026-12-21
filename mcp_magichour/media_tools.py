@@ -384,14 +384,14 @@ def _joined_lines(text: str, size: tuple[int, int], share: float) -> tuple[list,
     import imageio_ffmpeg
     from PIL import Image, ImageFont
 
+    text = "".join(c for c in unicodedata.normalize("NFC", text.strip()) if unicodedata.category(c) != "Cf" or c in "\u200c\u200d\u06dd\u0600\u0601\u0602\u0603\u0604\u0605")   # two that say which letters join, and visible signs
+    text = re.sub("[\ufe00-\ufe0f]", "", text)
     script = next((s for s in JOINED_FONTS if re.search(s[0], text)), None)
     if script is None:
         return None
     letters, file, name = script
     width, height = size
     points = round(min(width, height) * share)
-    text = "".join(c for c in unicodedata.normalize("NFC", text.strip()) if unicodedata.category(c) != "Cf" or c in "\u200c\u200d\u06dd\u0600\u0601\u0602\u0603\u0604\u0605")   # two that say which letters join, and visible signs
-    text = re.sub("[\ufe00-\ufe0f]", "", text)
     if missing := _missing(ImageFont.truetype(str(FONT_DIR / file), points), re.sub("[\u200c\u200d]", "", text)):
         raise _no_letter(missing)
     words = text.replace("\\", "\\\u2060").replace("{", "\\{").replace("}", "\\}")   # else a typed \N or {...} is a command
@@ -428,10 +428,12 @@ Dialogue: 0:00:00.00,0:00:09.00,Text,{joined}
             image = picture.convert("RGBA")
     left, _, right, bottom = image.getbbox() or (0, 0, 0, 0)
     lines = [image.crop((0, i * row, width, (i + 1) * row)) for i in range(math.ceil(bottom / row))]
-    line_height = round(points * 1.6)
+    inks = [box for line in lines if (box := line.getbbox())]
+    first, last = min((box[1] for box in inks), default=1) - 1, max((box[3] for box in inks), default=0) + 1
+    line_height = max(round(points * 1.6), last - first)   # so the marks of one line are not over those of the next
     if line_height * len(lines) > height - points or right - left > width * 0.96:
         raise ValueError(NO_FIT)
-    return lines, round(points * ABOVE), line_height
+    return [line.crop((0, first, width, last)) for line in lines], round(points * ABOVE) - first, line_height
 
 
 def check_text(text: str, size: tuple[int, int], share: float) -> None:
@@ -488,7 +490,8 @@ def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: flo
     image = Image.new("RGBA", size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
     top = round(height * at) - line_height * len(lines) // 2
-    top = max(round(points * 0.5), min(top, height - line_height * len(lines) - round(points * 0.5)))   # the text stays inside the frame
+    above = baseline - math.ceil(points * 0.878) if joined else 0   # marks higher than Latin letters
+    top = max(round(points * 0.5), above, min(top, height - line_height * len(lines) - round(points * 0.5)))   # the text stays inside the frame
     for i, line in enumerate(lines):   # placed by the baseline: the fonts leave different room above their letters
         base = top + i * line_height + math.ceil(points * 0.878)
         if joined:

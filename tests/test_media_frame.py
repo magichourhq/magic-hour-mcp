@@ -102,6 +102,13 @@ class FrameTests(unittest.TestCase):
 
         for text, from_right in (("عرض من Magic Hour.", True), ("Magic Hour بهترین ابزار است.", True), ("He said سلام to everyone.", False)):
             self.assertEqual(dot_at_left(text), from_right, text)
+        def ink(text, at):
+            m._text_png(text, (1920, 1080), self.dir / "j.png", at, 0.075)
+            return sum(p > 0 for p in Image.open(self.dir / "j.png").getchannel("A").getdata())
+
+        self.assertEqual(ink("كُلُّ\nكُلُّ", 0.0), ink("كُلُّ\nكُلُّ", 0.5))   # marks are not cut at the top of the frame
+        self.assertEqual(ink("كُلُّ عٍ شَّ\nكُلُّ", 0.5), ink("كُلُّ عٍ شَّ", 0.5) + ink("كُلُّ", 0.5))   # nor drawn over the line above
+        self.assertIsNone(m._joined_lines("Привет\u061c мир", (1920, 1080), 0.052))   # an invisible Arabic mark does not choose the font
         self.assertGreater(across("{\\b1}سلام\\Nسلام"), across("سلام سلام"))   # typed commands are drawn, not run
         with self.assertRaisesRegex(ValueError, "no letter for: ❤"):
             m.check_text("سلام ❤", (1920, 1080), 0.052)
