@@ -309,7 +309,7 @@ FONT_DIR = Path(__file__).with_name("fonts")   # open licences beside them
 TEXT_FONTS = ("ArchivoBlack-Regular.ttf", "NotoSans-Black.ttf", "NotoSansArmenian-Black.ttf", "NotoSansCJK-Black.ttc")
 KANA, HANGUL, HAN = "\u3040-\u30ff\uff66-\uff9f", "\uac00-\ud7a3", "\u3005\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff"
 NO_SPACES = KANA + HAN   # Chinese and Japanese: a line can break at any letter
-OPENS, CLOSES = "（「『【《〈〔", "）」』】》〉〕、。，．！？：；…”’!?,.:;)%ーぁぃぅぇぉっゃゅょァィゥェォッャュョ々ｧ-ｰﾞﾟ"   # but not after, or before, these
+OPENS, CLOSES = "（「『【《〈〔", "）」』】》〉〕、。，．！？：；…”’!?,.:;)%ーぁぃぅぇぉっゃゅょァィゥェォッャュョ々ｧ-ｰﾞﾟ・･·ヵヶゝゞヽヾ〜～"   # but not after, or before, these
 WIDE_STOPS = "）」』】》〉〕、。，．！？：；"   # a line can break after these in a list of Latin names too
 PIECES = re.compile(rf"\s*(?:[{OPENS}“‘(]*[{NO_SPACES}][{CLOSES}]*|[{OPENS}]*[^\s{OPENS}{NO_SPACES}{WIDE_STOPS}]+[{WIDE_STOPS}]*|\S)")
 
@@ -324,14 +324,15 @@ def _cjk_face(text: str, others: str) -> int:
             return False
         return True
 
-    if script := re.search(f"([{KANA}])|[{HANGUL}]", text):
+    kana = "[\u3041-\u3096\u30a1-\u30fa\uff66-\uff6f\uff71-\uff9d]"   # not ・ and ー, which Chinese has too
+    if script := re.search(f"({kana})|[{HANGUL}]", text):
         return 0 if script[1] else 1
-    if not re.search(f"[{HAN}]", text) or re.search(f"[{KANA}]", others) and fits(text, "cp932"):   # with no Chinese characters: the Chinese shapes have wide quotes
+    if not re.search(f"[{HAN}]", text) or re.search(kana, others) and fits(text, "cp932"):   # with no Chinese characters: the Chinese shapes have wide quotes
         return 0
     if re.search(f"[{HANGUL}]", others) and fits(text, "euc_kr"):
         return 1
     for words in (text, others):
-        simplified, traditional = fits(words, "gb2312"), fits(words, "big5")
+        simplified, traditional = fits(words, "gb2312"), fits(re.sub("[着衞]", "", words), "big5")   # Hong Kong writes these two; big5 lacks them
         if simplified != traditional:
             return 2 if simplified else 3
         if not simplified:

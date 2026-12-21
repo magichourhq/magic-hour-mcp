@@ -60,7 +60,7 @@ class FrameTests(unittest.TestCase):
         self.assertEqual(m.text_lines("我们 don’t stop", (1920, 1080), 0.052)[2], ["我们 don't stop"])
         self.assertFalse([line for line in lines if line[0] in "，。！"])
         for text, others, face in [("直行便", "東京へようこそ", 0), ("欢迎光临", "ようこそ 환영합니다", 2), ("免費運送", "", 3),
-                                   ("直接", "免費運送", 3), ("営業中", "", 0), ("★ Don’t wait", "", 0)]:
+                                   ("直接", "免費運送", 3), ("営業中", "", 0), ("免费・包邮", "", 2), ("看着電影", "", 3), ("★ Don’t wait", "", 0)]:
             self.assertEqual(m.text_lines(text, (1920, 1080), 0.052, others)[0].index, face)
         for text in ("ﾒﾘｰｸﾘｽﾏｽ" * 6, "支持Instagram、YouTube、TikTok、Facebook"):
             self.assertGreater(len(m.text_lines(text, (1080, 1920), 0.052)[2]), 1)
