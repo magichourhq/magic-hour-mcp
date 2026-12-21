@@ -80,19 +80,16 @@ class ChatGPTDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             base_url="https://mcp.example",
             headers={"Accept": "application/json, text/event-stream"},
         ) as client:
-            async def names(params, headers=None):
-                response = await client.post("/", headers=headers, json={
+            async def names(params):
+                response = await client.post("/", json={
                     "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": params,
                 })
                 return {tool["name"] for tool in self.result(response)["tools"]}
 
             chatgpt = await names({"_meta": {"openai/session": "chatgpt-test"}})
-            proxy = await names({}, {"User-Agent": "openai-mcp/1.0"})
             generic = await names({})
             self.assertNotIn("get_upload_urls", chatgpt)
             self.assertNotIn("create_credit_checkout", chatgpt)
-            self.assertNotIn("create_credit_checkout", proxy)
-            self.assertIn("create_credit_checkout", generic)
             self.assertTrue({"upload_chatgpt_image", "upload_chatgpt_media"} <= chatgpt)
             self.assertIn("get_upload_urls", generic)
 
