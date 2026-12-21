@@ -771,7 +771,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "A qualifying credit pack purchase or successful Auto Reload unlocks premium models and resolutions in the web editor. Each generation still uses credits. API and MCP requests still follow your plan’s model and resolution limits. Pass credit_shortfall from an insufficient_credits refusal to start with enough packs. "
             "Charges nothing; the user pays on the checkout page. Show checkout_url unchanged."
         ),
-        annotations=ToolAnnotations(title="Create Credit Checkout", readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False),
+        annotations=ToolAnnotations(title="Create Credit Checkout", readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),
     )
     async def create_credit_checkout(
         credit_shortfall: Annotated[float | None, Field(ge=1, description="Credits the refused request is missing.")] = None,

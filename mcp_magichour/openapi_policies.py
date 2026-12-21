@@ -831,6 +831,7 @@ def customize_openapi_component(route: Any, component: Any) -> None:
     path = str(getattr(route, "path", ""))
     route_tags = set(getattr(route, "tags", []) or [])
     is_estimate = method == "POST" and path in GENERATION_ESTIMATE_PATHS
+    is_generation = bool(route_tags.intersection(PROJECT_TAG_TO_ASSET)) and method == "POST" and not is_estimate
 
     if isinstance(component, Tool):
         read_only = method == "GET" or is_estimate
@@ -841,7 +842,9 @@ def customize_openapi_component(route: Any, component: Any) -> None:
             idempotentHint=read_only or method == "DELETE",
             # Only project deletion removes data; generation creates new projects.
             destructiveHint=method == "DELETE",
-            openWorldHint=bool(re.search(r"_file_paths?\b|_urls?\b|direct URL|searchWeb\b", repr(component.parameters))),
+            # Generation hands inputs to Magic Hour and its model providers.
+            openWorldHint=is_generation
+            or bool(re.search(r"_file_paths?\b|_urls?\b|direct URL|searchWeb\b", repr(component.parameters))),
         )
         reopen_labels = {
             "/v1/video-projects/{id}": ("Opening your video project…", "Video project opened"),
@@ -853,7 +856,6 @@ def customize_openapi_component(route: Any, component: Any) -> None:
         elif method == "GET" and path in reopen_labels:
             _attach_result_card(component, *reopen_labels[path])
 
-    is_generation = bool(route_tags.intersection(PROJECT_TAG_TO_ASSET)) and method == "POST" and not is_estimate
     if isinstance(component, Tool) and is_generation:
         # Lets a refused create call show the Add credits card.
         component.meta = {**(component.meta or {}), "ui": {"resourceUri": MCP_APP_VIEW_URI}}
