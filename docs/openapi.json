@@ -156,7 +156,7 @@
                             "spending_limit_reached"
                           ],
                           "example": "active",
-                          "description": "State of Auto Reload on the account.\n- `disabled`: off or never set up.\n- `active`: on, with no refill processing or blocked.\n- `auto_reload_pending`: a refill is processing. Check again shortly.\n- `payment_failed`: the last refill payment failed and paused Auto Reload until the payment method is updated.\n- `spending_limit_reached`: the monthly limit blocked the last refill.\n\nAfter an `insufficient_credits` rejection, resubmit the same request once `credits` reaches that rejection's `credits_required`."
+                          "description": "State of Auto Reload on the account.\n- `disabled`: off or never set up.\n- `active`: on, with no refill processing or blocked.\n- `auto_reload_pending`: a refill is processing. Check again shortly.\n- `payment_failed`: the last refill failed and Auto Reload is paused. In [Developer Billing](https://magichour.ai/developer?tab=analytics-billing), update the payment method in Auto Reload and turn it back on.\n- `spending_limit_reached`: the monthly limit blocked the last refill.\n\nAfter an `insufficient_credits` rejection, resubmit the same request once `credits` covers its `credits_required`. If the rejection omits that field, estimate the same request first."
                         }
                       },
                       "required": [
@@ -1840,7 +1840,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -2192,7 +2192,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -2506,7 +2506,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -2865,7 +2865,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -3244,7 +3244,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -3361,7 +3361,7 @@
         ]
       },
       "delete": {
-        "description": "Permanently delete the rendered video. This action is not reversible, please be sure before deleting.",
+        "description": "Delete the video project. This can’t be undone. A 204 confirms project deletion only. For completed projects, Magic Hour also attempts to remove output files.",
         "summary": "Delete video",
         "tags": [
           "Video Projects"
@@ -3479,7 +3479,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -3861,7 +3861,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -4214,7 +4214,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -4635,7 +4635,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -5046,7 +5046,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -5398,7 +5398,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -5734,7 +5734,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -6238,7 +6238,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -6605,7 +6605,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -7014,7 +7014,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -7448,7 +7448,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -7883,7 +7883,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -8113,7 +8113,7 @@
                       "4k"
                     ],
                     "example": "480p",
-                    "description": "If you omit the resolution and legacy quality settings, the API uses `720p` or the model's fallback. On Free before a qualifying credit pack purchase or successful Auto Reload, omitting `model` or setting it to `default` uses `480p` instead.\nIf you select a model, specify a resolution your account and model support, such as `480p` for `ltx-2.5`.\n\n* **`gemini-omni-1.2`**: Supports 360p, 720p, 1080p, 4k.\n* **`happywan`**: Supports 480p, 720p, 1080p.\n* **`kling-2.6`**: Supports 720p, 1080p.\n* **`kling-3.0`**: Supports 720p, 1080p, 4k.\n* **`kling-4.0`**: Supports 720p, 1080p.\n* **`kling-4.5-preview`**: Supports 480p, 1080p.\n* **`ltx-2.5`**: Supports 480p, 720p, 1080p.\n* **`minimax-h3`**: Supports 480p, 720p, 1080p.\n* **`seedance-1.5`**: Supports 480p, 720p, 1080p.\n* **`seedance-2.0`**: Supports 480p, 720p, 1080p, 4k.\n* **`seedance-2.0-fast`**: Supports 480p, 720p.\n* **`seedance-2.0-mini`**: Supports 480p, 720p.\n* **`seedance-2.5`**: Supports 480p, 720p, 1080p, 4k.\n* **`veo3.1`**: Supports 720p, 1080p.\n* **`veo3.1-lite`**: Supports 720p, 1080p.\n* **`wan-2.2`**: Supports 480p, 720p, 1080p.\n* **`wan-3.0`**: Supports 480p, 720p, 1080p.\n"
+                    "description": "If you omit the resolution and legacy quality settings, the API uses `720p` for models that support it and the lowest supported resolution for other models. On Free before a qualifying credit pack purchase or successful Auto Reload, omitting `model` or setting it to `default` uses `480p` instead.\nIf you select a model, specify a resolution your account and model support, such as `480p` for `ltx-2.5`.\n\n* **`gemini-omni-1.2`**: Supports 360p, 720p, 1080p, 4k.\n* **`happywan`**: Supports 480p, 720p, 1080p.\n* **`kling-2.6`**: Supports 720p, 1080p.\n* **`kling-3.0`**: Supports 720p, 1080p, 4k.\n* **`kling-4.0`**: Supports 720p, 1080p.\n* **`kling-4.5-preview`**: Supports 480p, 1080p.\n* **`ltx-2.5`**: Supports 480p, 720p, 1080p.\n* **`minimax-h3`**: Supports 480p, 720p, 1080p.\n* **`seedance-1.5`**: Supports 480p, 720p, 1080p.\n* **`seedance-2.0`**: Supports 480p, 720p, 1080p, 4k.\n* **`seedance-2.0-fast`**: Supports 480p, 720p.\n* **`seedance-2.0-mini`**: Supports 480p, 720p.\n* **`seedance-2.5`**: Supports 480p, 720p, 1080p, 4k.\n* **`veo3.1`**: Supports 720p, 1080p.\n* **`veo3.1-lite`**: Supports 720p, 1080p.\n* **`wan-2.2`**: Supports 480p, 720p, 1080p.\n* **`wan-3.0`**: Supports 480p, 720p, 1080p.\n"
                   },
                   "audio": {
                     "type": "boolean",
@@ -8285,7 +8285,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -8685,7 +8685,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -8890,7 +8890,7 @@
                       "4k"
                     ],
                     "example": "480p",
-                    "description": "If you omit the resolution and legacy quality settings, the API uses `720p` or the model's fallback. On Free before a qualifying credit pack purchase or successful Auto Reload, omitting `model` or setting it to `default` uses `480p` instead.\nIf you select a model, specify a resolution your account and model support, such as `480p` for `ltx-2.5`.\n\n* **`gemini-omni-1.2`**: Supports 360p, 720p, 1080p, 4k.\n* **`happywan`**: Supports 480p, 720p, 1080p.\n* **`kling-2.6`**: Supports 720p, 1080p.\n* **`kling-3.0`**: Supports 720p, 1080p, 4k.\n* **`kling-4.0`**: Supports 720p, 1080p.\n* **`kling-4.5-preview`**: Supports 480p, 1080p.\n* **`ltx-2.5`**: Supports 480p, 720p, 1080p.\n* **`minimax-h3`**: Supports 480p, 720p, 1080p.\n* **`seedance-1.5`**: Supports 480p, 720p, 1080p.\n* **`seedance-2.0`**: Supports 480p, 720p, 1080p, 4k.\n* **`seedance-2.0-fast`**: Supports 480p, 720p.\n* **`seedance-2.0-mini`**: Supports 480p, 720p.\n* **`seedance-2.5`**: Supports 480p, 720p, 1080p, 4k.\n* **`veo3.1`**: Supports 720p, 1080p.\n* **`veo3.1-lite`**: Supports 720p, 1080p.\n* **`wan-2.2`**: Supports 480p, 720p, 1080p.\n* **`wan-3.0`**: Supports 480p, 720p, 1080p.\n"
+                    "description": "If you omit the resolution and legacy quality settings, the API uses `720p` for models that support it and the lowest supported resolution for other models. On Free before a qualifying credit pack purchase or successful Auto Reload, omitting `model` or setting it to `default` uses `480p` instead.\nIf you select a model, specify a resolution your account and model support, such as `480p` for `ltx-2.5`.\n\n* **`gemini-omni-1.2`**: Supports 360p, 720p, 1080p, 4k.\n* **`happywan`**: Supports 480p, 720p, 1080p.\n* **`kling-2.6`**: Supports 720p, 1080p.\n* **`kling-3.0`**: Supports 720p, 1080p, 4k.\n* **`kling-4.0`**: Supports 720p, 1080p.\n* **`kling-4.5-preview`**: Supports 480p, 1080p.\n* **`ltx-2.5`**: Supports 480p, 720p, 1080p.\n* **`minimax-h3`**: Supports 480p, 720p, 1080p.\n* **`seedance-1.5`**: Supports 480p, 720p, 1080p.\n* **`seedance-2.0`**: Supports 480p, 720p, 1080p, 4k.\n* **`seedance-2.0-fast`**: Supports 480p, 720p.\n* **`seedance-2.0-mini`**: Supports 480p, 720p.\n* **`seedance-2.5`**: Supports 480p, 720p, 1080p, 4k.\n* **`veo3.1`**: Supports 720p, 1080p.\n* **`veo3.1-lite`**: Supports 720p, 1080p.\n* **`wan-2.2`**: Supports 480p, 720p, 1080p.\n* **`wan-3.0`**: Supports 480p, 720p, 1080p.\n"
                   },
                   "model": {
                     "default": "default",
@@ -9114,7 +9114,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -9990,7 +9990,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -10368,7 +10368,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -10603,7 +10603,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -10918,7 +10918,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -11381,7 +11381,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -11716,7 +11716,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -12124,7 +12124,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -12458,7 +12458,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -12883,7 +12883,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -13239,7 +13239,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -13677,7 +13677,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -14005,7 +14005,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -14348,7 +14348,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -14734,7 +14734,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -15075,7 +15075,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -15403,7 +15403,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -15727,7 +15727,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -16099,7 +16099,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -16334,7 +16334,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -16651,7 +16651,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -17089,7 +17089,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
@@ -19268,7 +19268,7 @@
                         "type",
                         "reason"
                       ],
-                      "description": "What the account owner can do about the rejection, when the API knows more than the error code says. Currently only present for `insufficient_credits` on video, image, or audio creation requests from an account with Auto Reload on. `check_balance` means a refill is processing. Resubmit the same request once the account balance covers it.",
+                      "description": "Recovery for `insufficient_credits` when an Auto Reload refill is processing, paused, or blocked by its monthly limit.\n\n- `check_balance`: A refill is processing. Check `GET /v1/account`.\n- `update_payment_method`: Open the billing link in `message`, update the payment method in Auto Reload, and turn it back on.\n- `buy_credits`: The monthly limit blocked this refill. Use the billing link in `message` to buy a one-time credit pack.\n\nResubmit the same request once `GET /v1/account` reports enough `credits` to cover the rejection's `credits_required`. If the rejection omits that field, estimate the same request first.",
                       "properties": {
                         "type": {
                           "type": "string",
