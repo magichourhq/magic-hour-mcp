@@ -59,9 +59,8 @@ class APIErrorRecoveryMiddleware(Middleware):
                             "insufficient_credits": (
                                 402,
                                 "Nothing was generated or charged. Explain that the connected account lacks credits. "
-                                "State the shortfall if the API reports it. In ChatGPT the card shows Add credits and "
-                                "Continue buttons; do not repeat them. Elsewhere, "
-                                "call create_credit_checkout with the shortfall and lead with its checkout_url as [Add credits]. "
+                                "State the shortfall if the API reports it. "
+                                "Call create_credit_checkout with the reported shortfall, if any, and lead with its checkout_url as [Add credits]. "
                                 "If that call fails, link https://magichour.ai/pricing#credit-pack. "
                                 "If the user asks about a subscription, show https://magichour.ai/pricing. "
                                 "Ask them to use the same Magic Hour account and return here to continue. "
@@ -98,13 +97,7 @@ class APIErrorRecoveryMiddleware(Middleware):
                             # objects, request arguments or response headers.
                             next_action = recovery[1]
                             no_checkout = is_openai_request(context)
-                            if no_checkout and code == "insufficient_credits":
-                                next_action = (
-                                    "Nothing was generated or charged. Keep the media and original settings. "
-                                    "Check the balance and eligibility of the same request before offering to continue. "
-                                    "Do not open checkout or submit another generation automatically."
-                                )
-                            elif no_checkout and code in {"subscription_required", "plan_upgrade_required"}:
+                            if no_checkout and code in {"subscription_required", "plan_upgrade_required"}:
                                 next_action = (
                                     "Explain the specific plan limit from the API. Preserve the request and offer "
                                     "a verified option on the connected plan. Ask before changing explicit settings."
@@ -129,26 +122,19 @@ class APIErrorRecoveryMiddleware(Middleware):
                                 "http_status": cause.response.status_code,
                                 "next_action": next_action,
                             }}
-                            shortfall = body.get("credit_shortfall")
-                            if (
-                                code == "insufficient_credits"
-                                and isinstance(shortfall, (int, float))
-                                and not isinstance(shortfall, bool)
-                            ):
-                                payload["error"]["credit_shortfall"] = shortfall
                             if code == "insufficient_credits":
+                                _apply_credit_recovery(payload["error"], body, openai=no_checkout)
                                 quote_tool = VIDEO_QUOTE_TOOLS.get(context.message.name)
                                 if quote_tool:
+                                    wait = (
+                                        "Wait until the failed payment is resolved."
+                                        if payload["error"].get("auto_reload_reason") == "payment_failed"
+                                        else "If Auto Reload is pending, wait for the balance to update."
+                                    )
                                     payload["error"]["next_action"] += (
-                                        " Explain the gap and refresh get_account_info. If Auto Reload is pending, "
-                                        f"wait for the balance to update. {SHORTER_VIDEO_GUIDANCE} "
+                                        f" {wait} Use the refreshed balance. {SHORTER_VIDEO_GUIDANCE} "
                                         f"Use tool='{quote_tool}' for the estimate."
                                     )
-                                if no_checkout:
-                                    payload["error"]["check_balance_only"] = True
-                                required = body.get("credits_required")
-                                if isinstance(required, int) and not isinstance(required, bool) and required > 0:
-                                    payload["error"]["credits_required"] = required
                             return ToolResult(
                                 content=json.dumps(payload), structured_content=payload,
                                 # ChatGPT shows no card for an error result.
@@ -158,6 +144,48 @@ class APIErrorRecoveryMiddleware(Middleware):
                 # source/upload host errors must not be classified as API rejections.
                 cause = cause.__cause__ or cause.__context__
             raise
+
+
+def _apply_credit_recovery(error: dict, body: dict, *, openai: bool) -> None:
+    for field in ("credit_shortfall", "credits_available", "credits_required"):
+        value = body.get(field)
+        if type(value) in (int, float) and (field != "credits_required" or value > 0):
+            error[field] = value
+
+    # The API message can suggest a purchase even while a refill is processing.
+    match body.get("next_action"):
+        case {"type": "check_balance", "reason": "auto_reload_pending" as reason}:
+            notice = "Auto Reload is processing a refill. Wait for it to finish, then check your balance."
+        case {"type": "update_payment_method", "reason": "payment_failed" as reason}:
+            notice = "Auto Reload is paused because the last payment failed."
+        case {"type": "buy_credits", "reason": "spending_limit_reached" as reason}:
+            notice = "Auto Reload skipped this refill because it would exceed your monthly spending limit."
+        case _:
+            if not openai:
+                return
+            reason = None
+            notice = "The connected account does not have enough credits for this request."
+
+    error["message"] = notice
+    if reason:
+        error["auto_reload_reason"] = reason
+    if openai or reason == "auto_reload_pending":
+        error["check_balance_only"] = True
+    elif reason == "payment_failed":
+        error["message"] += " Manage billing and Auto Reload at https://magichour.ai/developer?tab=analytics-billing"
+        notice += (
+            " Ask the account owner to update their payment method using the billing link in the message, "
+            "then turn Auto Reload back on."
+        )
+    else:
+        error["next_action"] = f"{notice} {error['next_action']}"
+        return
+    error["next_action"] = (
+        f"{notice} Nothing was generated or charged for this request. State the shortfall if reported. "
+        "Preserve supplied media and explicit settings. "
+        "When the user asks to continue, check the balance with get_account_info and recheck the original "
+        "request's eligibility. Do not retry generation automatically."
+    )
 
 
 class UnsupportedResolutionMiddleware(Middleware):
