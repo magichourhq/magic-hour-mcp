@@ -44,8 +44,20 @@ class FrameTests(unittest.TestCase):
         out = m.add_text(self.dir / "t.mp4", [{"text": "Café — 50% off", "place": "bottom", "size": "large", "start_seconds": 1, "end_seconds": None}], self.dir / "worded.mp4")
         self.assertLess(whitest(0.5), 100)
         self.assertGreater(whitest(1.5), 200)
-        with self.assertRaisesRegex(ValueError, "no letter for: 你"):
-            m.add_text(self.dir / "t.mp4", [{"text": "你", "place": "top", "size": "normal", "start_seconds": 0, "end_seconds": None}], self.dir / "no.mp4")
+        with self.assertRaisesRegex(ValueError, "no letter for: ب"):
+            m.add_text(self.dir / "t.mp4", [{"text": "ب", "place": "top", "size": "normal", "start_seconds": 0, "end_seconds": None}], self.dir / "no.mp4")
+
+    def test_text_takes_the_font_with_its_letters_and_chinese_wraps_without_spaces(self):
+        for text, name, face in [("Café", "ArchivoBlack-Regular.ttf", 0), ("С Новым годом 2026!", "NotoSans-Black.ttf", 0),
+                                 ("Շնորհավոր 2026!", "NotoSansArmenian-Black.ttf", 0), ("メリー", "NotoSansCJK-Black.ttc", 0),
+                                 ("메리", "NotoSansCJK-Black.ttc", 1), ("圣诞快乐 Magic Hour", "NotoSansCJK-Black.ttc", 2)]:
+            font = m.text_lines(text, (1920, 1080), 0.052)[0]
+            self.assertEqual((Path(font.path).name, font.index), (name, face))
+        text = "圣诞快乐！我们祝您和您的家人新年快乐，万事如意，身体健康，心想事成。"
+        lines = m.text_lines(text, (540, 310), 0.075)[2]
+        self.assertGreater(len(lines), 1)
+        self.assertEqual("".join(lines), text)
+        self.assertFalse([line for line in lines if line[0] in "，。！"])
 
     def test_probe_reports_a_turned_phone_video_as_shown(self):
         phone = self.dir / "phone.mp4"   # stored 640x360 with a rotation flag, as a phone stores a portrait video

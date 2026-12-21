@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import unicodedata
 from pathlib import Path
 
 
@@ -302,31 +303,54 @@ def film_sound(film: Path, lines: list[tuple[Path, float]], music: Path | None, 
 
 TEXT_PLACES = {"top": 0.15, "middle": 0.5, "bottom": 0.80}     # where the middle of the text is, as a share of the height
 TEXT_SIZES = {"small": 0.032, "normal": 0.052, "large": 0.075}   # letter height, as a share of the short side
-TEXT_FONT = Path(__file__).with_name("fonts") / "ArchivoBlack-Regular.ttf"   # open licence beside it; Latin letters only
+FONT_DIR = Path(__file__).with_name("fonts")   # open licences beside them
+# the first with every letter of a text draws it: Latin; Greek, Cyrillic and Vietnamese; Armenian; Chinese, Japanese and Korean.
+# Only scripts whose letters stand alone: Arabic or Hindi letters join, and Pillow would draw them apart
+TEXT_FONTS = ("ArchivoBlack-Regular.ttf", "NotoSans-Black.ttf", "NotoSansArmenian-Black.ttf", "NotoSansCJK-Black.ttc")
+KANA, HANGUL = "\u3040-\u30ff", "\uac00-\ud7a3"
+NO_SPACES = KANA + "\u3005\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff"   # Chinese and Japanese: a line can break at any letter
+OPENS, CLOSES = "（「『【《〈〔", "）」』】》〉〕、。，．！？：；…”’!?,.:;)%ーぁぃぅぇぉっゃゅょァィゥェォッャュョ々"   # but not after, or before, these
+PIECES = re.compile(rf"\s*(?:[{OPENS}“‘(]*[{NO_SPACES}][{CLOSES}]*|[{OPENS}]*[^\s{OPENS}{NO_SPACES}]+|\S)")
+
+
+def _text_font(text: str, points: int):
+    """The first of TEXT_FONTS with every letter of `text`. ValueError if there is none."""
+    from PIL import ImageFont
+
+    face = 0 if re.search(f"[{KANA}]", text) else 1 if re.search(f"[{HANGUL}]", text) else 2   # the CJK file's Japanese, Korean and Chinese shapes
+    lacks = []
+    for name in TEXT_FONTS:
+        font = ImageFont.truetype(str(FONT_DIR / name), points, index=face if name.endswith(".ttc") else 0)
+        blank = bytes(font.getmask("\U0010ffff"))   # what the font draws for a letter it does not have
+        missing = sorted(c for c in set(text) if not c.isspace() and bytes(font.getmask(c)) == blank)
+        if not missing:
+            return font
+        lacks.append(missing)
+    raise ValueError(f"The text font has no letter for: {' '.join(min(lacks, key=len))}. One text can have Latin letters, digits and "
+                     "common signs, with one of: Greek and Cyrillic; Armenian; Chinese, Japanese and Korean.")
 
 
 def text_lines(text: str, size: tuple[int, int], share: float) -> tuple[object, int, list[str]]:
     """The font, its size and the lines `text` wraps to in a picture of `size`. ValueError if the font has no letter for
     a character, or the text does not fit."""
-    from PIL import Image, ImageDraw, ImageFont
+    from PIL import Image, ImageDraw
 
     width, height = size
     points = round(min(width, height) * share)
-    font = ImageFont.truetype(str(TEXT_FONT), points)
-    blank = bytes(font.getmask("\U0010ffff"))   # what the font draws for a letter it does not have
-    missing = sorted(c for c in set(text) if not c.isspace() and bytes(font.getmask(c)) == blank)
-    if missing:
-        raise ValueError(f"The text font has no letter for: {' '.join(missing)}. It draws Latin letters, digits and common signs.")
+    text = unicodedata.normalize("NFC", text)   # é as one letter, not e and an accent drawn beside it
+    font = _text_font(text, points)
     draw = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
     lines = []
     for given in text.split("\n"):
         current = ""
-        for word in given.split():
-            if current and draw.textlength(f"{current} {word}", font=font) > width * 0.84:
+        for piece in PIECES.findall(given.rstrip()):
+            word = piece.strip()
+            longer = f"{current} {word}" if current and piece[0].isspace() else current + word
+            if current and draw.textlength(longer, font=font) > width * 0.84:
                 lines.append(current)
                 current = word
             else:
-                current = f"{current} {word}".strip()
+                current = longer
         lines.append(current)
     line_height = round(points * 1.3)
     if line_height * len(lines) > height - points or max(draw.textlength(line, font=font) for line in lines) > width * 0.96:
@@ -345,8 +369,8 @@ def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: flo
     line_height = round(points * 1.3)
     top = round(height * at) - line_height * len(lines) // 2
     top = max(round(points * 0.5), min(top, height - line_height * len(lines) - round(points * 0.5)))   # the text stays inside the frame
-    for i, line in enumerate(lines):
-        draw.text(((width - draw.textlength(line, font=font)) / 2, top + i * line_height), line, font=font, fill="white",
+    for i, line in enumerate(lines):   # placed by the baseline: the fonts leave different room above their letters
+        draw.text(((width - draw.textlength(line, font=font)) / 2, top + i * line_height + math.ceil(points * 0.878)), line, font=font, anchor="ls", fill="white",
                   stroke_width=max(2, round(points * 0.09)), stroke_fill="black")
     image.save(out)
     return out
