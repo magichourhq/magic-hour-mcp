@@ -3,6 +3,7 @@ import { useEffect, useEffectEvent, useRef, useState, type MouseEvent, type Synt
 import { captureUiError, captureUiResult } from "./analytics";
 import { compareWith, followCompared, startComparing, type ComparedOutputs } from "./features/compare/compare";
 import { ComparePane, CompareView } from "./features/compare/compare-view";
+import { checkedBalance, creditShortfall } from "./features/credits/balance";
 import { draftReadyMessage, followUpsFor, sourceInstructionsFor, type DraftAction } from "./features/follow-ups/follow-ups";
 import { MoreMenu } from "./features/follow-ups/more-menu";
 
@@ -14,6 +15,7 @@ const MAGIC_HOUR_LIBRARY_URL = "https://magichour.ai/my-library";
 type ReadAction = "status" | "preview" | "download";
 type ResultState = {
   toolOutput: unknown;
+  balanceCheck?: { heading?: string; feedback: string };
   selectedOutput: number;
   comparedOutputs: ComparedOutputs | null;
   contextRevision: number;
@@ -106,7 +108,7 @@ function receiveToolOutput(current: ResultState, toolOutput: unknown, readOrigin
       comparedOutputs = followCompared(current.comparedOutputs, previousPaths, nextPaths);
     }
   }
-  return { ...current, toolOutput, selectedOutput, comparedOutputs, contextRevision: current.contextRevision + 1, pendingRead: null, feedback: null };
+  return { ...current, toolOutput, selectedOutput, comparedOutputs, contextRevision: current.contextRevision + 1, pendingRead: null, feedback: null, balanceCheck: undefined };
 }
 
 function projectType(result: Record<string, unknown>, url: string | null): MediaType {
@@ -622,32 +624,36 @@ export default function App() {
   if (apiError.code === "insufficient_credits") {
     const shortfall = typeof apiError.credit_shortfall === "number" ? apiError.credit_shortfall : null;
     const checkOnly = Boolean(chatGpt || apiError.check_balance_only === true);
-    const creditMessage = shortfall ? `This request needs ${shortfall} more credit${shortfall === 1 ? "" : "s"}` : "This request needs more credits";
-    const viewPlans = async (event: MouseEvent<HTMLAnchorElement>) => {
+    const paymentFailed = apiError.auto_reload_reason === "payment_failed";
+    const showBilling = paymentFailed && !checkOnly;
+    const showBalance = checkOnly || paymentFailed;
+    const creditMessage = result.balanceCheck?.heading ?? creditShortfall(shortfall);
+    const creditFeedback = draftFeedback ?? result.balanceCheck?.feedback;
+    async function openBilling(event: MouseEvent<HTMLAnchorElement>) {
       if (!canOpenExternalLink) return;
       event.preventDefault();
       const href = event.currentTarget.href;
       try {
         await openExternalLink(href);
       } catch {
-        setDraftFeedback(`Could not open the pricing page. Visit ${href} in your browser.`);
+        setDraftFeedback(`Could not open billing. Visit ${href} in your browser.`);
       }
-    };
-    const checkBalance = async () => {
+    }
+    async function checkBalance() {
       if (openingDraft) return;
       setOpeningDraft(true);
+      setDraftFeedback(null);
       const account = await app?.callServerTool({ name: "get_account_info", arguments: {}, _meta: { [UI_READ_ORIGIN]: readOrigin } }).catch(() => null);
       setOpeningDraft(false);
       const available = record(account?.structuredContent).credits;
-      if (account?.isError || typeof available !== "number") {
-        setDraftFeedback("Could not check the balance. Reconnect your Magic Hour account and try again.");
-        return;
-      }
-      const required = apiError.credits_required;
-      setDraftFeedback(typeof required === "number" && available < required
-        ? `The connected account still needs ${required - available} more credits for this request.`
-        : `The connected account has ${available} credits. Ask in chat to check whether the original request can run.`);
-    };
+      setResult(current => {
+        if (current.contextRevision !== result.contextRevision) return current;
+        const balanceCheck = account?.isError || typeof available !== "number" || !Number.isFinite(available)
+          ? { ...current.balanceCheck, feedback: "Could not check the balance. Reconnect your Magic Hour account and try again." }
+          : checkedBalance(apiError.credits_required, available);
+        return { ...current, balanceCheck };
+      });
+    }
     const addCredits = async () => {
       if (openingDraft) return;
       setOpeningDraft(true);
@@ -670,13 +676,21 @@ export default function App() {
     return (
       <main className="card" aria-live="polite">
         <section className="content">
-          <h1>{checkOnly ? creditMessage : "Add credits to continue"}</h1>
-          <p className="draft-feedback">{checkOnly ? "Nothing was generated or charged. Your settings are preserved." : `${creditMessage}. Nothing was generated or charged.`}</p>
+          <h1>{showBalance ? creditMessage : "Add credits to continue"}</h1>
+          <p className="draft-feedback">
+            {paymentFailed
+              ? "Auto Reload is paused because the last payment failed. "
+              : typeof apiError.auto_reload_reason === "string" && `${message} `}
+            {showBilling && "The account owner can update the card, then turn Auto Reload back on. "}
+            {showBalance ? "Nothing was generated or charged. Your settings are preserved." : `${creditMessage}. Nothing was generated or charged.`}
+          </p>
           <div className="media-actions">
-            {checkOnly ? (
+            {showBalance ? (
               <>
-                <a className="action" href="https://magichour.ai/pricing" target="_blank" rel="noopener noreferrer" onClick={viewPlans}>View plans</a>
-                <button className="action action-secondary" type="button" disabled={openingDraft} onClick={checkBalance}>{openingDraft ? "Checking…" : "Check balance"}</button>
+                {showBilling && (
+                  <a className="action" href="https://magichour.ai/developer?tab=analytics-billing" target="_blank" rel="noopener noreferrer" onClick={openBilling}>Manage billing</a>
+                )}
+                <button className={checkOnly ? "action" : "action action-secondary"} type="button" disabled={openingDraft} onClick={checkBalance}>{openingDraft ? "Checking…" : "Check balance"}</button>
               </>
             ) : (
               <>
@@ -685,7 +699,7 @@ export default function App() {
               </>
             )}
           </div>
-          {draftFeedback && <p className="draft-feedback" role="status">{draftFeedback}</p>}
+          {creditFeedback && <p className="draft-feedback" role="status">{creditFeedback}</p>}
         </section>
       </main>
     );
