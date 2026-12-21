@@ -1142,8 +1142,12 @@ async def _frame_file_path(project_id: str | bytes, take: Callable[[Path, Path],
             raise ToolError(f"Frame upload failed (HTTP {error.response.status_code}). Check the Magic Hour connection, then retry.") from None
 
 
+TEXT_DESCRIPTION = ("The words, drawn as written. Long lines wrap; a line break starts a new line. Arabic, Persian or Hindi "
+                    "as typed, not reversed: their letters are joined and ordered here.")
+
+
 class VideoText(BaseModel, extra="forbid"):
-    text: str = Field(min_length=1, max_length=500, description="The words, drawn as written. Long lines wrap; a line break starts a new line.")
+    text: str = Field(min_length=1, max_length=500, description=TEXT_DESCRIPTION)
     place: Literal["top", "middle", "bottom"] = "bottom"
     size: Literal["small", "normal", "large"] = "normal"
     start_seconds: float = Field(0, ge=0, description="When the text appears.")
@@ -1151,7 +1155,7 @@ class VideoText(BaseModel, extra="forbid"):
 
 
 class FilmText(BaseModel, extra="forbid"):
-    text: str = Field(min_length=1, max_length=500, description="The words, drawn as written. Long lines wrap; a line break starts a new line.")
+    text: str = Field(min_length=1, max_length=500, description=TEXT_DESCRIPTION)
     place: Literal["top", "middle", "bottom"] = "bottom"
     size: Literal["small", "normal", "large"] = "normal"
     clip: int = Field(1, ge=1, description="The clip the words belong to, counted from 1.")
