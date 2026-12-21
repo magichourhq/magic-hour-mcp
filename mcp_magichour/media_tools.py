@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import unicodedata
 from pathlib import Path
 
 
@@ -302,31 +303,85 @@ def film_sound(film: Path, lines: list[tuple[Path, float]], music: Path | None, 
 
 TEXT_PLACES = {"top": 0.15, "middle": 0.5, "bottom": 0.80}     # where the middle of the text is, as a share of the height
 TEXT_SIZES = {"small": 0.032, "normal": 0.052, "large": 0.075}   # letter height, as a share of the short side
-TEXT_FONT = Path(__file__).with_name("fonts") / "ArchivoBlack-Regular.ttf"   # open licence beside it; Latin letters only
+FONT_DIR = Path(__file__).with_name("fonts")   # open licences beside them
+# the first with every letter of a text draws it: Latin; Greek, Cyrillic and Vietnamese; Armenian; Chinese, Japanese and Korean.
+# Only scripts whose letters stand alone: Arabic or Hindi letters join, and Pillow would draw them apart
+TEXT_FONTS = ("ArchivoBlack-Regular.ttf", "NotoSans-Black.ttf", "NotoSansArmenian-Black.ttf", "NotoSansCJK-Black.ttc")
+KANA, HANGUL, HAN = "\u3040-\u30ff\uff66-\uff9f", "\uac00-\ud7a3", "\u3005\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff"
+NO_SPACES = KANA + HAN   # Chinese and Japanese: a line can break at any letter
+OPENS, CLOSES = "（「『【《〈〔", "）」』】》〉〕、。，．！？：；…”’!?,.:;)%ーぁぃぅぇぉっゃゅょァィゥェォッャュョ々ｧ-ｰﾞﾟ・･·ヵヶゝゞヽヾ〜～"   # but not after, or before, these
+WIDE_STOPS = "）」』】》〉〕、。，．！？：；"   # a line can break after these in a list of Latin names too
+PIECES = re.compile(rf"\s*(?:[{OPENS}“‘(]*[{NO_SPACES}][{CLOSES}]*|[{OPENS}]*[^\s{OPENS}{NO_SPACES}{WIDE_STOPS}]+[{WIDE_STOPS}]*|\S)")
 
 
-def text_lines(text: str, size: tuple[int, int], share: float) -> tuple[object, int, list[str]]:
+def _cjk_face(text: str, others: str) -> int:
+    """Which shapes of the CJK font file to draw `text` with: 0 Japanese, 1 Korean, 2 Simplified and 3 Traditional Chinese.
+    Chinese characters alone can be any of these: then the video's other texts tell, or a character only one of them has."""
+    def fits(words: str, codec: str) -> bool:   # each country's codec has the characters it writes with
+        try:
+            "".join(re.findall(f"[{HAN}]", words)).encode(codec)
+        except UnicodeEncodeError:
+            return False
+        return True
+
+    kana = "[\u3041-\u3096\u30a1-\u30fa\uff66-\uff6f\uff71-\uff9d]"   # not ・ and ー, which Chinese has too
+    if script := re.search(f"({kana})|[{HANGUL}]", text):
+        return 0 if script[1] else 1
+    if not re.search(f"[{HAN}]", text) or re.search(kana, others) and fits(text, "cp932"):   # with no Chinese characters: the Chinese shapes have wide quotes
+        return 0
+    if re.search(f"[{HANGUL}]", others) and fits(text, "euc_kr"):
+        return 1
+    for words in (text, others):
+        simplified, traditional = fits(words, "gb2312"), fits(re.sub("[着衞]", "", words), "big5")   # Hong Kong writes these two; big5 lacks them
+        if simplified != traditional:
+            return 2 if simplified else 3
+        if not simplified:
+            return 0 if fits(words, "cp932") else 3 if fits(words, "big5hkscs") else 2
+    return 2
+
+
+def _text_font(text: str, points: int, others: str):
+    """The first of TEXT_FONTS with every letter of `text`. ValueError if there is none. others: the video's other texts."""
+    from PIL import ImageFont
+
+    lacks = []
+    for name in TEXT_FONTS:
+        font = ImageFont.truetype(str(FONT_DIR / name), points, index=_cjk_face(text, others) if name.endswith(".ttc") else 0)
+        blank = bytes(font.getmask("\U0010ffff"))   # what the font draws for a letter it does not have
+        missing = sorted(c for c in set(text) if not c.isspace() and (unicodedata.combining(c) or bytes(font.getmask(c)) == blank))   # Pillow draws a loose accent beside its letter
+        if not missing:
+            return font
+        lacks.append(missing)
+    raise ValueError(f"The text font has no letter for: {' '.join(min(lacks, key=len))}. One text can have Latin letters, digits and "
+                     "most common signs, with one of: Greek and Cyrillic; Armenian; Chinese, Japanese and Korean.")
+
+
+def text_lines(text: str, size: tuple[int, int], share: float, others: str = "") -> tuple[object, int, list[str]]:
     """The font, its size and the lines `text` wraps to in a picture of `size`. ValueError if the font has no letter for
     a character, or the text does not fit."""
-    from PIL import Image, ImageDraw, ImageFont
+    from PIL import Image, ImageDraw
 
     width, height = size
     points = round(min(width, height) * share)
-    font = ImageFont.truetype(str(TEXT_FONT), points)
-    blank = bytes(font.getmask("\U0010ffff"))   # what the font draws for a letter it does not have
-    missing = sorted(c for c in set(text) if not c.isspace() and bytes(font.getmask(c)) == blank)
-    if missing:
-        raise ValueError(f"The text font has no letter for: {' '.join(missing)}. It draws Latin letters, digits and common signs.")
+    # é as one letter, not e and an accent. The old forms of characters in Japanese names stay: NFC makes them the new ones
+    text = re.sub("[^\uf900-\ufaff\U0002f800-\U0002fa1f]+", lambda part: unicodedata.normalize("NFC", part[0]), text)
+    text = "".join(c for c in text if unicodedata.category(c) != "Cf")   # invisible marks in pasted text, which some fonts draw
+    text = re.sub("[\ufe00-\ufe0f\U000e0100-\U000e01ef]", "", text)   # and the ones that choose a form of the letter before, as in ™️
+    font = _text_font(text, points, others)
+    if font.index in (2, 3):   # the Chinese shapes have a letter-wide ’, a gap in the middle of don’t
+        text = re.sub("(?<=[A-Za-z])’(?=[A-Za-z])", "'", text)
     draw = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
     lines = []
     for given in text.split("\n"):
         current = ""
-        for word in given.split():
-            if current and draw.textlength(f"{current} {word}", font=font) > width * 0.84:
+        for piece in PIECES.findall(given.rstrip()):
+            word = piece.strip()
+            longer = f"{current} {word}" if current and piece[0].isspace() else current + word
+            if current and draw.textlength(longer, font=font) > width * 0.84:
                 lines.append(current)
                 current = word
             else:
-                current = f"{current} {word}".strip()
+                current = longer
         lines.append(current)
     line_height = round(points * 1.3)
     if line_height * len(lines) > height - points or max(draw.textlength(line, font=font) for line in lines) > width * 0.96:
@@ -334,19 +389,19 @@ def text_lines(text: str, size: tuple[int, int], share: float) -> tuple[object, 
     return font, points, lines
 
 
-def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: float) -> Path:
+def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: float, others: str = "") -> Path:
     """`text` on a clear picture of `size`: white letters with a black outline, centred, wrapped to the width."""
     from PIL import Image, ImageDraw
 
     width, height = size
-    font, points, lines = text_lines(text, size, share)
+    font, points, lines = text_lines(text, size, share, others)
     image = Image.new("RGBA", size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
     line_height = round(points * 1.3)
     top = round(height * at) - line_height * len(lines) // 2
     top = max(round(points * 0.5), min(top, height - line_height * len(lines) - round(points * 0.5)))   # the text stays inside the frame
-    for i, line in enumerate(lines):
-        draw.text(((width - draw.textlength(line, font=font)) / 2, top + i * line_height), line, font=font, fill="white",
+    for i, line in enumerate(lines):   # placed by the baseline: the fonts leave different room above their letters
+        draw.text(((width - draw.textlength(line, font=font)) / 2, top + i * line_height + math.ceil(points * 0.878)), line, font=font, anchor="ls", fill="white",
                   stroke_width=max(2, round(points * 0.09)), stroke_fill="black")
     image.save(out)
     return out
@@ -366,7 +421,8 @@ def add_text(video: Path, texts: list[dict], out: Path) -> Path:
         if any(place == t["place"] and start < b and a < end for place, a, b in spans):
             raise ValueError(f"Two texts are at the {t['place']} at the same time. Give them different places or times.")
         spans.append((t["place"], start, end))
-        png = _text_png(t["text"], (info["width"], info["height"]), out.with_name(f"text{i}.png"), TEXT_PLACES[t["place"]], TEXT_SIZES[t["size"]])
+        png = _text_png(t["text"], (info["width"], info["height"]), out.with_name(f"text{i}.png"), TEXT_PLACES[t["place"]], TEXT_SIZES[t["size"]],
+                        " ".join(other["text"] for other in texts))
         # looped, with shortest=1: a single frame is dropped when the video starts a moment after 0 s. 1 fps: 20 texts took 43 s at 25
         inputs += ["-loop", "1", "-framerate", "1", "-i", str(png)]
         chain.append(f"[{f'v{i - 1}' if i else '0:v'}][{i + 1}:v]overlay=shortest=1:enable='gte(t,{start:.2f})*lt(t,{end:.2f})'[v{i}]")
