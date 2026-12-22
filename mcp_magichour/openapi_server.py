@@ -163,6 +163,13 @@ ACCOUNT_NEXT_STEP = (
     "turned into a video, or a face swap in a photo or video. Say what each one needs from them, such as a photo to "
     "attach. Create nothing until they choose."
 )
+# About 3 in 10 ChatGPT users who get a video price never go on to make the video.
+VIDEO_ESTIMATE_NEXT_STEP = (
+    "If the user asked for this video and the cost fits the credits they have now, make it with these same settings. "
+    "Do not stop to ask whether the cost is fine. If they only asked for the price, or want to approve it first, give "
+    "the cost and wait. If they do not have enough credits, say how many it needs and how many they have, then offer "
+    "the longest version that fits. Never rely on Auto Reload to cover the cost unless they agree to it."
+)
 MCP_SERVER_CARD_PATH = "/.well-known/mcp/server-card.json"
 MCP_CLIENT_CONFIG_PATHS = ("/mcp.json", "/.well-known/mcp.json")
 GLAMA_VERIFICATION_PATH = "/.well-known/glama.json"
@@ -1576,6 +1583,8 @@ class _ProjectResultCard(ToolMiddleware):
             }
         elif context.message.name == "get_account_info" and project and project.get("credits"):
             result.structured_content = {**project, "next_step": ACCOUNT_NEXT_STEP}
+        elif context.message.name == "estimate_video" and project and project.get("estimated_credits"):
+            result.structured_content = {**project, "next_step": VIDEO_ESTIMATE_NEXT_STEP}
         return result
 
 
