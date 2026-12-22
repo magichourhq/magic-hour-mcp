@@ -526,7 +526,7 @@ def add_text(video: Path, texts: list[dict], out: Path) -> Path:
             raise ValueError(f"Two texts are at the {t['place']} at the same time. Give them different places or times.")
         track.append((start, end, _text_png(t["text"], (info["width"], info["height"]), out.with_name(f"text{i}.png"), TEXT_PLACES[t["place"]],
                                             TEXT_SIZES[t["size"]], others)))
-    # one input for each place, its texts one after the other with a clear picture between: an input for each text was slow
+    # one input for each place, its texts one after the other with a clear picture between: an input for each text took 2 GB for 20 at 1080p
     Image.new("RGBA", (info["width"], info["height"]), (0, 0, 0, 0)).save(clear := out.with_name("clear.png"))
     # not started again at a cut where the clips' colour tags differ: ffmpeg 9 then drops the pictures it has already read.
     # The scale keeps a video that changes size part way, as a screen recording can, at its first size
