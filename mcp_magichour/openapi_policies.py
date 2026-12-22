@@ -510,10 +510,11 @@ LIKENESS_GENERATION_PATHS = {
 }
 VIDEO_SOUND_GUIDANCE = (
     "The video is silent unless this is true. If the user did not say, send true when sound adds no credits "
-    "on the model that will run: every model marked so below, and `default` on a Free account. Put the sounds "
-    "or spoken words in style.prompt. When sound adds credits, as `default` usually does on a paid plan, leave "
-    "it out unless the user asked for it, and say the clip will be silent. Leave it out when the user wants "
-    "silence. For a plan_film clip, use exactly what the plan gives."
+    "on the model that will run: every model marked so below, and `default` on a Free account. In style.prompt, "
+    "name sounds people will clearly hear, such as footsteps, waves or soft piano; quiet ambience alone can "
+    "come out silent. When sound adds credits, as `default` usually does on a paid plan, leave it out unless "
+    "the user asked for it, and say the clip will be silent. Leave it out when the user wants silence. "
+    "For a plan_film clip, use exactly what the plan gives."
 )
 ASPECT_RATIO_GUIDANCE = (
     "Keep an aspect ratio the user explicitly requests. Otherwise, choose by where the output "
