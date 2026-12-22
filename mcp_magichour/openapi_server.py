@@ -1175,7 +1175,8 @@ class FilmLine(BaseModel, extra="forbid"):
     captions: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default=[], max_length=40, description=(
         "Only when the user wants captions or subtitles: all the words of this line, as said and in order, cut where a speaker would "
         "take a breath into phrases of 2 to 5 words (up to 28 letters, or 12 Chinese or Japanese characters). Each is at the bottom of the picture while it "
-        "is said. For subtitles in another language, the line's translation, cut the same way."))
+        "is said. For subtitles in another language, the line's translation, cut the same way. If people also talk in the clips, give no "
+        "line captions, and run add_subtitles_to_video once on the whole finished film."))
 
 
 VideoProjectId = Annotated[str | None, Field(description="ID of a completed video project on the connected account. Use this or video.")]

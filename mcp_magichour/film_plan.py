@@ -75,8 +75,8 @@ class FilmBeat(BaseModel, extra="forbid"):
     captions: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default=[], max_length=40, description=(
         "Only when the user wants captions or subtitles: says, word for word, cut where a speaker would take a breath into phrases of "
         "2 to 5 words (up to 28 letters, or 12 Chinese or Japanese characters). Assembly shows each while it is said. For subtitles "
-        "in another language, the translation of says, cut the same way. Every beat with says gets them. For words people say in "
-        "the clips, use add_subtitles_to_video on the finished film instead."))
+        "in another language, the translation of says, cut the same way. Every beat with says gets them. If people "
+        "also talk in the clips, give no beat captions, the narrator's neither, and run add_subtitles_to_video once on the whole finished film."))
     words: str | None = Field(None, max_length=200, description=(
         "Words on screen for this beat (a title, a price, a call to action), drawn over the film at assembly, spelled as given; "
         "a video model misspells them."))
