@@ -315,8 +315,8 @@ def plan(story: FilmStory) -> dict[str, Any]:
         if speaker and any(beat.sounds for beat in beats):
             warnings.append(f"Clip {n + 1}'s sounds are left out: {speaker}'s take on camera has only their voice.")
         if speaker and (others := [name for name in names if name != speaker]):
-            warnings.append(f"Clip {n + 1} is {speaker}'s picture speaking, so {' and '.join(others)} can show only if that picture "
-                            "already has them. Show them in a cutaway beat.")
+            warnings.append(f"Clip {n + 1} is only {speaker}'s picture speaking, so it will not add {' or '.join(others)}. "
+                            "Show what is missing in a cutaway beat.")
         if story.free and seconds > FREE_CLIP_SECONDS and not (footage or speaker):   # one beat longer than a clip
             problems.append(f"Clip {n + 1} (from beat {group[0] + 1}) is {seconds} s; a Free account makes {FREE_CLIP_SECONDS} s at most. Split the beat into beats that continue.")
         if speaker and seconds > TALK_MAX_SECONDS:
