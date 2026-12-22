@@ -373,7 +373,7 @@ def install_structured_tool_errors(
                 )
             if file_fields and (
                 any(field in file_fields for field in data["field_path"][:1])
-                or error.validator in {"anyOf", "oneOf"}
+                or error.validator in {"anyOf", "oneOf"} and data["field_path"][:1] in ([], ["assets"])
             ):
                 next_action = (
                     "Choose the file again using the ChatGPT attachment picker, "
