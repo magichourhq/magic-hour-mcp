@@ -316,7 +316,7 @@ JOINED_FONTS = (("[\u0600-\u06ff\u0750-\u077f\ufb50-\ufdff\ufe70-\ufefc]", "Noto
                 ("[\u0c80-\u0cff]", "NotoSansKannada-Black.ttf", "Noto Sans Kannada Black"))
 ABOVE, BELOW = 1.9, 1.0   # the room these get around the baseline, in letter sizes: stacked marks go past the fonts' own
 KANA, HANGUL, HAN = "\u3040-\u30ff\uff66-\uff9f", "\uac00-\ud7a3", "\u3005\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff"
-PAUSE_NEAR = 0.5   # seconds: where a voice pauses this close to where a caption should start, it starts there
+WAYS = 8   # so many commas or pauses back are weighed for each pause of a voice: a long line takes no longer than it must
 STOPS = ",.!?;:…—，。！？；：、؟،؛۔।"
 NO_SPACES = KANA + HAN   # Chinese and Japanese: a line can break at any letter
 OPENS, CLOSES = "（「『【《〈〔", "）」』】》〉〕、。，．！？：；…”’!?,.:;)%ーぁぃぅぇぉっゃゅょァィゥェォッャュョ々ｧ-ｰﾞﾟ・･·ヵヶゝゞヽヾ〜～"   # but not after, or before, these
@@ -548,8 +548,8 @@ def add_text(video: Path, texts: list[dict], out: Path) -> Path:
 
 def caption_times(file: Path, phrases: list[str]) -> list[tuple[float, float]]:
     """When each of `phrases`, the words said in `file`, in order, is on screen: from when it is said to when the next one is.
-    A voice comes with no word times. The letters of a phrase give its share of the time spoken, and where the voice pauses
-    close to that, the next phrase starts as the voice goes on."""
+    A voice comes with no word times. The letters of a phrase say how long it takes. Of all ways to lay the phrases over the
+    voice's pauses, the likeliest is taken: each stretch as long as its letters say, a pause at each comma and nowhere else."""
     # a pause is quieter than the voice's own level: at a fixed one, the soft words of a quiet voice were pauses
     report = _ffmpeg(["-i", str(file), "-vn", "-af", f"silencedetect=n={(loudness(file) or TARGET_LUFS) - 11:.1f}dB:d=0.12", "-f", "null", "-"], capture=True)
     starts, ends = ([max(0.0, float(at)) for at in re.findall(rf"silence_{edge}: (-?[\d.]+)", report)] for edge in ("start", "end"))
@@ -562,22 +562,28 @@ def caption_times(file: Path, phrases: list[str]) -> list[tuple[float, float]]:
     parts = [(n, part) for n, phrase in enumerate(phrases) for part in re.findall(rf"[^{STOPS}]+[{STOPS}]*|[{STOPS}]+", phrase)]   # a voice pauses at a comma inside a phrase too
     letters = [0, *itertools.accumulate(said(part) or 1 for _, part in parts)]
     talk = [0, *itertools.accumulate(b - a for a, b in spoken)]   # seconds spoken before each pause, and in all
-    known = {0: 0.0, len(parts): talk[-1]}   # seconds spoken before a part: its own, then the closest pause each time
-    while True:
-        guess, near = {}, []
-        for (i, a), (j, b) in itertools.pairwise(sorted(known.items())):
-            for n in range(i + 1, j):
-                guess[n] = a + (b - a) * (letters[n] - letters[i]) / (letters[j] - letters[i])
-                near += [(gap, n, pause) for pause in talk[1:-1] if a < pause < b and (gap := abs(pause - guess[n])) <= PAUSE_NEAR]
-        if not near:
-            break
-        known[min(near)[1]] = min(near)[2]
+    pace = talk[-1] / letters[-1]
+    # what it costs to say that a voice went on through a full stop or a comma, and that it stopped inside a part
+    stops = [0, *itertools.accumulate(1.5 * (part.strip()[-1:] in tuple(STOPS)) for _, part in parts)]
+    breaks = [0, *itertools.accumulate(2 * min(b[0] - a[1], 0.6) for a, b in itertools.pairwise(spoken))]
+    best = {(0, 0): (0.0, (0, 0))}   # the likeliest way to have said so many parts by a pause: its cost, and the pause before it
+    for j in range(1, len(parts) + 1):
+        for b in range(1, len(spoken)) if j < len(parts) else [len(spoken)]:
+            best[j, b] = min((best[i, a][0] + stops[j - 1] - stops[i] + breaks[b - 1] - breaks[a]
+                              + (talk[b] - talk[a] - (due := (letters[j] - letters[i]) * pace)) ** 2 / (0.24 * due + 0.02), (i, a))
+                             for i in {0, *range(max(0, j - WAYS), j)} for a in {0, *range(max(0, b - WAYS), b)} if (i, a) in best)
+    told, way = [], (len(parts), len(spoken))   # the parts that start or end at a pause, last first, and the seconds spoken by then
+    while way != (0, 0):
+        told.append((way[0], talk[way[1]]))
+        way = best[way][1]
     at = []
-    for n, before in sorted({**guess, **known}.items())[:-1]:
-        if n and parts[n][0] == parts[n - 1][0]:
-            continue
-        span = next(k for k in range(len(spoken)) if before < talk[k + 1])
-        at.append(spoken[span][0] + before - talk[span])
+    for (i, a), (j, b) in itertools.pairwise([(0, 0.0), *reversed(told)]):
+        for n in range(i, j):
+            if n and parts[n][0] == parts[n - 1][0]:
+                continue
+            before = a + (b - a) * (letters[n] - letters[i]) / (letters[j] - letters[i])
+            span = next(k for k in range(len(spoken)) if before < talk[k + 1])
+            at.append(spoken[span][0] + before - talk[span])
     return list(zip(at, [*at[1:], spoken[-1][1]]))
 
 
