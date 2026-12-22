@@ -90,6 +90,8 @@ API_RETRIES = 2
 # Leave room for base64 expansion and metadata below client response limits.
 DEFAULT_MEDIA_FETCH_MAX_BYTES = 8 * 1024 * 1024
 FRAME_SOURCE_MAX_BYTES = 200 * 1024 * 1024
+ATTACHMENT_MAX_MIB = 20
+ATTACHED_VIDEO_MAX_MIB = 200   # a Free account's limit on the website; streamed to storage, never held in memory
 # Exact observed accounts verified against the Entra tenant for openai.com.
 CHATGPT_STORAGE_HOSTS = frozenset({
     "oaisdmntpraustraliaeast.blob.core.windows.net",
@@ -357,7 +359,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         title="Upload attached media",
         description=(
             "Uploads one native ChatGPT attachment to the connected Magic Hour account: "
-            "PNG/JPEG/WebP images, MP4/MOV/WebM video, or MP3/WAV/M4A/FLAC/Ogg/WebM audio, up to 20 MiB. "
+            "PNG/JPEG/WebP images or MP3/WAV/M4A/FLAC/Ogg/WebM audio up to 20 MiB, or MP4/MOV/WebM video up to 200 MiB. "
             "Set media_type to the attachment's actual kind, not the requested output: image, video or audio. "
             "For multiple references, call separately and keep "
             "each returned file_path paired with the intended input. Pass the real attachment "
@@ -1013,53 +1015,70 @@ async def _upload_chatgpt_file(
                         "again through the file picker, then use the new attachment with the original settings."
                     )
                 source.raise_for_status()
-                if _declared_size(source) > 20 * 1024 * 1024:
-                    raise ToolError(f"The attached {media_type} exceeds the 20 MiB upload limit.")
-                async for chunk in source.aiter_bytes():
-                    if len(media) + len(chunk) > 20 * 1024 * 1024:
-                        raise ToolError(f"The attached {media_type} exceeds the 20 MiB upload limit.")
+                limit = ATTACHED_VIDEO_MAX_MIB if media_type == "video" and not use else ATTACHMENT_MAX_MIB
+                if _declared_size(source) > limit << 20:
+                    raise ToolError(f"The attached {media_type} exceeds the {limit} MiB upload limit.")
+
+                async def within_limit() -> AsyncIterator[bytes]:
+                    size = 0
+                    async for chunk in source.aiter_bytes():
+                        size += len(chunk)
+                        if size > limit << 20:
+                            raise ToolError(f"The attached {media_type} exceeds the {limit} MiB upload limit.")
+                        yield chunk
+
+                chunks = within_limit()
+                async for chunk in chunks:
                     media.extend(chunk)
+                    if not use and len(media) >= 4096:   # enough to tell the format
+                        break
 
-            if media_type == "image" and media.startswith(b"\x89PNG\r\n\x1a\n"):
-                extension = "png"
-            elif media_type == "image" and media.startswith(b"\xff\xd8\xff"):
-                extension = "jpg"
-            elif media_type == "image" and media[:4] == b"RIFF" and media[8:12] == b"WEBP":
-                extension = "webp"
-            elif media_type == "audio" and media[:4] == b"RIFF" and media[8:12] == b"WAVE":
-                extension = "wav"
-            elif media_type == "audio" and (media.startswith(b"ID3") or (
-                len(media) >= 2 and media[0] == 0xff and media[1] & 0xe0 == 0xe0 and media[1] & 0x06
-            )):
-                extension = "mp3"
-            elif media_type == "audio" and media[:4] == b"fLaC":
-                extension = "flac"
-            elif media_type == "audio" and media[:4] == b"OggS" and (
-                b"OpusHead" in media[:128] or b"\x01vorbis" in media[:128]
-            ):
-                extension = "ogg"
-            elif media_type == "audio" and media[4:8] == b"ftyp" and media[8:12] in (b"M4A ", b"M4B "):
-                extension = "m4a"
-            elif media_type == "audio" and use and media[4:8] == b"ftyp":
-                extension = "m4a"   # any MP4 brand (isom, mp42: many recorders); `use` hands it to ffmpeg, which finds the sound
-            elif media_type in {"video", "audio"} and media.startswith(b"\x1a\x45\xdf\xa3") and b"webm" in media[:4096]:
-                extension = "webm"
-            elif media_type == "video" and media[4:8] == b"ftyp" and media[8:12] == b"qt  ":
-                extension = "mov"
-            elif media_type == "video" and media[4:8] == b"ftyp" and media[8:12] in (
-                b"isom", b"iso2", b"iso3", b"iso4", b"iso5", b"iso6", b"mp41", b"mp42", b"avc1", b"M4V ",
-            ):
-                extension = "mp4"
-            else:
-                raise ToolError({
-                    "image": "Attach a PNG, JPEG or WebP image.",
-                    "video": "Attach an MP4, MOV or WebM video matching media_type=video.",
-                    "audio": "Attach MP3, WAV, M4A, FLAC, Ogg or WebM audio matching media_type=audio.",
-                }[media_type])
+                if media_type == "image" and media.startswith(b"\x89PNG\r\n\x1a\n"):
+                    extension = "png"
+                elif media_type == "image" and media.startswith(b"\xff\xd8\xff"):
+                    extension = "jpg"
+                elif media_type == "image" and media[:4] == b"RIFF" and media[8:12] == b"WEBP":
+                    extension = "webp"
+                elif media_type == "audio" and media[:4] == b"RIFF" and media[8:12] == b"WAVE":
+                    extension = "wav"
+                elif media_type == "audio" and (media.startswith(b"ID3") or (
+                    len(media) >= 2 and media[0] == 0xff and media[1] & 0xe0 == 0xe0 and media[1] & 0x06
+                )):
+                    extension = "mp3"
+                elif media_type == "audio" and media[:4] == b"fLaC":
+                    extension = "flac"
+                elif media_type == "audio" and media[:4] == b"OggS" and (
+                    b"OpusHead" in media[:128] or b"\x01vorbis" in media[:128]
+                ):
+                    extension = "ogg"
+                elif media_type == "audio" and media[4:8] == b"ftyp" and media[8:12] in (b"M4A ", b"M4B "):
+                    extension = "m4a"
+                elif media_type == "audio" and use and media[4:8] == b"ftyp":
+                    extension = "m4a"   # any MP4 brand (isom, mp42: many recorders); `use` hands it to ffmpeg, which finds the sound
+                elif media_type in {"video", "audio"} and media.startswith(b"\x1a\x45\xdf\xa3") and b"webm" in media[:4096]:
+                    extension = "webm"
+                elif media_type == "video" and media[4:8] == b"ftyp" and media[8:12] == b"qt  ":
+                    extension = "mov"
+                elif media_type == "video" and media[4:8] == b"ftyp" and media[8:12] in (
+                    b"isom", b"iso2", b"iso3", b"iso4", b"iso5", b"iso6", b"mp41", b"mp42", b"avc1", b"M4V ",
+                ):
+                    extension = "mp4"
+                else:
+                    raise ToolError({
+                        "image": "Attach a PNG, JPEG or WebP image.",
+                        "video": "Attach an MP4, MOV or WebM video matching media_type=video.",
+                        "audio": "Attach MP3, WAV, M4A, FLAC, Ogg or WebM audio matching media_type=audio.",
+                    }[media_type])
 
-            if use:   # `use` runs after this, outside the 60 s transfer limit
-                return bytes(media)
-            return {"file_path": await _upload_file(api, files, media_type, extension, bytes(media))}
+                if use:   # `use` runs after this, outside the 60 s transfer limit
+                    return bytes(media)
+
+                async def body() -> AsyncIterator[bytes]:
+                    yield bytes(media)
+                    async for chunk in chunks:
+                        yield chunk
+
+                return {"file_path": await _upload_file(api, files, media_type, extension, body())}
 
     try:
         done = await asyncio.wait_for(transfer(), timeout=60.0)
@@ -1073,7 +1092,7 @@ async def _upload_chatgpt_file(
     return await use(done) if use else done
 
 
-async def _upload_file(api: httpx.AsyncClient, files: httpx.AsyncClient, media_type: ProjectType, extension: str, data: bytes) -> str:
+async def _upload_file(api: httpx.AsyncClient, files: httpx.AsyncClient, media_type: ProjectType, extension: str, data: bytes | AsyncIterator[bytes]) -> str:
     response = await api.post("/v1/files/upload-urls", json={"items": [{"type": media_type, "extension": extension}]})
     response.raise_for_status()
     item = response.json()["items"][0]
