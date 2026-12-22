@@ -415,7 +415,12 @@ async def price(film: dict[str, Any], api: Callable[[], Any]) -> None:
     film["cost"] = {"credits": credits, "balance": balance}
     told = f"The film costs {credits} credits and the account has {balance}. "
     if credits <= balance:
-        told += "Tell the user both before making anything, then carry on. "
+        film["cost"]["left"] = balance - credits
+        told += f"That leaves {balance - credits}. "
+        if redo := max((clip.get("credits", 0) for clip in film["clips"]), default=0):   # the user's footage costs nothing
+            film["cost"]["redo_scene"] = redo
+            told += f"Making one scene again costs up to {redo}. "
+        told += "Tell the user these numbers before making anything, then carry on. "
     elif account["auto_reload"]["status"] in ("active", "auto_reload_pending"):
         told += "Auto Reload is on: it adds credits as they run low, charged to the saved card. Tell the user this and both numbers before making anything, then carry on. "
     elif (fits := film["seconds"] * balance // credits) < CLIP_MIN_SECONDS or any(clip["steps"][0]["tool"] == "trim_video" for clip in film["clips"]):
