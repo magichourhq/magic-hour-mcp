@@ -630,8 +630,10 @@ def register_custom_tools(mcp: FastMCP) -> None:
         name="add_sound_to_video",
         title="Add sound to video",
         description=(
-            "Lays a sound (music, a voice) on a video, from the start of the video, and saves the result as a new "
-            "video project on the connected account. The video is a completed Magic Hour video project (id) or "
+            "Lays a sound on a video, from the start of the video, and saves the result as a new "
+            "video project on the connected account. For a narrator on Magic Hour videos, with or without music, use assemble_film "
+            "instead, also on a single video: in one call it lowers the music while the voice speaks, and can caption it. "
+            "The video is a completed Magic Hour video project (id) or "
             "a video attached in ChatGPT (video, up to 20 MiB). The sound is a completed Magic Hour "
             "audio project (audio_id) or an audio file attached in ChatGPT (audio, up to 20 MiB). "
             "An H.264 picture is kept exactly, any other is re-encoded; the sound is cut, or followed by silence, to fit the video's length. "
@@ -666,7 +668,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         name="assemble_film",
         title="Assemble film",
         description=(
-            "Joins finished clips, in order, into one film and lays a narration and music over it, then saves the "
+            "Joins finished clips, in order, into one film (or takes a single one) and lays a narration and music over it, then saves the "
             "film as a new video project on the connected account. The last step of a film made clip by clip. "
             "Each narration line starts at its own time; the music starts with the film, sits under the narrator and "
             "fades out at the end; the clips' own sound is lowered under both, and the film is set to one loudness. The clips are fitted to the first clip's size and frame rate. "
