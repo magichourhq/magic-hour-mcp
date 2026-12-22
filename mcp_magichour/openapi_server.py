@@ -325,7 +325,7 @@ def create_mcp() -> FastMCP:
 
 def register_custom_tools(mcp: FastMCP) -> None:
     register_workflow_guidance(mcp)
-    register_film_plan(mcp)
+    register_film_plan(mcp, lambda: _pooled("api", build_api_client))
 
     @mcp.tool(
         name="upload_chatgpt_image",
