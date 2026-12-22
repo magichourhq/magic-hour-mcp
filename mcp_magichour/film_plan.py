@@ -72,6 +72,11 @@ class FilmBeat(BaseModel, extra="forbid"):
     says: str | None = Field(None, max_length=400, description=(
         "A narrator's line, if any. It starts when this beat starts and must end before the next line: the narrator says about "
         f"{VOICE_WORDS_PER_SECOND} words a second (10 words in 4 s). Fill that time; a line that is short leaves silence."))
+    captions: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default=[], max_length=40, description=(
+        "Only when the user wants captions or subtitles: says, word for word, cut where a speaker would take a breath into phrases of "
+        "2 to 5 words (up to 28 letters, or 12 Chinese or Japanese characters). Assembly shows each while it is said. For subtitles "
+        "in another language, the translation of says, cut the same way. Every beat with says gets them. For words people say in "
+        "the clips, use add_subtitles_to_video on the finished film instead."))
     words: str | None = Field(None, max_length=200, description=(
         "Words on screen for this beat (a title, a price, a call to action), drawn over the film at assembly, spelled as given; "
         "a video model misspells them."))
@@ -312,10 +317,14 @@ def plan(story: FilmStory) -> dict[str, Any]:
                             f"{VOICE_WORDS_PER_SECOND} words a second, and {until - at} s before the next line or the end. Cut words or make the beats longer.")
     frame = {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080)}[story.aspect_ratio]
     for n, beat in enumerate(story.beats):   # what assemble_film would refuse, after every clip is made
-        try:
-            check_text(beat.words, frame, TEXT_SIZES["normal"]) if beat.words else None
-        except ValueError as error:
-            problems.append(f"Beat {n + 1}'s words: {error}")
+        for kind, drawn in (("words", [beat.words] if beat.words else []), ("captions", beat.captions)):
+            try:
+                for text in drawn:
+                    check_text(text, frame, TEXT_SIZES["normal"])
+            except ValueError as error:
+                problems.append(f"Beat {n + 1}'s {kind}: {error}")
+        if beat.captions and not beat.says:
+            problems.append(f"Beat {n + 1} has captions and no narrator's line in says. Text of its own goes in words.")
     where = {i: (c + 1, starts[i] - starts[group[0]]) for c, group in enumerate(groups) for i in group}   # beat -> its clip, seconds into it
     if problems:
         return {"ok": False, "problems": problems}
@@ -324,8 +333,10 @@ def plan(story: FilmStory) -> dict[str, Any]:
             "style": {"prompt": says, "voice_name": story.voice or "<one voice_name from voices_list, the same for every line>"}}})
     last: dict[str, Any] = {"ids": [f"<id of clip {clip['clip']}>" for clip in clips]}
     if lines:
-        last["narration"] = [{"id": f"<id for the line of beat {n}>", "clip": where[n - 1][0], "at": where[n - 1][1]} for n, _, _ in lines]
-    if texts := [{"text": b.words, "clip": where[i][0], "at": where[i][1], "seconds": b.seconds} for i, b in enumerate(story.beats) if b.words]:
+        last["narration"] = [{"id": f"<id for the line of beat {n}>", "clip": where[n - 1][0], "at": where[n - 1][1],
+                              **({"captions": story.beats[n - 1].captions} if story.beats[n - 1].captions else {})} for n, _, _ in lines]
+    if texts := [{"text": b.words, "clip": where[i][0], "at": where[i][1], "seconds": b.seconds, **({"place": "top"} if any(beat.captions for beat in story.beats) else {})}   # captions are at the bottom
+                 for i, b in enumerate(story.beats) if b.words]:
         last["texts"] = texts
     if story.own_music:
         last["music"] = "<the music the user attached>"

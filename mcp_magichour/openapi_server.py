@@ -670,7 +670,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "film as a new video project on the connected account. The last step of a film made clip by clip. "
             "Each narration line starts at its own time; the music starts with the film, sits under the narrator and "
             "fades out at the end; the clips' own sound is lowered under both, and the film is set to one loudness. The clips are fitted to the first clip's size and frame rate. "
-            "Words on screen are drawn last, spelled as given. "
+            "Words on screen are drawn last, spelled as given; so are captions of the narrator's lines, in time with the voice. "
             "Returns the new project id for wait_for_video_project. Does not generate media or spend credits."
         ),
         meta={"openai/fileParams": ["music"]},
@@ -707,14 +707,21 @@ def register_custom_tools(mcp: FastMCP) -> None:
             film, sounds = media_tools.join(sources[:len(ids)], out.with_name("joined.mp4")), sources[len(ids):]
             # from the clips as they came out: a clip a little shorter or longer than planned does not move the later lines and words off their pictures
             lengths = [media_tools.probe(clip)["seconds"] for clip in sources[:len(ids)]] if sounds or texts else []
+            drawn: list[dict[str, Any]] = []
             if sounds:   # one sound track for the film: each line at its time, the music and the clips' sound under them
                 total = media_tools.probe(film)["seconds"]
                 lines = [(file, sum(lengths[:line.clip - 1]) + line.at) for file, line in zip(sounds, narration)]
                 if any(at >= total for _, at in lines):
                     raise ValueError(f"A narration line starts after the film ends; the film is {total:.1f} s long.")
                 film = media_tools.film_sound(film, lines, sounds[-1] if under else None, out.with_name("sound.mp4"), music_volume, clips_talk)
-            if texts:
-                drawn = []
+                captions = sorted((at + start, at + end, words) for (file, at), line in zip(lines, narration) if line.captions
+                                  for words, (start, end) in zip(line.captions, media_tools.caption_times(file, line.captions)))
+                for n, (start, end, words) in enumerate(captions):   # one at a time, if a line runs into the next
+                    start, end = round(start, 2), round(min([end, total, *(later[0] for later in captions[n + 1:n + 2])]), 2)
+                    if start < end:
+                        drawn.append({"text": words.rstrip("，、。") or words, "place": "bottom", "size": "normal",   # as Chinese and Japanese captions are written
+                                      "start_seconds": start, "end_seconds": end})
+            if texts or drawn:
                 for t in texts:
                     if t.at >= lengths[t.clip - 1]:
                         raise ValueError(f"A text starts {t.at} s into clip {t.clip}, which came out {lengths[t.clip - 1]:.1f} s long. Start it earlier.")
@@ -1163,6 +1170,10 @@ class FilmLine(BaseModel, extra="forbid"):
     id: str = Field(min_length=1, description="ID of a completed audio project on the connected account.")
     clip: int = Field(1, ge=1, description="The clip the line belongs to, counted from 1.")
     at: float = Field(0, ge=0, description="Seconds after that clip starts.")
+    captions: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default=[], max_length=40, description=(
+        "Only when the user wants captions or subtitles: all the words of this line, as said and in order, cut where a speaker would "
+        "take a breath into phrases of 2 to 5 words (up to 28 letters, or 12 Chinese or Japanese characters). Each is at the bottom of the picture while it "
+        "is said. For subtitles in another language, the line's translation, cut the same way."))
 
 
 VideoProjectId = Annotated[str | None, Field(description="ID of a completed video project on the connected account. Use this or video.")]
