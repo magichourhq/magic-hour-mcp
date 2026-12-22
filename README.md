@@ -166,7 +166,7 @@ Stop the sample server with Ctrl+C before reconnecting your usual clients.
 
 ## Read-only workflow guidance
 
-`get_workflow_guide` accepts `video-face-swap`, `image-editor`, `image-to-video`,
+`get_workflow_guide` accepts `video-face-swap`, `character-replace`, `image-editor`, `image-to-video`,
 `video-generator`, `lip-sync`, `video-translator`, `ugc-ads`, `talking-photo` or
 `media-apis`. It returns inputs, product and API documentation URLs, exact creation-tool names, ordered
 steps, example requests, follow-up edits and review criteria. It makes no API

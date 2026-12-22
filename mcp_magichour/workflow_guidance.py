@@ -11,6 +11,7 @@ from .helper_schemas import WORKFLOW_GUIDE_OUTPUT_SCHEMA
 
 Workflow = Literal[
     "video-face-swap",
+    "character-replace",
     "image-editor",
     "image-to-video",
     "video-generator",
@@ -45,6 +46,26 @@ WORKFLOWS = {
         "If V1 produces distorted mouths, offer a V2 comparison on the same short segment. Preserve an explicitly "
         "requested version unless the user agrees to change it; the comparison is a new charged generation "
         "and does not guarantee a fix. Obtain permission for the likenesses used.",
+    },
+    "character-replace": {
+        "title": "Replace a whole person or character in an existing video",
+        "input": "An existing video and one image of the new person or character.",
+        "product_url": f"{SITE}/products/character-replace",
+        "api_docs_url": f"{DOCS}/api-reference/video-projects/character-replace",
+        "creation_tool": "replace_character_in_video",
+        "steps": [
+            "Use this to change the whole person, including hair, body and clothes. To change only the face, use video-face-swap.",
+            "In ChatGPT, pass the attached clip as video and the picture as character_image. Otherwise use assets.video_file_path and assets.image_file_path.",
+            "Set start_seconds and end_seconds to the part the user wants. If they did not say, choose a short part within their plan's limit and credits, and say which part you used.",
+            "For one person in the video, leave model, resolution and selection_mode out. For one of several people, use "
+            "style.selection_mode=point with points on that person in the first frame of the part. Replace one person per call.",
+            "Leave style.prompt out with the default model, wan-animate. It does not take prompts.",
+            "Call replace_character_in_video, then wait_for_video_project with the returned id if no video card appears.",
+        ],
+        "example_request": "Replace the person in my video with this robot. Keep the background, the movement and the sound.",
+        "follow_up": "To replace a second person, run it again on the accepted result.",
+        "review": "Check that the right person was replaced, that the new character looks like the picture, and that hands, movement and "
+        "background hold up through the whole clip. The clothes may change to the ones in the picture. Obtain permission for the likenesses used.",
     },
     "image-editor": {
         "title": "Edit a portrait, scene or reference image",
@@ -199,6 +220,7 @@ def workflow_guide(workflow: str) -> dict:
         "evaluation_url": f"{DOCS}/integration/evaluating-media-apis",
         "starter_recipes_url": f"{DOCS}/get-started/starter-recipes",
         "guidance": [
+            "If the user asked for a result and supplied what it needs, carry out these steps for them now. Do not hand them over as instructions.",
             "This guide reads static documentation only; it spends no generation credits and does not verify account access.",
             "Inspect the current creation tool schema and check model eligibility and estimated credits before generating.",
             "Check request credits at https://docs.magichour.ai/api-reference/models.md and with the available read-only credit estimators. "
