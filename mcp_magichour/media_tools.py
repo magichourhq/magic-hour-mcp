@@ -111,12 +111,16 @@ def first_frame(video: Path, out: Path) -> Path:
     return out
 
 
+def played_seconds(report: str) -> float:
+    """How far ffmpeg got in the file it played, from its report."""
+    times = re.findall(r"time=(\d+):(\d+):(\d+\.?\d*)", report)
+    return sum(float(part) * unit for part, unit in zip(times[-1], (3600, 60, 1))) if times else 0.0
+
+
 def trim(source: Path, out: Path, start: float = 0.0, end: float | None = None) -> Path:
     """The part of a video or sound file from `start` to `end` seconds, cut frame-exact (re-encoded), sound kept."""
-    length = probe(source)["seconds"]
-    if not length:   # no length in the header, as in a browser recording: play the file through for it
-        times = re.findall(r"time=(\d+):(\d+):(\d+\.?\d*)", _ffmpeg(["-i", str(source), "-f", "null", "-"], capture=True))
-        length = sum(float(part) * unit for part, unit in zip(times[-1], (3600, 60, 1))) if times else 0.0
+    # no length in the header, as in a browser recording: play the file through for it
+    length = probe(source)["seconds"] or played_seconds(_ffmpeg(["-i", str(source), "-f", "null", "-"], capture=True))
     end = length if end is None or end > length else end
     if not 0 <= start < end:
         raise ValueError(f"start {start} and end {end} do not give a part of the {length:.1f} s file")
@@ -258,6 +262,31 @@ def loudness(file: Path, seconds: float | None = None) -> float | None:
     cut = ["-t", f"{seconds:.3f}"] if seconds else []
     found = re.findall(r"I:\s+(-?\d+\.?\d*) LUFS", _ffmpeg([*cut, "-i", str(file), "-af", "ebur128", "-vn", "-f", "null", "-"], capture=True))
     return float(found[-1]) if found and float(found[-1]) > -69 else None
+
+
+def sound_end(file: Path) -> float:
+    """The second the sound in the file ends, without the silence after it (0.3 to 0.5 s in the voice generator's files)."""
+    report = _ffmpeg(["-i", str(file), "-vn", "-af", "silencedetect=n=-40dB:d=0.05", "-f", "null", "-"], capture=True)
+    total = played_seconds(report)   # not from the header: some MP3s give a wrong length there, a browser recording none
+    marks = re.findall(r"silence_(start|end): (-?\d+\.?\d*)", report)
+    if marks and marks[-1][0] == "end" and float(marks[-1][1]) > total - 0.1:   # a silence that runs to the end of the file
+        marks.pop()
+    return max(0.0, float(marks[-1][1])) if marks and marks[-1][0] == "start" else total
+
+
+def late_lines(lines: list[tuple[Path, float]], seconds: float) -> str | None:
+    """When each of the narrator's lines is spoken, if one still is when the next starts or a film of `seconds` ends. lines: as for film_sound."""
+    up = lambda value: f"{math.ceil(round(value * 10, 2)) / 10:g}"   # so that a line can start at the second another is said to end
+    late, told, order = False, [], sorted(range(len(lines)), key=lambda n: lines[n][1])
+    for n, after in zip(order, [*order[1:], None]):
+        file, at = lines[n]
+        end = at + sound_end(file)
+        over = end - (seconds if after is None else lines[after][1])
+        told.append(f"line {n + 1} from {at:g} to {up(end)} s")
+        if over > 0.1:   # less is not heard
+            late = True
+            told[-1] += f" ({up(over)} s {'past the end' if after is None else f'into line {after + 1}'})"
+    return f"{', '.join(told)}, and the film ends at {seconds:.1f} s" if late else None
 
 
 def film_sound(film: Path, lines: list[tuple[Path, float]], music: Path | None, out: Path, music_volume: float = 1.0,

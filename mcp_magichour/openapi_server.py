@@ -658,9 +658,18 @@ def register_custom_tools(mcp: FastMCP) -> None:
             raise ToolError("Give either audio_id, for a Magic Hour audio project, or audio, for a ChatGPT attachment.")
         _one_video(id, video)
 
+        lengths: list[float] = []
+
         def edit(sources: list[Path], out: Path) -> Path:
-            return media_tools.add_sound(sources[0], sources[1], out, original_sound == "keep", volume)
-        return await _edit_video([id or await _attachment(video, "video")], None, edit, await _attachment(audio, "audio") or ("audio", audio_id), name="Video with sound")
+            media_tools.add_sound(sources[0], sources[1], out, original_sound == "keep", volume)
+            lengths[:] = media_tools.probe(out)["seconds"], media_tools.sound_end(sources[1])
+            return out
+        saved = await _edit_video([id or await _attachment(video, "video")], None, edit, await _attachment(audio, "audio") or ("audio", audio_id), name="Video with sound")
+        picture, sound = lengths
+        if sound > picture + 0.1:
+            saved["note"] = (f"The sound is {sound:.1f} s long and the video {picture:.1f} s, so the end of the sound was cut. Fine for music. "
+                             "If it is speech, words are missing: make it again faster or shorter, or use a longer video.")
+        return saved
 
     @mcp.tool(
         name="assemble_film",
@@ -712,6 +721,12 @@ def register_custom_tools(mcp: FastMCP) -> None:
                 lines = [(file, sum(lengths[:line.clip - 1]) + line.at) for file, line in zip(sounds, narration)]
                 if any(at >= total for _, at in lines):
                     raise ValueError(f"A narration line starts after the film ends; the film is {total:.1f} s long.")
+                if late := media_tools.late_lines(lines, total):
+                    raise ValueError(
+                        f"The narration does not fit, so no film was made. Counted from the start of the film, the narrator speaks {late}. Start lines "
+                        "earlier or later where there is room. If there is not enough, make a line again with fewer words, or up to a fifth shorter "
+                        "with a higher speed (at most 1.3). Then call this again with the same clips. If the user fixed both the words and the "
+                        "length, ask which to change.")
                 film = media_tools.film_sound(film, lines, sounds[-1] if under else None, out.with_name("sound.mp4"), music_volume, clips_talk)
             if texts:
                 drawn = []

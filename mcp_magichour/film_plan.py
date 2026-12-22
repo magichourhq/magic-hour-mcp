@@ -7,14 +7,17 @@ from fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
-from .media_tools import TEXT_SIZES, check_text
+from .media_tools import HAN, HANGUL, KANA, TEXT_SIZES, check_text
 
 CLIP_MAX_SECONDS = 15   # one generation holds a look this long; a longer scene is cut and continued from its last frame
 CLIP_MAX_ACTIONS = 3    # more in one generation, and the model merges or drops actions (the interns' runs)
 CLIP_MIN_SECONDS = 4    # shorter, and several video models refuse the length
 PROMPT_MAX = 2500       # the shortest prompt limit among the video models
 VOICE_WORDS_PER_SECOND = 2.5  # the narrator's pace: the interns measured 3.0 and 2.6 (22 words in 7.3 s, 16 in 6.2 s); the slower, so a line fits
-LETTERS_PER_WORD = 7  # a line also counts a word for every 7 letters: Chinese or Japanese, numbers and web addresses have few spaces
+LETTERS_PER_WORD = 7  # a line also counts a word for every 7 letters: numbers and web addresses have few spaces
+# Scripts whose letters take longer to say, and how many of them count as a word. The voice generator read 39 Chinese characters in
+# 7.5 s, 50 Japanese in 8.1 s, 47 Korean in 8.6 s and 74 Thai letters in 6.6 s
+SLOW_LETTERS = ((f"[{KANA}{HANGUL}{HAN}]", 2), ("[\u0e00-\u0e7f]", 4))
 REFERENCE_MODEL = "minimax-h3"  # the interns' model for a clip with a subject's picture: it takes named references, on every plan
 PICTURED_MAX_SECONDS = 30  # what it makes in one call: a scene that shows a pictured subject all through stays one clip this long (the interns' rule)
 FREE_CLIP_SECONDS = 10  # a Free account's longest video, pictured or not (FREE_DURATION_GUIDANCE in openapi_policies)
@@ -71,7 +74,8 @@ class FilmBeat(BaseModel, extra="forbid"):
         "every clip with sound; some models charge more for it. Not speech and not music: the narrator and music are their own tracks."))
     says: str | None = Field(None, max_length=400, description=(
         "A narrator's line, if any. It starts when this beat starts and must end before the next line: the narrator says about "
-        f"{VOICE_WORDS_PER_SECOND} words a second (10 words in 4 s). Fill that time; a line that is short leaves silence."))
+        f"{VOICE_WORDS_PER_SECOND} words a second (10 words in 4 s), or 5 characters of Chinese, Japanese or Korean. Fill that time; a line that "
+        "is short leaves silence."))
     words: str | None = Field(None, max_length=200, description=(
         "Words on screen for this beat (a title, a price, a call to action), drawn over the film at assembly, spelled as given; "
         "a video model misspells them."))
@@ -95,7 +99,7 @@ class FilmStory(BaseModel, extra="forbid"):
         "the film has at most 10 clips."))
     free: bool = Field(False, description=(
         f"True when get_account_info's tier is Free: its videos are at most {FREE_CLIP_SECONDS} s, so the clips are cut shorter."))
-    voice: str | None = Field(None, description="The narrator: a voice_name from voices_list. Omit to choose one when the plan comes back.")
+    voice: str | None = Field(None, description="The narrator: the id of a voice from voices_list, not its name. Omit to choose one when the plan comes back.")
     music: str | None = Field(None, max_length=300, description=(
         "The music under the film: genre, mood, instruments. A reel, an ad or a social post gets music unless the user says "
         "otherwise; omit for none."))
@@ -104,6 +108,16 @@ class FilmStory(BaseModel, extra="forbid"):
 
 def actions(beat: FilmBeat) -> int:
     return 1 + beat.text.count(";")   # not "then": a beat says how its one action ends with it
+
+
+def spoken_words(line: str) -> float:
+    """How many words of VOICE_WORDS_PER_SECOND the line takes to say."""
+    words = sum(map(str.isdigit, line))   # a digit is said as a word or more
+    for letters, per_word in SLOW_LETTERS:
+        if slow := re.findall(letters, line):   # their marks (, 。) are not words: the paces above include the pauses
+            words += len(slow) / per_word
+            line = " ".join(re.sub(rf"{letters}|[^\w\s]", "", line).split())
+    return words + max(len(line.split()), round(len(line) / LETTERS_PER_WORD))
 
 
 def shot_changes(beats: list[FilmBeat]) -> set[int]:
@@ -306,9 +320,9 @@ def plan(story: FilmStory) -> dict[str, Any]:
     total, sound, starts = sum(clip["seconds"] for clip in clips), [], [sum(b.seconds for b in story.beats[:n]) for n in range(len(story.beats))]
     lines = [(n + 1, starts[n], beat.says) for n, beat in enumerate(story.beats) if beat.says]   # each line starts with its beat
     for (n, at, says), (_, until, _) in zip(lines, [*lines[1:], (0, total, "")]):
-        words = max(len(says.split()), round(len(says) / LETTERS_PER_WORD)) + sum(map(str.isdigit, says))   # a digit is said as a word or more
+        words = spoken_words(says)
         if words > (until - at) * VOICE_WORDS_PER_SECOND:   # in testing, 12 words in a 4 s beat ran past the film's end
-            problems.append(f"Beat {n}'s line is about {words} words: {words / VOICE_WORDS_PER_SECOND:.1f} s at the narrator's "
+            problems.append(f"Beat {n}'s line is about {words:.0f} words: {words / VOICE_WORDS_PER_SECOND:.1f} s at the narrator's "
                             f"{VOICE_WORDS_PER_SECOND} words a second, and {until - at} s before the next line or the end. Cut words or make the beats longer.")
     frame = {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080)}[story.aspect_ratio]
     for n, beat in enumerate(story.beats):   # what assemble_film would refuse, after every clip is made
@@ -321,7 +335,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
         return {"ok": False, "problems": problems}
     for n, at, says in lines:
         sound.append({"for": f"the line of beat {n}", "tool": "ai_voice_generator_create_audio", "arguments": {
-            "style": {"prompt": says, "voice_name": story.voice or "<one voice_name from voices_list, the same for every line>"}}})
+            "style": {"prompt": says, "voice_name": story.voice or "<the id of one voice from voices_list, the same for every line>"}}})
     last: dict[str, Any] = {"ids": [f"<id of clip {clip['clip']}>" for clip in clips]}
     if lines:
         last["narration"] = [{"id": f"<id for the line of beat {n}>", "clip": where[n - 1][0], "at": where[n - 1][1]} for n, _, _ in lines]
