@@ -156,6 +156,20 @@ VIDEO_NEXT_STEP = (
     "this video, such as the next clip or assemble_film in a plan_film plan. Once it is complete, carry on with the "
     "plan as its how text says, without waiting for the user unless the plan says to ask."
 )
+# For the model, with each film. A clip made again on its own left a jump: the next clip starts from its old last frame
+FILM_CHANGES = (
+    "When the user wants something in this film changed, make again only what they asked about, then call assemble_film with "
+    "everything else as in this call. Nothing is made again for words on screen, when they or a line come in, the clips' order (keep "
+    "each line and text on its own clip's new number) or the music volume. The music or a narrator's line: only that; a line in the "
+    "same voice, short enough to end before the next one (2.5 words a second). A scene: run its clip's steps again with the same "
+    "settings and prompt, changing only what the user asked; if the film gets longer, the music must too. If the next clip starts "
+    "from that clip's last frame, this alone leaves a jump. So when the change shows neither in the clip's first frame nor in the next "
+    "clip, use create_video_from_image from the first frame the clip had (get_first_frame) to the next clip's first frame "
+    "(end_image_file_path), and end the prompt's action the way that frame looks (what came in has left again); the next clip stays "
+    "as it is. A clip that was made from text then also needs a prompt without @names that says the supplied image is the first frame. "
+    "Otherwise, or if the model takes no end image or the clip is the user's own video, run the clip's own steps, then make again the "
+    "clips that continue from it, in order, each from the new last frame, and tell the user which."
+)
 MCP_SERVER_CARD_PATH = "/.well-known/mcp/server-card.json"
 MCP_CLIENT_CONFIG_PATHS = ("/mcp.json", "/.well-known/mcp.json")
 GLAMA_VERIFICATION_PATH = "/.well-known/glama.json"
@@ -736,7 +750,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
                 film = media_tools.add_text(film, drawn, out.with_name("words.mp4"))
             return film.replace(out)
         sounds = [*(line.id for line in narration), *([under] if under else [])]
-        return await _edit_video(ids, None, edit, [("audio", one) for one in sounds], name="Film")
+        return {**await _edit_video(ids, None, edit, [("audio", one) for one in sounds], name="Film"), "to_change": FILM_CHANGES}
 
     @mcp.resource(
         MCP_APP_VIEW_URI,
