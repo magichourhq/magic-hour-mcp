@@ -9,8 +9,10 @@ import json
 import math
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
+import unicodedata
 from pathlib import Path
 
 
@@ -31,6 +33,7 @@ def have_ffmpeg() -> bool:
 
 
 FFMPEG_TIMEOUT = 600   # seconds; an ffmpeg run still going after this is stopped (one call cannot run for ever)
+H264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18"]   # medium, the default, made a 100 s film too slowly to finish in one tool call
 
 
 def _run(command: list, **options) -> subprocess.CompletedProcess:
@@ -41,8 +44,8 @@ def _run(command: list, **options) -> subprocess.CompletedProcess:
         raise RuntimeError(f"{Path(command[0]).name} ran longer than {FFMPEG_TIMEOUT} s and was stopped") from None
 
 
-def _ffmpeg(args: list[str], capture: bool = False) -> str:
-    exe = ffmpeg_exe()
+def _ffmpeg(args: list[str], capture: bool = False, exe: str | None = None) -> str:
+    exe = exe or ffmpeg_exe()
     if exe is None:
         raise RuntimeError("ffmpeg is not available")
     if capture:
@@ -121,7 +124,7 @@ def trim(source: Path, out: Path, start: float = 0.0, end: float | None = None) 
         codec = {".wav": ["-c:a", "pcm_s16le"], ".mp3": ["-c:a", "libmp3lame", "-q:a", "2"]}.get(out.suffix.lower(), ["-c:a", "aac"])
         _ffmpeg(["-ss", f"{start:.3f}", "-i", str(source), "-t", f"{end - start:.3f}", "-vn", *codec, str(out)])
     else:
-        _ffmpeg(["-ss", f"{start:.3f}", "-i", str(source), "-t", f"{end - start:.3f}", "-c:v", "libx264", "-crf", "18",
+        _ffmpeg(["-ss", f"{start:.3f}", "-i", str(source), "-t", f"{end - start:.3f}", *H264,
                  "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-pix_fmt", "yuv420p", "-c:a", "aac", str(out)])   # x264 needs even sides
     return out
 
@@ -179,7 +182,7 @@ def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int]
             # -t: -shortest alone let the endless sound of a still 1080p card run 15 s past its 3 s picture
             length = ["-t", f"{info['seconds']:.3f}"] if info["seconds"] else []
             _ffmpeg([*sound, *length, "-vf", f"scale=iw*sar:ih,setsar=1,{graph},fps={infos[0]['fps'] or 24:.3f},format=yuv420p",
-                     "-c:v", "libx264", "-crf", "18", "-c:a", "aac", "-ar", "48000", "-ac", "2", str(part)])
+                     *H264, "-c:a", "aac", "-ar", "48000", "-ac", "2", str(part)])
             parts.append(part)
         listing = Path(folder) / "parts.txt"
         listing.write_text("".join(f"file '{p}'\n" for p in parts))
@@ -205,7 +208,7 @@ def reframe(source: Path, aspect: str, out: Path, how: str = "auto", focus: floa
     if out.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"):
         _ffmpeg(["-i", str(source), "-vf", graph, "-frames:v", "1", str(out)])
     else:
-        _ffmpeg(["-i", str(source), "-vf", f"{graph},format=yuv420p", "-c:v", "libx264", "-crf", "18", "-c:a", "aac", str(out)])
+        _ffmpeg(["-i", str(source), "-vf", f"{graph},format=yuv420p", *H264, "-c:a", "aac", str(out)])
     return {"width": target[0], "height": target[1], "way": way, "lost": round(crop_share(info["width"], info["height"], *target), 2) if way == "crop" else 0}
 
 
@@ -232,7 +235,7 @@ def add_sound(video: Path, sound: Path, out: Path, keep_own: bool = True, volume
         new += "[new];[0:a]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,apad[own];[own][new]amix=inputs=2:normalize=0"
     # an attached WebM or MOV can hold VP8 or ProRes, which MP4 cannot take, or VP9 or HEVC, which not every player shows
     picture = (["-c:v", "copy"] if "Video: h264" in _ffmpeg(["-i", str(video)], capture=True)
-               else ["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p", "-c:v", "libx264", "-crf", "18"])
+               else ["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p", *H264])
     # alimiter: sounds summed, or one raised by `volume`, would clip. -shortest: both sounds are endless, so the picture sets the length
     _ffmpeg(["-i", str(video), "-i", str(sound), "-filter_complex", f"{new},alimiter=limit=0.89:level=0[a]", "-map", "0:v:0", "-map", "[a]",
              *picture, "-c:a", "aac", "-b:a", "192k", "-shortest", str(out)])
@@ -300,41 +303,204 @@ def film_sound(film: Path, lines: list[tuple[Path, float]], music: Path | None, 
 
 
 TEXT_PLACES = {"top": 0.15, "middle": 0.5, "bottom": 0.80}     # where the middle of the text is, as a share of the height
+NO_FIT = "A text does not fit in the picture. Use fewer words or a smaller size, or split it into several texts."
 TEXT_SIZES = {"small": 0.032, "normal": 0.052, "large": 0.075}   # letter height, as a share of the short side
-TEXT_FONT = Path(__file__).with_name("fonts") / "ArchivoBlack-Regular.ttf"   # open licence beside it; Latin letters only
+FONT_DIR = Path(__file__).with_name("fonts")   # open licences beside them
+# the first with every letter of a text draws it: Latin; Greek, Cyrillic and Vietnamese; Armenian; Chinese, Japanese and Korean.
+# Only scripts whose letters stand alone: Pillow would draw joined letters apart, see JOINED_FONTS
+TEXT_FONTS = ("ArchivoBlack-Regular.ttf", "NotoSans-Black.ttf", "NotoSansArmenian-Black.ttf", "NotoSansCJK-Black.ttc")
+# scripts whose letters join, drawn by ffmpeg's subtitle renderer: their letters, the font and its name
+JOINED_FONTS = (("[\u0600-\u06ff\u0750-\u077f\ufb50-\ufdff\ufe70-\ufefc]", "NotoSansArabic-Black.ttf", "Noto Sans Arabic Black"),   # Persian and Urdu too
+                ("[\u0900-\u097f]", "NotoSansDevanagari-Black.ttf", "Noto Sans Devanagari Black"),   # Hindi, Marathi and Nepali
+                ("[\u0c80-\u0cff]", "NotoSansKannada-Black.ttf", "Noto Sans Kannada Black"))
+ABOVE, BELOW = 1.9, 1.0   # the room these get around the baseline, in letter sizes: stacked marks go past the fonts' own
+KANA, HANGUL, HAN = "\u3040-\u30ff\uff66-\uff9f", "\uac00-\ud7a3", "\u3005\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff"
+NO_SPACES = KANA + HAN   # Chinese and Japanese: a line can break at any letter
+OPENS, CLOSES = "（「『【《〈〔", "）」』】》〉〕、。，．！？：；…”’!?,.:;)%ーぁぃぅぇぉっゃゅょァィゥェォッャュョ々ｧ-ｰﾞﾟ・･·ヵヶゝゞヽヾ〜～"   # but not after, or before, these
+WIDE_STOPS = "）」』】》〉〕、。，．！？：；"   # a line can break after these in a list of Latin names too
+PIECES = re.compile(rf"\s*(?:[{OPENS}“‘(]*[{NO_SPACES}][{CLOSES}]*|[{OPENS}]*[^\s{OPENS}{NO_SPACES}{WIDE_STOPS}]+[{WIDE_STOPS}]*|\S)")
 
 
-def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: float) -> Path:
-    """`text` on a clear picture of `size`: white letters with a black outline, centred, wrapped to the width."""
-    from PIL import Image, ImageDraw, ImageFont
+def _cjk_face(text: str, others: str) -> int:
+    """Which shapes of the CJK font file to draw `text` with: 0 Japanese, 1 Korean, 2 Simplified and 3 Traditional Chinese.
+    Chinese characters alone can be any of these: then the video's other texts tell, or a character only one of them has."""
+    def fits(words: str, codec: str) -> bool:   # each country's codec has the characters it writes with
+        try:
+            "".join(re.findall(f"[{HAN}]", words)).encode(codec)
+        except UnicodeEncodeError:
+            return False
+        return True
+
+    kana = "[\u3041-\u3096\u30a1-\u30fa\uff66-\uff6f\uff71-\uff9d]"   # not ・ and ー, which Chinese has too
+    if script := re.search(f"({kana})|[{HANGUL}]", text):
+        return 0 if script[1] else 1
+    if not re.search(f"[{HAN}]", text) or re.search(kana, others) and fits(text, "cp932"):   # with no Chinese characters: the Chinese shapes have wide quotes
+        return 0
+    if re.search(f"[{HANGUL}]", others) and fits(text, "euc_kr"):
+        return 1
+    for words in (text, others):
+        simplified, traditional = fits(words, "gb2312"), fits(re.sub("[着衞]", "", words), "big5")   # Hong Kong writes these two; big5 lacks them
+        if simplified != traditional:
+            return 2 if simplified else 3
+        if not simplified:
+            return 0 if fits(words, "cp932") else 3 if fits(words, "big5hkscs") else 2
+    return 2
+
+
+def _missing(font, text: str) -> list[str]:
+    """The letters of `text` the font does not have."""
+    def drawn(letter: str) -> bytes | None:
+        try:
+            return bytes(font.getmask(letter))
+        except OSError:   # too wide for Pillow, as \ufdfd is, so the font has it
+            return None
+
+    blank = drawn("\U0010ffff")   # what the font draws for a letter it does not have
+    return sorted(c for c in set(text) if not c.isspace() and drawn(c) == blank)
+
+
+def _no_letter(missing: list[str]) -> ValueError:
+    return ValueError(f"The text font has no letter for: {' '.join(missing)}. One text can have Latin letters, digits and most common signs, "
+                      "with one of: Greek and Cyrillic; Armenian; Arabic, Persian and Urdu; Hindi; Kannada; Chinese, Japanese and Korean.")
+
+
+def _text_font(text: str, points: int, others: str):
+    """The first of TEXT_FONTS with every letter of `text`. ValueError if there is none. others: the video's other texts."""
+    from PIL import ImageFont
+
+    lacks = []
+    for name in TEXT_FONTS:
+        font = ImageFont.truetype(str(FONT_DIR / name), points, index=_cjk_face(text, others) if name.endswith(".ttc") else 0)
+        missing = sorted({*_missing(font, text), *filter(unicodedata.combining, text)})   # Pillow draws a loose accent beside its letter
+        if not missing:
+            return font
+        lacks.append(missing)
+    raise _no_letter(min(lacks, key=len))
+
+
+def _joined_lines(text: str, size: tuple[int, int], share: float) -> tuple[list, int, int] | None:
+    """If `text` has letters that join: a picture of each line it wraps to, where the baseline is in it, and the line
+    height. The same look, wrapping and errors as text_lines and _text_png."""
+    import imageio_ffmpeg
+    from PIL import Image, ImageFont
+
+    text = "".join(c for c in unicodedata.normalize("NFC", text.strip()) if unicodedata.category(c) != "Cf" or c in "\u200c\u200d\u06dd\u0600\u0601\u0602\u0603\u0604\u0605")   # two that say which letters join, and visible signs
+    text = re.sub("[\ufe00-\ufe0f]", "", text)
+    script = next((s for s in JOINED_FONTS if re.search(s[0], text)), None)
+    if script is None:
+        return None
+    letters, file, name = script
+    width, height = size
+    points = round(min(width, height) * share)
+    if missing := _missing(ImageFont.truetype(str(FONT_DIR / file), points), re.sub("[\u200c\u200d]", "", text)):
+        raise _no_letter(missing)
+    words = text.replace("\\", "\\\u2060").replace("{", "\\{").replace("}", "\\}")   # else a typed \N or {...} is a command
+    lines = [line.strip() or "\u200c" for line in words.splitlines()]   # an empty line would be half as high
+    if "Arabic" in name:   # each reads from the right if it starts in Arabic, or has mostly Arabic after an English name
+        lines = [("\u200f" if re.match(f"[^A-Za-z]*?{letters}", line) or len(re.findall(letters, line)) >= len(re.findall("[A-Za-z]", line)) else "\u200e") + line
+                 for line in lines]
+    joined = "\\N".join(lines)
+    row, margin = round(points * (ABOVE + BELOW)), round(width * 0.08)
+    font = bytearray((FONT_DIR / file).read_bytes())
+    metrics = struct.unpack_from(">I", font, font.index(b"OS/2") + 8)[0]   # the renderer takes a line's room from this table
+    struct.pack_into(">HH", font, metrics + 74, round(ABOVE * 1000), round(BELOW * 1000))   # these fonts have 1000 units to a letter size
+    with tempfile.TemporaryDirectory() as folder:   # with the one font: the renderer reads every font of its folder
+        (Path(folder) / file).write_bytes(font)
+        (Path(folder) / "text.ass").write_text(f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {width}
+PlayResY: {height * 2}
+WrapStyle: 1
+YCbCr Matrix: None
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Text,{name},{row},&H00FFFFFF,&H00000000,1,{max(2, round(points * 0.09))},0,8,{margin},{margin},0,-1
+
+[Events]
+Format: Start, End, Style, Text
+Dialogue: 0:00:00.00,0:00:09.00,Text,{joined}
+""", encoding="utf-8")
+        # the ffmpeg on the PATH can be built without the subtitle renderer
+        _ffmpeg(["-f", "lavfi", "-i", f"color=black@0:s={width}x{height * 2},format=rgba", "-vf", f"ass='{folder}/text.ass':fontsdir='{folder}':alpha=1",
+                 "-frames:v", "1", f"{folder}/text.png"], exe=imageio_ffmpeg.get_ffmpeg_exe())
+        with Image.open(f"{folder}/text.png") as picture:
+            image = picture.convert("RGBA")
+    left, _, right, bottom = image.getbbox() or (0, 0, 0, 0)
+    lines = [image.crop((0, i * row, width, (i + 1) * row)) for i in range(math.ceil(bottom / row))]
+    inks = [box for line in lines if (box := line.getbbox())]
+    first, last = min((box[1] for box in inks), default=1) - 1, max((box[3] for box in inks), default=0) + 1
+    line_height = max(round(points * 1.6), last - first)   # so the marks of one line are not over those of the next
+    if line_height * len(lines) > height - points or right - left > width * 0.96:
+        raise ValueError(NO_FIT)
+    return [line.crop((0, first, width, last)) for line in lines], round(points * ABOVE) - first, line_height
+
+
+def check_text(text: str, size: tuple[int, int], share: float) -> None:
+    """ValueError if `text` cannot be drawn on a picture of `size`."""
+    if _joined_lines(text, size, share) is None:
+        text_lines(text, size, share)
+
+
+def text_lines(text: str, size: tuple[int, int], share: float, others: str = "") -> tuple[object, int, list[str]]:
+    """The font, its size and the lines `text` wraps to in a picture of `size`. ValueError if the font has no letter for
+    a character, or the text does not fit."""
+    from PIL import Image, ImageDraw
 
     width, height = size
     points = round(min(width, height) * share)
-    font = ImageFont.truetype(str(TEXT_FONT), points)
-    blank = bytes(font.getmask("\U0010ffff"))   # what the font draws for a letter it does not have
-    missing = sorted(c for c in set(text) if not c.isspace() and bytes(font.getmask(c)) == blank)
-    if missing:
-        raise ValueError(f"The text font has no letter for: {' '.join(missing)}. It draws Latin letters, digits and common signs.")
-    image = Image.new("RGBA", size, (0, 0, 0, 0))
-    draw = ImageDraw.Draw(image)
+    # é as one letter, not e and an accent. The old forms of characters in Japanese names stay: NFC makes them the new ones
+    text = re.sub("[^\uf900-\ufaff\U0002f800-\U0002fa1f]+", lambda part: unicodedata.normalize("NFC", part[0]), text)
+    text = "".join(c for c in text if unicodedata.category(c) != "Cf")   # invisible marks in pasted text, which some fonts draw
+    text = re.sub("[\ufe00-\ufe0f\U000e0100-\U000e01ef]", "", text)   # and the ones that choose a form of the letter before, as in ™️
+    font = _text_font(text, points, others)
+    if font.index in (2, 3):   # the Chinese shapes have a letter-wide ’, a gap in the middle of don’t
+        text = re.sub("(?<=[A-Za-z])’(?=[A-Za-z])", "'", text)
+    draw = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
     lines = []
     for given in text.split("\n"):
         current = ""
-        for word in given.split():
-            if current and draw.textlength(f"{current} {word}", font=font) > width * 0.84:
+        for piece in PIECES.findall(given.rstrip()):
+            word = piece.strip()
+            longer = f"{current} {word}" if current and piece[0].isspace() else current + word
+            if current and draw.textlength(longer, font=font) > width * 0.84:
                 lines.append(current)
                 current = word
             else:
-                current = f"{current} {word}".strip()
+                current = longer
         lines.append(current)
     line_height = round(points * 1.3)
     if line_height * len(lines) > height - points or max(draw.textlength(line, font=font) for line in lines) > width * 0.96:
-        raise ValueError("A text does not fit in the picture. Use fewer words or a smaller size, or split it into several texts.")
+        raise ValueError(NO_FIT)
+    return font, points, lines
+
+
+def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: float, others: str = "") -> Path:
+    """`text` on a clear picture of `size`: white letters with a black outline, centred, wrapped to the width."""
+    from PIL import Image, ImageDraw
+
+    width, height = size
+    joined = _joined_lines(text, size, share)
+    if joined:
+        lines, baseline, line_height = joined
+        points = round(min(size) * share)
+    else:
+        font, points, lines = text_lines(text, size, share, others)
+        line_height = round(points * 1.3)
+    image = Image.new("RGBA", size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
     top = round(height * at) - line_height * len(lines) // 2
-    top = max(round(points * 0.5), min(top, height - line_height * len(lines) - round(points * 0.5)))   # the text stays inside the frame
-    for i, line in enumerate(lines):
-        draw.text(((width - draw.textlength(line, font=font)) / 2, top + i * line_height), line, font=font, fill="white",
-                  stroke_width=max(2, round(points * 0.09)), stroke_fill="black")
+    above = baseline - math.ceil(points * 0.878) if joined else 0   # marks higher than Latin letters
+    top = max(round(points * 0.5), above, min(top, height - line_height * len(lines) - round(points * 0.5)))   # the text stays inside the frame
+    for i, line in enumerate(lines):   # placed by the baseline: the fonts leave different room above their letters
+        base = top + i * line_height + math.ceil(points * 0.878)
+        if joined:
+            whole = Image.new("RGBA", size, (0, 0, 0, 0))
+            whole.paste(line, (0, base - baseline))
+            image.alpha_composite(whole)
+        else:
+            draw.text(((width - draw.textlength(line, font=font)) / 2, base), line, font=font, anchor="ls", fill="white",
+                      stroke_width=max(2, round(points * 0.09)), stroke_fill="black")
     image.save(out)
     return out
 
@@ -353,12 +519,13 @@ def add_text(video: Path, texts: list[dict], out: Path) -> Path:
         if any(place == t["place"] and start < b and a < end for place, a, b in spans):
             raise ValueError(f"Two texts are at the {t['place']} at the same time. Give them different places or times.")
         spans.append((t["place"], start, end))
-        png = _text_png(t["text"], (info["width"], info["height"]), out.with_name(f"text{i}.png"), TEXT_PLACES[t["place"]], TEXT_SIZES[t["size"]])
+        png = _text_png(t["text"], (info["width"], info["height"]), out.with_name(f"text{i}.png"), TEXT_PLACES[t["place"]], TEXT_SIZES[t["size"]],
+                        " ".join(other["text"] for other in texts))
         # looped, with shortest=1: a single frame is dropped when the video starts a moment after 0 s. 1 fps: 20 texts took 43 s at 25
         inputs += ["-loop", "1", "-framerate", "1", "-i", str(png)]
         chain.append(f"[{f'v{i - 1}' if i else '0:v'}][{i + 1}:v]overlay=shortest=1:enable='gte(t,{start:.2f})*lt(t,{end:.2f})'[v{i}]")
     chain.append(f"[v{len(texts) - 1}]scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p[v]")   # x264 needs even sides
-    _ffmpeg([*inputs, "-filter_complex", ";".join(chain), "-map", "[v]", "-map", "0:a:0?", "-c:v", "libx264", "-crf", "18", "-c:a", "aac", str(out)])
+    _ffmpeg([*inputs, "-filter_complex", ";".join(chain), "-map", "[v]", "-map", "0:a:0?", *H264, "-c:a", "aac", str(out)])
     return out
 
 
@@ -371,7 +538,7 @@ def card(texts: list[dict], out: Path, seconds: float = 3.0, size: tuple[int, in
     blank = out.with_name("blank.mp4")
     try:
         _ffmpeg(["-f", "lavfi", "-i", f"color=c={color}:s={size[0] - size[0] % 2}x{size[1] - size[1] % 2}:r={fps:.3f}", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
-                 "-t", f"{seconds:.2f}", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(blank)])   # -t, not -shortest: see join
+                 "-t", f"{seconds:.2f}", *H264, "-pix_fmt", "yuv420p", "-c:a", "aac", str(blank)])   # -t, not -shortest: see join
     except RuntimeError as error:
         if "Cannot find color" not in str(error):
             raise
@@ -415,7 +582,7 @@ def add_picture(video: Path, picture: Path, out: Path, place: str = "top_right",
              f"scale=w='max(2,min({w},iw*{h}/ih))':h='max(2,min({h},ih*{w}/iw))',unpremultiply=inplace=1,"
              f"colorchannelmixer=aa={opacity:.2f},loop=-1:32767[p];"
              f"[b][p]overlay={x}:{y}:shortest=1{shown_at},scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p[v]")
-    _ffmpeg(["-i", str(video), "-i", str(picture), "-filter_complex", graph, "-map", "[v]", "-map", "0:a:0?", "-c:v", "libx264", "-crf", "18", "-c:a", "aac", str(out)])
+    _ffmpeg(["-i", str(video), "-i", str(picture), "-filter_complex", graph, "-map", "[v]", "-map", "0:a:0?", *H264, "-c:a", "aac", str(out)])
     return out
 
 
@@ -430,7 +597,7 @@ def recolor(video: Path, out: Path, warmth: float = 0.0, saturation: float = 1.0
     # warmth last, so black and white can be tinted (sepia). Warmer: more red, less blue
     steps.append(f"colorchannelmixer=rr={1 + 0.4 * warmth:.3f}:gg={1 + 0.08 * warmth:.3f}:bb={1 - 0.4 * warmth:.3f}")
     steps.append("scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p")   # x264 needs even sides
-    _ffmpeg(["-i", str(video), "-vf", ",".join(steps), "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "libx264", "-crf", "18", "-c:a", "aac", str(out)])
+    _ffmpeg(["-i", str(video), "-vf", ",".join(steps), "-map", "0:v:0", "-map", "0:a:0?", *H264, "-c:a", "aac", str(out)])
     return out
 
 

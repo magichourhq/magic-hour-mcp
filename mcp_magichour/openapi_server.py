@@ -102,6 +102,7 @@ CHATGPT_STORAGE_HOSTS = frozenset({
     "oaisdmntpreastus3.blob.core.windows.net",
     "oaisdmntprindiasocentral.blob.core.windows.net",
     "oaisdmntpritalynorth.blob.core.windows.net",
+    "oaisdmntprjapaneast.blob.core.windows.net",
     "oaisdmntprkoreacentral.blob.core.windows.net",
     "oaisdmntprnorthcentralus.blob.core.windows.net",
     "oaisdmntprnortheu.blob.core.windows.net",
@@ -109,6 +110,7 @@ CHATGPT_STORAGE_HOSTS = frozenset({
     "oaisdmntprpolandcentral.blob.core.windows.net",
     "oaisdmntprseasia.blob.core.windows.net",
     "oaisdmntprsouthcentralus.blob.core.windows.net",
+    "oaisdmntprsoutheastus3.blob.core.windows.net",
     "oaisdmntprukwest.blob.core.windows.net",
     "oaisdmntprwestcentralus.blob.core.windows.net",
     "oaisdmntprwestus.blob.core.windows.net",
@@ -127,30 +129,32 @@ Create and edit images and video, generate music and speech, clone voices, and r
 Sign in for tool calls.
 Quote with tool and accepted pricing fields; quotes don't check balance or model eligibility. For a complete request, default to one eligible result without a budget question. Respect explicit settings and limits; never invent a quote. Estimates never authorize spending.
 get_workflow_guide gives static inputs/docs/review, not account eligibility.
-After creation, use matching wait_for_*_project unless a video card shows.
+After creation, use matching wait_for_*_project unless a video card shows and nothing later needs it.
 For *_file_path, never send sandbox paths (/mnt/data/...). Upload native attachments with upload_chatgpt_image or upload_chatgpt_media; use returned file_path. PUT other local bytes via get_upload_urls. Public URLs must fetch raw bytes. Preserve signed URLs and query parameters; never append expiry metadata.
 Omit unrequested options only when defaults are eligible. Image Editor defaults fit the plan; omit model, resolution and count unless the user chose them.
 Balance does not unlock restricted settings.
-If credits are short, keep inputs and recheck after refill.
+If credits are short, keep inputs; recheck on refill.
 On tier restrictions, explain the block; never retry unchanged or blindly remove fields.
 
 Choose video from inputs:
 
-- Approved image -> create_video_from_image; edit only for a requested visual change or a source problem that prevents the shot.
+- Approved image -> create_video_from_image; edit only for a requested visual change or a source problem blocking the shot.
 - Still portrait + audio -> create_talking_photo; text alone is not audio.
 - Existing video + replacement audio -> create_lip_sync_video.
 - Choose models from the current schema that fit the inputs, settings and verified account eligibility.
-- Keep explicit aspect_ratio. If omitted: 9:16 TikTok/Reels/Shorts, 16:9 YouTube/web, 1:1 feed/profile.
-- Preserve an explicitly requested model or provider; explain unsupported settings before proposing a change.
+- Keep explicit aspect_ratio. Else: 9:16 TikTok/Reels/Shorts, 16:9 YouTube/web, 1:1 feed.
+- Preserve an explicitly requested model or provider; explain unsupported settings before proposing changes.
 - Include complete spoken sentences.
-- No start image -> Text-to-Video; if listed, plan_film plans scenes without refs.
-- Reuse references; preserve identity, style, color, lighting and aspect ratio across scenes.
+- No start image -> Text-to-Video; if listed, plan_film plans scenes; photo refs OK.
+- Reuse references; preserve identity, style, color, lighting, aspect ratio across scenes.
   """.strip()
 VIDEO_ACCEPTED_MESSAGE = "Magic Hour accepted this video request. Rendering has not finished yet."
 # For the model, not the card. In ChatGPT a wait call would replace the live card with its own.
 VIDEO_NEXT_STEP = (
     "The result card tracks this render until Play and Download appear. "
-    "Call wait_for_video_project with this id only if the user asks or no card is shown."
+    "Call wait_for_video_project with this id only if the user asks, no card is shown, or a later step needs "
+    "this video, such as the next clip or assemble_film in a plan_film plan. Once it is complete, carry on with the "
+    "plan as its how text says, without waiting for the user unless the plan says to ask."
 )
 MCP_SERVER_CARD_PATH = "/.well-known/mcp/server-card.json"
 MCP_CLIENT_CONFIG_PATHS = ("/mcp.json", "/.well-known/mcp.json")
@@ -666,8 +670,10 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "film as a new video project on the connected account. The last step of a film made clip by clip. "
             "Each narration line starts at its own time; the music starts with the film, sits under the narrator and "
             "fades out at the end; the clips' own sound is lowered under both, and the film is set to one loudness. The clips are fitted to the first clip's size and frame rate. "
+            "Words on screen are drawn last, spelled as given. "
             "Returns the new project id for wait_for_video_project. Does not generate media or spend credits."
         ),
+        meta={"openai/fileParams": ["music"]},
         app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
         annotations=ToolAnnotations(
             title="Assemble film", readOnlyHint=False,
@@ -679,7 +685,8 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "IDs of completed video projects on the connected account, in playing order."
         ))],
         narration: Annotated[list[FilmLine], Field(max_length=20, description="The narrator's lines, each a completed audio project and when it starts.")] = [],
-        music_id: Annotated[str | None, Field(description="ID of a completed audio project: the music under the whole film.")] = None,
+        music_id: Annotated[str | None, Field(description="ID of a completed audio project: the music under the whole film. Use this or music.")] = None,
+        music: Annotated[ChatGPTFile, Field(description="The user's own music, a native ChatGPT audio attachment (up to 20 MiB). Use this or music_id.")] = None,
         music_volume: Annotated[float, Field(gt=0, le=4, description=(
             "Only when the user asks for louder or quieter music: 2 is twice the level the tool sets under the voice, 0.5 half of it. "
             "When the music is the film's only sound, it can only be quieter."
@@ -688,21 +695,37 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "True when people speak in the clips and there is no narrator: the clips' sound stays as it is and the music goes "
             "under it. Otherwise the clips' sound goes under the music and the narrator."
         ))] = False,
+        texts: Annotated[list[FilmText], Field(max_length=20, description="Words on screen, each from a time in a clip.")] = [],
     ) -> dict[str, Any]:
-        if any(line.clip > len(ids) for line in narration):
-            raise ToolError(f"A narration line names a clip after the last one; there are {len(ids)}.")
+        if any(line.clip > len(ids) for line in [*narration, *texts]):
+            raise ToolError(f"A narration line or text names a clip after the last one; there are {len(ids)}.")
+        if music_id and music:
+            raise ToolError("Give either music_id, for a Magic Hour audio project, or music, for a ChatGPT attachment.")
+        under = music_id or await _attachment(music, "audio")   # the attachment's bytes stand in for a project's file
 
         def edit(sources: list[Path], out: Path) -> Path:
             film, sounds = media_tools.join(sources[:len(ids)], out.with_name("joined.mp4")), sources[len(ids):]
+            # from the clips as they came out: a clip a little shorter or longer than planned does not move the later lines and words off their pictures
+            lengths = [media_tools.probe(clip)["seconds"] for clip in sources[:len(ids)]] if sounds or texts else []
             if sounds:   # one sound track for the film: each line at its time, the music and the clips' sound under them
-                lengths, total = [media_tools.probe(clip)["seconds"] for clip in sources[:len(ids)]], media_tools.probe(film)["seconds"]
-                # from the clips as they came out: a clip a little shorter or longer than planned does not move the later lines off their pictures
+                total = media_tools.probe(film)["seconds"]
                 lines = [(file, sum(lengths[:line.clip - 1]) + line.at) for file, line in zip(sounds, narration)]
                 if any(at >= total for _, at in lines):
                     raise ValueError(f"A narration line starts after the film ends; the film is {total:.1f} s long.")
-                film = media_tools.film_sound(film, lines, sounds[-1] if music_id else None, out.with_name("sound.mp4"), music_volume, clips_talk)
+                film = media_tools.film_sound(film, lines, sounds[-1] if under else None, out.with_name("sound.mp4"), music_volume, clips_talk)
+            if texts:
+                drawn = []
+                for t in texts:
+                    if t.at >= lengths[t.clip - 1]:
+                        raise ValueError(f"A text starts {t.at} s into clip {t.clip}, which came out {lengths[t.clip - 1]:.1f} s long. Start it earlier.")
+                    # no later than its clip's end, so a clip that came out short does not overlap the next one's words; rounded as
+                    # the overlay times are, so words that end as the next start do not overlap by a float error
+                    at = sum(lengths[:t.clip - 1]) + t.at
+                    drawn.append({"text": t.text, "place": t.place, "size": t.size, "start_seconds": round(at, 2),
+                                  "end_seconds": round(min(at + t.seconds, sum(lengths[:t.clip])), 2)})
+                film = media_tools.add_text(film, drawn, out.with_name("words.mp4"))
             return film.replace(out)
-        sounds = [*(line.id for line in narration), *([music_id] if music_id else [])]
+        sounds = [*(line.id for line in narration), *([under] if under else [])]
         return await _edit_video(ids, None, edit, [("audio", one) for one in sounds], name="Film")
 
     @mcp.resource(
@@ -750,7 +773,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "A qualifying credit pack purchase or successful Auto Reload unlocks premium models and resolutions in the web editor. Each generation still uses credits. API and MCP requests still follow your plan’s model and resolution limits. Pass credit_shortfall from an insufficient_credits refusal to start with enough packs. "
             "Charges nothing; the user pays on the checkout page. Show checkout_url unchanged."
         ),
-        annotations=ToolAnnotations(title="Create Credit Checkout", readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False),
+        annotations=ToolAnnotations(title="Create Credit Checkout", readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),
     )
     async def create_credit_checkout(
         credit_shortfall: Annotated[float | None, Field(ge=1, description="Credits the refused request is missing.")] = None,
@@ -963,6 +986,16 @@ async def _upload_chatgpt_file(
 ) -> dict[str, Any]:
     """Uploads the attachment and returns its file_path, or returns what `use(media)` makes of it instead."""
     async def transfer() -> Any:
+        if not file.download_url.lower().startswith("https://"):
+            raise ToolError(
+                f"ChatGPT {media_type} source: HTTPS is required. Sandbox paths and file IDs are not download URLs. "
+                f"Ask the user to attach the {media_type} again through the file picker, then use the new attachment."
+            )
+        if file.download_url.startswith(f"{MCP_APP_MEDIA_ORIGIN}/"):
+            raise ToolError(
+                f"ChatGPT {media_type} source: this is already a Magic Hour file, not a ChatGPT attachment. "
+                "Do not upload it again. Use its project ID, or pass this URL in the tool's file path field."
+            )
         _require_file_host(
             file.download_url, "oaiusercontent.com",
             purpose=f"ChatGPT {media_type} source", allow_subdomains=True,
@@ -1115,6 +1148,15 @@ class VideoText(BaseModel, extra="forbid"):
     size: Literal["small", "normal", "large"] = "normal"
     start_seconds: float = Field(0, ge=0, description="When the text appears.")
     end_seconds: float | None = Field(None, gt=0, description="When the text goes. Omit to keep it to the end.")
+
+
+class FilmText(BaseModel, extra="forbid"):
+    text: str = Field(min_length=1, max_length=500, description="The words, drawn as written. Long lines wrap; a line break starts a new line.")
+    place: Literal["top", "middle", "bottom"] = "bottom"
+    size: Literal["small", "normal", "large"] = "normal"
+    clip: int = Field(1, ge=1, description="The clip the words belong to, counted from 1.")
+    at: float = Field(0, ge=0, description="Seconds after that clip starts.")
+    seconds: float = Field(gt=0, description="How long they stay on screen.")
 
 
 class FilmLine(BaseModel, extra="forbid"):

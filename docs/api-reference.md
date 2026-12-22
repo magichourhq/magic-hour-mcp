@@ -134,7 +134,7 @@ Face Detection
 **Request Body:**
 - `confidence_score` (number, optional) default=0.5 range=[0,1]: Confidence threshold for filtering detected faces. * Higher values (e.g., 0.9) include only faces detected with high certainty, reducing false positives. * Lower values (e.g., 0.3) include more faces, but may increase...
 - `assets` (object, required): Provide the assets for face detection
-  - `target_file_path` (string, required): This is the image or video where the face will be detected. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
+  - `target_file_path` (string, required): This is the image or video where the face will be detected. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
 
 **Response 200:**
 - `id` (string, required): The id of the task. Use this value in the [get face detection details API](https://docs.magichour.ai/api-reference/files/get-face-detection-details) to get the details of the face detection task.
@@ -221,8 +221,8 @@ AI Talking Photo
 - `start_seconds` (number, required) range=[0,None]: The start time of the input audio in seconds. Maximum clip length depends on style.generation_mode: realistic 300s, prompted 60s.
 - `end_seconds` (number, required) range=[0.1,None]: The end time of the input audio in seconds. Maximum clip length depends on style.generation_mode: realistic 300s, prompted 60s.
 - `assets` (object, required): Provide the assets for creating a talking photo
-  - `image_file_path` (string, required): The source image to animate. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
-  - `audio_file_path` (string, required): The audio file to sync with the image. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
+  - `image_file_path` (string, required): The source image to animate. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
+  - `audio_file_path` (string, required): The audio file to sync with the image. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
 - `style` (object, optional): Attributes used to dictate the style of the output
   - `generation_mode` (string, optional) enum=['realistic', 'prompted', 'pro', 'standard', 'stable', 'expressive'] default=realistic: Controls overall motion style. * `realistic` - Maintains likeness well, high quality, and reliable. * `prompted` - Slightly lower likeness; allows option to prompt scene.
   - `prompt` (string, optional): A text prompt to guide the generation. Only applicable when generation_mode is `prompted`. This field is ignored for other modes.
@@ -242,7 +242,7 @@ AI UGC Ad Generator
 
 **Request Body:**
 - `assets` (object, required):
-  - `image_file_path` (string, required): Prepared image to animate. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
+  - `image_file_path` (string, required): Prepared image to animate. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
 - `script` (string, required): The words the actor should speak. Character limits apply after trimming: * kling-3.0: 2304 characters. * ltx-2.5: 9804 characters. * veo3.1: 2500 characters. LTX and Kling dialogue wrappers count toward their model...
 - `end_seconds` (number, required) range=[1,None]: Video duration in seconds. Supported values by model: * kling-3.0: 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 seconds. * ltx-2.5: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60 seconds. * veo3.1:...
 - `model` (string, optional) enum=['kling-3.0', 'ltx-2.5', 'veo3.1']: Defaults to kling-3.0 on paid plans and ltx-2.5 on free plans.
@@ -271,9 +271,9 @@ AI Video Editor
 - `references` (array, optional): Name references without @ and refer to them as @name in style.prompt. Names must be unique, ignoring case. Maximum 10 references total. Omit for no references.
   items:
     - `name` (string, required):
-    - `file_path` (string, required): This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
+    - `file_path` (string, required): Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
 - `assets` (object, required): Provide the assets for video editing.
-  - `video_file_path` (string, required): The video to edit. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
+  - `video_file_path` (string, required): The video to edit. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
 
 **Response 200:**
 - `id` (string, required): Unique ID of the video. Use it with the [Get video Project API](https://docs.magichour.ai/api-reference/video-projects/get-video-details) to fetch status and downloads.
@@ -292,9 +292,9 @@ AI Video Translator
 - `start_seconds` (number, optional) default=0 range=[0,None]: Start time of your clip (seconds). Must be ≥ 0.
 - `end_seconds` (number, required) range=[0.1,None]: End time of your clip (seconds). Must be greater than start_seconds. The clip must be 1-30 seconds long.
 - `target_language` (string, required) enum=[53 values, e.g. ['English', 'Chinese (Simplified)', 'Hindi', 'Spanish', 'Arabic', 'French'], ...]: Language to translate the video's speech into.
-- `resolution` (string, optional) enum=['480p', '720p', '1080p']: Output video resolution. Defaults to 480p. 720p and 1080p require a paid plan.
+- `resolution` (string, optional) enum=['480p', '720p', '1080p']: Output video resolution. Defaults to 480p. 720p and 1080p require a paid account.
 - `assets` (object, required): Source video for the translation job.
-  - `video_file_path` (string, required): Source video containing the speech to translate. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
+  - `video_file_path` (string, required): Source video containing the speech to translate. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
 
 **Response 200:**
 - `id` (string, required): Unique ID of the video. Use it with the [Get video Project API](https://docs.magichour.ai/api-reference/video-projects/get-video-details) to fetch status and downloads.
@@ -312,9 +312,9 @@ AI Video Upscaler
 - `name` (string, optional) default=Video Upscaler - dateTime: Give your video a custom name for easy identification.
 - `start_seconds` (number, optional) default=0 range=[0,None]: Start time of your clip (seconds). Must be ≥ 0.
 - `end_seconds` (number, required) range=[0.1,None]: End time of your clip (seconds). Must be greater than start_seconds.
-- `resolution` (string, required) enum=['720p', '1080p', '2k', '4k']: Output resolution. `720p` and `1080p` set the output's short side, `2k` and `4k` its long side; the aspect ratio is kept. Requires a paid plan.
+- `resolution` (string, required) enum=['720p', '1080p', '2k', '4k']: Requires a paid account. `720p` and `1080p` set the shorter side of the output. `2k` and `4k` set the longer side. The aspect ratio stays the same.
 - `assets` (object, required): Source video for the upscale job.
-  - `video_file_path` (string, required): Video to upscale. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
+  - `video_file_path` (string, required): Video to upscale. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
 
 **Response 200:**
 - `id` (string, required): Unique ID of the video. Use it with the [Get video Project API](https://docs.magichour.ai/api-reference/video-projects/get-video-details) to fetch status and downloads.
@@ -343,9 +343,9 @@ Animation
   - `transition_speed` (integer, required) range=[1,10]: Change determines how quickly the video's content changes across frames. * Higher = more rapid transitions. * Lower = more stable visual experience.
 - `assets` (object, required): Provide the assets for animation.
   - `audio_source` (string, required) enum=['none', 'file', 'youtube']: Optionally add an audio source if you'd like to incorporate audio into your video
-  - `audio_file_path` (string, optional): The path of the input audio. This field is required if `audio_source` is `file`. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the...
+  - `audio_file_path` (string, optional): The path of the input audio. This field is required if `audio_source` is `file`. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
   - `youtube_url` (string, optional): Using a youtube video as the input source. This field is required if `audio_source` is `youtube`
-  - `image_file_path` (string, optional): An initial image to use a the first frame of the video. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
+  - `image_file_path` (string, optional): An initial image to use a the first frame of the video. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
 
 **Response 200:**
 - `id` (string, required): Unique ID of the video. Use it with the [Get video Project API](https://docs.magichour.ai/api-reference/video-projects/get-video-details) to fetch status and downloads.
@@ -365,8 +365,8 @@ Audio-to-Video
 - `end_seconds` (number, required) range=[0.1,None]: End time of your clip (seconds). Must be greater than start_seconds.
 - `resolution` (string, optional) enum=['480p', '720p', '1080p']: Output video resolution. Defaults to `720p` on paid tiers and `480p` on free tiers.
 - `assets` (object, required): Provide the audio file and an optional reference image.
-  - `audio_file_path` (string, required): The path of the audio file. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
-  - `image_file_path` (string, optional): Reference image for the initial frame of the video. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
+  - `audio_file_path` (string, required): The path of the audio file. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
+  - `image_file_path` (string, optional): Reference image for the initial frame of the video. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
 - `style` (object, optional): Attributes used to dictate the style of the output
   - `prompt` (string, optional): Prompt to guide the visual style of the video.
 
@@ -387,7 +387,7 @@ Auto Subtitle Generator
 - `start_seconds` (number, required) range=[0,None]: Start time of your clip (seconds). Must be ≥ 0.
 - `end_seconds` (number, required) range=[0.1,None]: End time of your clip (seconds). Must be greater than start_seconds.
 - `assets` (object, required): Provide the assets for auto subtitle generator
-  - `video_file_path` (string, required): This is the video used to add subtitles. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
+  - `video_file_path` (string, required): This is the video used to add subtitles. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
 - `style` (object, required): Style of the subtitle. At least one of `.style.template` or `.style.custom_config` must be provided. * If only `.style.template` is provided, default values for the template will be used. * If both are provided, the...
   - `template` (string, optional) enum=['karaoke', 'cinematic', 'minimalist', 'highlight']: Preset subtitle templates. Please visit https://magichour.ai/create/auto-subtitle-generator to see the style of the existing templates.
   - `custom_config` (object, optional): Custom subtitle configuration.
@@ -420,8 +420,8 @@ Character Replace
 - `model` (string, optional) enum=['wan-animate', 'kling-3.0', 'kling-4.0', 'minimax-h3'] default=wan-animate: Model to use. Defaults to `wan-animate`.
 - `resolution` (string, optional) enum=['480p', '720p', '1080p']: Output video resolution. Must be supported by `model`. Defaults to the lowest resolution available on your plan for that model.
 - `assets` (object, required): Source video and reference character image for the job.
-  - `video_file_path` (string, required): Source video containing the subject to replace or animate. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
-  - `image_file_path` (string, required): Reference character image used as the replacement or animation target. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the...
+  - `video_file_path` (string, required): Source video containing the subject to replace or animate. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
+  - `image_file_path` (string, required): Reference character image used as the replacement or animation target. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
 - `style` (object, optional): Optional style controls for replace vs animate mode and subject selection.
   - `mode` (string, optional) enum=['replace', 'animate']: Processing mode. `replace` swaps the detected subject with your reference character. `animate` transfers motion from the video onto your character image.
   - `prompt` (string, optional): Optional direction. Supported by kling-3.0, kling-4.0, minimax-h3. Maximum length in characters: `kling-3.0` 2,090 in replace mode and 2,500 in animate mode; `kling-4.0` 10,000; `minimax-h3` 2,000. Longer prompts are...
@@ -446,7 +446,7 @@ Estimate video credits
 - `end_seconds` (query, required): The `end_seconds` of the create request. Used by every tool.
 - `start_seconds` (query, optional): The `start_seconds` of the create request, for tools whose create request has it. Defaults to 0.
 - `model` (query, optional): The `model` of the create request. Used by `image-to-video`, `text-to-video`, `ai-ugc-ad`, `ai-video-editor`, `character-replace`. `image-to-video` and `text-to-video` default to `default`, the model the create request picks for your plan, resolution and duration. For `ai-video-editor`, omit the...
-- `resolution` (query, optional): The `resolution` of the create request. Used by `image-to-video`, `text-to-video`, `ai-ugc-ad`, `ai-video-editor`, `character-replace`, `audio-to-video`, `ai-video-translator`, `ai-video-upscaler`. `image-to-video`, `text-to-video` and `ai-video-editor` default to the resolution the create request...
+- `resolution` (query, optional): The `resolution` of the create request. Used by `image-to-video`, `text-to-video`, `ai-ugc-ad`, `ai-video-editor`, `character-replace`, `audio-to-video`, `ai-video-translator`, `ai-video-upscaler`, `face-swap`. `image-to-video`, `text-to-video` and `ai-video-editor` default to the resolution the...
 - `audio` (query, optional): The `audio` of the create request. Used by `image-to-video`, `text-to-video`. Defaults to `false`.
 - `has_video_reference` (query, optional): Whether any of the create request's `references` is a video. Used by `text-to-video`. Defaults to `false`.
 
@@ -463,6 +463,7 @@ Face Swap Video
 
 **Request Body:**
 - `name` (string, optional) default=Face Swap - dateTime: Give your video a custom name for easy identification.
+- `resolution` (string, optional) enum=['480p', '720p', '1080p', '4k'] default=480p: Defaults to 480p. 720p and higher require a paid account. Each started second is billed at the selected resolution. The source video limits output resolution.
 - `start_seconds` (number, required) range=[0,None]: Start time of your clip (seconds). Must be ≥ 0.
 - `end_seconds` (number, required) range=[0.1,None]: End time of your clip (seconds). Must be greater than start_seconds.
 - `style` (object, optional): Style of the face swap video.
@@ -473,9 +474,9 @@ Face Swap Video
   - `face_mappings` (array, optional): This is the array of face mappings used for multiple face swap. The value is required if `face_swap_mode` is `individual-faces`.
     items:
       - `original_face` (string, required): Use the exact face `path` returned by [Get face detection details](https://docs.magichour.ai/api-reference/files/get-face-detection-details) for the target image or video.
-      - `new_face` (string, required): The face image that will be used to replace the face in the `original_face`. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of...
+      - `new_face` (string, required): The face image that will be used to replace the face in the `original_face`. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
   - `video_source` (string, required) enum=['file', 'youtube']: Choose your video source.
-  - `video_file_path` (string, optional): Your video file. Required if `video_source` is `file`. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
+  - `video_file_path` (string, optional): Your video file. Required if `video_source` is `file`. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
   - `youtube_url` (string, optional): YouTube URL (required if `video_source` is `youtube`).
 
 **Response 200:**
@@ -492,14 +493,14 @@ Image-to-Video
 
 **Request Body:**
 - `name` (string, optional) default=Image to Video - dateTime: Give your video a custom name for easy identification.
-- `end_seconds` (number, required) range=[1,60]: The total duration of the output video in seconds. Supported durations depend on the chosen model:
+- `end_seconds` (number, required) range=[1,60]: Output duration in seconds. On Free, choose up to 10 seconds unless you've bought a qualifying credit pack or completed an Auto Reload. The selected model must also support the duration.
 - `model` (string, optional) enum=[27 values, e.g. ['default', 'minimax-h3', 'kling-4.5-preview', 'kling-4.0', 'kling-3.0', 'ltx-2.5'], ...] default=default: The AI model to use for video generation.
-- `resolution` (string, optional) enum=['360p', '480p', '720p', '1080p', '4k']: Controls the output video resolution. With no resolution or legacy quality override, Free requests use `480p` when `model` is omitted or set to `default`. Other requests default to `720p`. When you choose a specific...
+- `resolution` (string, optional) enum=['360p', '480p', '720p', '1080p', '4k']: If you omit the resolution and legacy quality settings, the API uses `720p` for models that support it and the lowest supported resolution for other models. On Free before a qualifying credit pack purchase or successful...
 - `audio` (boolean, optional): Whether to include audio in the video. Defaults to `false` if not specified.
 - `style` (object, optional): Attributed used to dictate the style of the output
   - `prompt` (string, optional): The prompt used for the video. Maximum length depends on the model that runs, in characters:
 - `assets` (object, required): Provide the assets for image-to-video.
-  - `image_file_path` (string, required): The path of the image file. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
+  - `image_file_path` (string, required): The path of the image file. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
   - `end_image_file_path` (string, optional): The image to use as the last frame of the video.
 
 **Response 200:**
@@ -516,16 +517,17 @@ Lip Sync
 
 **Request Body:**
 - `name` (string, optional) default=Lip Sync - dateTime: Give your video a custom name for easy identification.
+- `resolution` (string, optional) enum=['480p', '720p', '1080p', '4k'] default=480p: Defaults to 480p. 720p and higher require a paid account. Each started second is billed at the selected resolution. The source video limits output resolution.
 - `start_seconds` (number, required) range=[0,None]: Start time of your clip (seconds). Must be ≥ 0.
 - `end_seconds` (number, required) range=[0.1,None]: End time of your clip (seconds). Must be greater than start_seconds.
-- `max_fps_limit` (number, optional) range=[1,None]: Defines the maximum FPS (frames per second) for the output video. If the input video's FPS is lower than this limit, the output video will retain the input FPS. This is useful for reducing unnecessary frame usage in...
+- `max_fps_limit` (number, optional) range=[1,None]: Caps the output frame rate. This does not change the price.
 - `assets` (object, required): Provide the assets for lip-sync. For video, The `video_source` field determines whether `video_file_path` or `youtube_url` field is used
-  - `audio_file_path` (string, required): The path of the audio file. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
+  - `audio_file_path` (string, required): The path of the audio file. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
   - `video_source` (string, required) enum=['file', 'youtube']: Choose your video source.
-  - `video_file_path` (string, optional): Your video file. Required if `video_source` is `file`. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
+  - `video_file_path` (string, optional): Your video file. Required if `video_source` is `file`. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
   - `youtube_url` (string, optional): YouTube URL (required if `video_source` is `youtube`).
 - `style` (object, optional): Attributes used to dictate the style of the output
-  - `generation_mode` (string, optional) enum=['lite', 'standard', 'pro'] default=lite: A specific version of our lip sync system, optimized for different needs. * `lite` - Fast lip sync - best for simple videos. Costs 1 credit per frame of video. * `standard` - Natural, accurate lip sync - best for most...
+  - `generation_mode` (string, optional) enum=['lite', 'standard', 'pro'] default=lite: Choose a lip sync mode. Pricing is per started second at the selected resolution. * `lite` - Fast lip sync - best for simple videos. * `standard` - Natural, accurate lip sync - best for most creators. Requires visible...
 
 **Response 200:**
 - `id` (string, required): Unique ID of the video. Use it with the [Get video Project API](https://docs.magichour.ai/api-reference/video-projects/get-video-details) to fetch status and downloads.
@@ -541,9 +543,9 @@ Text-to-Video
 
 **Request Body:**
 - `name` (string, optional) default=Text to Video - dateTime: Give your video a custom name for easy identification.
-- `end_seconds` (number, required) range=[1,60]: The total duration of the output video in seconds. Supported durations depend on the chosen model:
+- `end_seconds` (number, required) range=[1,60]: Output duration in seconds. On Free, choose up to 10 seconds unless you've bought a qualifying credit pack or completed an Auto Reload. The selected model must also support the duration.
 - `aspect_ratio` (string, optional) enum=['16:9', '9:16', '1:1']: Determines the aspect ratio of the output video.
-- `resolution` (string, optional) enum=['360p', '480p', '720p', '1080p', '4k']: Controls the output video resolution. With no resolution or legacy quality override, Free requests use `480p` when `model` is omitted or set to `default`. Other requests default to `720p`. When you choose a specific...
+- `resolution` (string, optional) enum=['360p', '480p', '720p', '1080p', '4k']: If you omit the resolution and legacy quality settings, the API uses `720p` for models that support it and the lowest supported resolution for other models. On Free before a qualifying credit pack purchase or successful...
 - `model` (string, optional) enum=[27 values, e.g. ['default', 'minimax-h3', 'kling-4.5-preview', 'kling-4.0', 'kling-3.0', 'ltx-2.5'], ...] default=default: The AI model to use for video generation.
 - `audio` (boolean, optional): Whether to include audio in the video. Defaults to `false` if not specified.
 - `style` (object, required):
@@ -551,7 +553,7 @@ Text-to-Video
 - `references` (array, optional): Name references without @ and refer to them as @name in style.prompt. Names must be unique, ignoring case. Maximum 50 references total. Omit for no references.
   items:
     - `name` (string, required):
-    - `file_path` (string, required): This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
+    - `file_path` (string, required): Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
 
 **Response 200:**
 - `id` (string, required): Unique ID of the video. Use it with the [Get video Project API](https://docs.magichour.ai/api-reference/video-projects/get-video-details) to fetch status and downloads.
@@ -657,7 +659,7 @@ Video-to-Video
   - `model` (string, optional) enum=[9 values, e.g. ['Dreamshaper', 'Absolute Reality', 'Flat 2D Anime', 'Soft Anime', 'Kaywaii', 'Western Anime'], ...] default=default: * `Dreamshaper` - a good all-around model that works for both animations as well as realism. * `Absolute Reality` - better at realism, but you'll often get similar results with Dreamshaper as well. * `Flat 2D Anime` -...
 - `assets` (object, required): Provide the assets for video-to-video. For video, The `video_source` field determines whether `video_file_path` or `youtube_url` field is used
   - `video_source` (string, required) enum=['file', 'youtube']: Choose your video source.
-  - `video_file_path` (string, optional): Your video file. Required if `video_source` is `file`. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
+  - `video_file_path` (string, optional): Your video file. Required if `video_source` is `file`. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
   - `youtube_url` (string, optional): YouTube URL (required if `video_source` is `youtube`).
   - `initial_image_path` (string, optional): Required for v3: an uploaded reference image path, or a completed image output owned by you. The caller supplies this image; the API does not generate it.
 
@@ -679,8 +681,8 @@ AI Clothes Changer
 **Request Body:**
 - `name` (string, optional) default=Clothes Changer - dateTime: Give your image a custom name for easy identification.
 - `assets` (object, required): Provide the assets for clothes changer
-  - `person_file_path` (string, required): The image with the person. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
-  - `garment_file_path` (string, required): The image of the outfit. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
+  - `person_file_path` (string, required): The image with the person. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
+  - `garment_file_path` (string, required): The image of the outfit. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
   - `garment_type` (string, optional) enum=['entire_outfit', 'upper_body', 'lower_body', 'dresses']: Type of clothing item to swap. If not provided, swaps the entire outfit. * `upper_body` - for shirts/jackets * `lower_body` - for pants/skirts * `dresses` - for entire outfit (deprecated, use `entire_outfit` instead) *...
 
 **Response 200:**
@@ -698,7 +700,7 @@ AI Face Editor
 **Request Body:**
 - `name` (string, optional) default=Face Editor - dateTime: Give your image a custom name for easy identification.
 - `assets` (object, required): Provide the assets for face editor
-  - `image_file_path` (string, required): This is the image whose face will be edited. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
+  - `image_file_path` (string, required): This is the image whose face will be edited. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
 - `style` (object, required): Face editing parameters
   - `enhance_face` (boolean, optional) default=False: Enhance face features
   - `eyebrow_direction` (number, optional) default=0 range=[-100,100]: Eyebrow direction (-100 to 100), in increments of 5
@@ -751,7 +753,7 @@ AI Headshot Generator
 - `style` (object, optional):
   - `prompt` (string, optional): Prompt used to guide the style of your headshot. We recommend omitting the prompt unless you want to customize your headshot. You can visit [AI headshot generator](https://magichour.ai/create/ai-headshot-generator) to...
 - `assets` (object, required): Provide the assets for headshot photo
-  - `image_file_path` (string, required): The image used to generate the headshot. This image must contain one detectable face. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the...
+  - `image_file_path` (string, required): The image used to generate the headshot. This image must contain one detectable face. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
 
 **Response 200:**
 - `id` (string, required): Unique ID of the image. Use it with the [Get image Project API](https://docs.magichour.ai/api-reference/image-projects/get-image-details) to fetch status and downloads.
@@ -813,12 +815,12 @@ AI Image Upscaler
 
 **Request Body:**
 - `name` (string, optional) default=Image Upscaler - dateTime: Give your image a custom name for easy identification.
-- `scale_factor` (number, required): How much to scale the image. Must be either 2 or 4. Note: 4x upscale is only available on Creator, Pro, or Business tier.
+- `scale_factor` (number, required): Set the scale factor to 2 or 4. On Free, use 2 unless you've bought a qualifying credit pack or completed an Auto Reload. Either purchase unlocks 4x upscaling. Creator, Pro, and Business support both scale factors.
 - `style` (object, optional) default={}: Style settings for the upscale. Use `mode` (`"preserve"`, `"balanced"`, or `"creative"`). Defaults to `"balanced"`.
   - `mode` (string, optional) enum=['pro', 'preserve', 'balanced', 'creative']: The upscaling mode. `"preserve"` uses the fast pro pipeline (1× credit multiplier). `"balanced"` and `"creative"` use the creative pipeline (2× credit multiplier). `"pro"` is deprecated and maps to `"preserve"`....
   - `prompt` (string, optional): A prompt to guide the final image. Only used when mode is `creative`.
 - `assets` (object, required): Provide the assets for upscaling
-  - `image_file_path` (string, required): The image to upscale. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
+  - `image_file_path` (string, required): The image to upscale, up to 4096 pixels on each side. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
 
 **Response 200:**
 - `id` (string, required): Unique ID of the image. Use it with the [Get image Project API](https://docs.magichour.ai/api-reference/image-projects/get-image-details) to fetch status and downloads.
@@ -873,8 +875,8 @@ Body Swap
 - `name` (string, optional) default=Body Swap - dateTime: Give your image a custom name for easy identification.
 - `resolution` (string, required) enum=['640px', '1k', '2k', '4k']: Output resolution. On Free, use 640px. Resolution determines the credits charged.
 - `assets` (object, required): Person image and scene image for body swap
-  - `person_file_path` (string, required): Image of the person to place into the scene. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
-  - `scene_file_path` (string, required): Original scene image (background). This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
+  - `person_file_path` (string, required): Image of the person to place into the scene. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
+  - `scene_file_path` (string, required): Original scene image (background). Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
 
 **Response 200:**
 - `id` (string, required): Unique ID of the image. Use it with the [Get image Project API](https://docs.magichour.ai/api-reference/image-projects/get-image-details) to fetch status and downloads.
@@ -888,7 +890,7 @@ Estimate image credits
 **Path Parameters:**
 - `tool` (query, required): The create endpoint to price, named by its path. For example `ai-image-editor` for `POST /v1/ai-image-editor`.
 - `model` (query, optional): The `model` of the create request. Used by `ai-image-generator`, `ai-image-editor`. Omit it or pass `default` to price the model the create request uses for your plan.
-- `resolution` (query, optional): The `resolution` of the create request. Used by `ai-image-generator`, `ai-image-editor`, `body-swap`. One of `640px`, `1k`, `2k`, `4k`. `ai-image-generator` and `ai-image-editor` default to the resolution the create request uses for your model and plan.
+- `resolution` (query, optional): The `resolution` of the create request. Used by `ai-image-generator`, `ai-image-editor`, `body-swap`, `head-swap`, `face-swap-photo`. One of `640px`, `1k`, `2k`, `4k`. `ai-image-generator` and `ai-image-editor` default to the resolution the create request uses for your model and plan.
 - `image_count` (query, optional): The `image_count` of the create request. Used by `ai-image-generator`, `ai-image-editor`. Defaults to 1.
 - `scale_factor` (query, optional): The `scale_factor` of the create request. Used by `ai-image-upscaler`. One of `2`, `4`.
 - `mode` (query, optional): The `style.mode` of the create request. Used by `ai-image-upscaler`. One of `preserve`, `balanced`, `creative`. Defaults to `balanced`.
@@ -906,14 +908,15 @@ Face Swap Photo
 
 **Request Body:**
 - `name` (string, optional) default=Face Swap - dateTime: Give your image a custom name for easy identification.
+- `resolution` (string, optional) enum=['640px', '1k', '2k', '4k']: 1k and higher require a paid account. Omit this field to keep the default resolution limit and flat rate.
 - `assets` (object, required): Provide the assets for face swap photo
   - `face_swap_mode` (string, optional) enum=['all-faces', 'individual-faces'] default=all-faces: Choose how to swap faces: - **all-faces** (recommended) — swap all detected faces using one replacement image - **individual-faces** — specify exact mappings using `face_mappings`
   - `source_file_path` (string, optional): This is the image from which the face is extracted. The value is required if `face_swap_mode` is `all-faces`.
   - `face_mappings` (array, optional): This is the array of face mappings used for multiple face swap. The value is required if `face_swap_mode` is `individual-faces`.
     items:
       - `original_face` (string, required): Use the exact face `path` returned by [Get face detection details](https://docs.magichour.ai/api-reference/files/get-face-detection-details) for the target image or video.
-      - `new_face` (string, required): The face image that will be used to replace the face in the `original_face`. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of...
-  - `target_file_path` (string, required): This is the image where the face from the source image will be placed. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the...
+      - `new_face` (string, required): The face image that will be used to replace the face in the `original_face`. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
+  - `target_file_path` (string, required): This is the image where the face from the source image will be placed. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
 
 **Response 200:**
 - `id` (string, required): Unique ID of the image. Use it with the [Get image Project API](https://docs.magichour.ai/api-reference/image-projects/get-image-details) to fetch status and downloads.
@@ -929,10 +932,10 @@ Head Swap
 
 **Request Body:**
 - `name` (string, optional) default=Head Swap - dateTime: Give your image a custom name for easy identification.
-- `max_resolution` (integer, optional): Constrains the larger dimension (height or width) of the output. Omit to use the maximum allowed for your plan (capped at 2048px). Values above your plan maximum are clamped down to your plan's maximum.
+- `resolution` (string, optional) enum=['640px', '1k', '2k']: 1k and 2k require a paid account. This setting overrides `max_resolution`.
 - `assets` (object, required): Provide the body and head images for head swap
-  - `body_file_path` (string, required): Image that receives the swapped head. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
-  - `head_file_path` (string, required): Image of the head to place on the body. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
+  - `body_file_path` (string, required): Image that receives the swapped head. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
+  - `head_file_path` (string, required): Image of the head to place on the body. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
 
 **Response 200:**
 - `id` (string, required): Unique ID of the image. Use it with the [Get image Project API](https://docs.magichour.ai/api-reference/image-projects/get-image-details) to fetch status and downloads.
@@ -949,7 +952,7 @@ Image Background Remover
 **Request Body:**
 - `name` (string, optional) default=Background Remover - dateTime: Give your image a custom name for easy identification.
 - `assets` (object, required): Provide the assets for background removal
-  - `image_file_path` (string, required): The image to remove the background. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
+  - `image_file_path` (string, required): The image to remove the background. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
   - `background_image_file_path` (string, optional): The image used as the new background for the image_file_path. This image will be resized to match the image in image_file_path. Please make sure the resolution between the images are similar.
 
 **Response 200:**
@@ -1000,7 +1003,7 @@ Photo Colorizer
 **Request Body:**
 - `name` (string, optional) default=Photo Colorizer - dateTime: Give your image a custom name for easy identification.
 - `assets` (object, required): Provide the assets for photo colorization
-  - `image_file_path` (string, required): The image used to generate the colorized image. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
+  - `image_file_path` (string, required): The image used to generate the colorized image. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
 
 **Response 200:**
 - `id` (string, required): Unique ID of the image. Use it with the [Get image Project API](https://docs.magichour.ai/api-reference/image-projects/get-image-details) to fetch status and downloads.
@@ -1040,7 +1043,7 @@ AI Voice Cloner
 **Request Body:**
 - `name` (string, optional) default=Voice Cloner - dateTime: Optional project name for identifying this output. Omit to use the API's default project name.
 - `assets` (object, required): Provide the assets for voice cloning.
-  - `audio_file_path` (string, required): The audio used to clone the voice. This value is either - a direct URL to the file. The URL path must end in a supported file extension. - `file_path` field from the response of the [upload urls...
+  - `audio_file_path` (string, required): The audio used to clone the voice. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
 - `style` (object, required): Text to speak in the supplied voice, with language and speech-speed options.
   - `language` (string, optional) enum=[82 values, e.g. ['auto', 'chinese', 'english', 'japanese', 'korean', 'german'], ...] default=auto: Spoken language. Use a canonical lowercase language name, or auto to detect the language from the text. Defaults to auto.
   - `speed` (number, optional) default=1 range=[0.75,1.3]: Speech speed multiplier, from 0.75 to 1.30 inclusive. Defaults to 1 (normal speed).

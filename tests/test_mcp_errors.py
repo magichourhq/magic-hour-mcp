@@ -108,45 +108,112 @@ class MCPErrorTests(unittest.IsolatedAsyncioTestCase):
 
 
 class LocalAssetRecoveryTests(unittest.IsolatedAsyncioTestCase):
-    async def rejected_call(
-        self, tool, arguments, *, status=422, code="unprocessable_entity", message="Invalid asset path", extra=None,
-    ):
-        requests = []
+    async def asyncSetUp(self):
+        self.requests = []
 
         def upstream(request):
-            requests.append(json.loads(request.content))
-            return httpx.Response(status, json={"code": code, "message": message, **(extra or {})})
+            self.requests.append(json.loads(request.content))
+            return self.rejection
 
-        async with httpx.AsyncClient(
+        api = await self.enterAsyncContext(httpx.AsyncClient(
             base_url="https://api.example.test", transport=httpx.MockTransport(upstream),
-        ) as client:
-            with patch("mcp_magichour.openapi_server.build_api_client", return_value=client):
-                server = create_mcp()
-            with patch("mcp_magichour.oauth_compat.current_authorization_header", return_value="Bearer test-token"):
-                async with Client(server) as caller:
-                    result = await caller.call_tool(tool, arguments, raise_on_error=False)
+        ))
+        with patch("mcp_magichour.openapi_server.build_api_client", return_value=api):
+            server = create_mcp()
+        self.enterContext(patch("mcp_magichour.oauth_compat.current_authorization_header", return_value="Bearer test-token"))
+        self.caller = await self.enterAsyncContext(Client(server))
 
+    async def rejected_call(
+        self, tool, arguments, *, status=422, code="unprocessable_entity", message="Invalid asset path", extra=None, meta=None,
+    ):
+        self.requests.clear()
+        self.rejection = httpx.Response(status, json={"code": code, "message": message, **(extra or {})})
+        result = await self.caller.call_tool(tool, arguments, meta=meta, raise_on_error=False)
         self.assertEqual(result.is_error, code != "insufficient_credits")
-        self.assertEqual(requests, [arguments], "Rejected generation must not retry or change settings")
+        self.assertEqual(self.requests, [arguments], "Rejected generation must not retry or change settings")
+        self.assertEqual(len(result.content), 1)
         self.assertEqual(json.loads(result.content[0].text), result.structured_content)
         error = result.structured_content["error"]
-        self.assertEqual(error["message"], message)
+        if code != "insufficient_credits":
+            self.assertEqual(error["message"], message)
         self.assertEqual(error["code"], code)
         self.assertEqual(error["http_status"], status)
         self.error = error
         return error["next_action"]
 
-    async def test_credit_shortfall_is_reported_only_for_insufficient_credits(self):
-        arguments = {"assets": {"image_file_path": "api-assets/id/image.png"}, "end_seconds": 5}
-        extra = {"credit_shortfall": 150}
+    async def test_credit_recovery_by_host(self):
+        arguments = {
+            "assets": {"image_file_path": "api-assets/id/image.png"}, "end_seconds": 5,
+            "model": "ltx-2.5", "resolution": "480p",
+        }
+        billing = "Manage billing and Auto Reload at https://magichour.ai/developer?tab=analytics-billing"
+        message = f"Buy credits or upgrade your plan. {billing}"
+        facts = {"credit_shortfall": 150, "credits_available": 0, "credits_required": 150}
+        pending = {"type": "check_balance", "reason": "auto_reload_pending"}
+        cases = [
+            (pending, "wait"),
+            ({"type": "update_payment_method", "reason": "payment_failed"}, "payment failed"),
+            ({"type": "buy_credits", "reason": "spending_limit_reached"}, "spending limit"),
+            (None, None),
+            ({"type": "future", "reason": "future_reason"}, None),
+            ({"type": "buy_credits", "reason": "auto_reload_pending"}, None),
+            ({"type": [], "reason": "payment_failed"}, None),
+            ("check_balance", None),
+        ]
+        for host, headers, meta in (
+            ("standard", {}, None),
+            ("chatgpt", {}, {"openai/session": "test-session"}),
+            ("proxy", {"user-agent": "openai-mcp/1.0"}, None),
+        ):
+            with patch("mcp_magichour.chatgpt_media.get_http_headers", return_value=headers):
+                for action, explanation in cases:
+                    with self.subTest(host=host, action=action):
+                        extra = facts if action is None else {**facts, "next_action": action}
+                        guidance = await self.rejected_call(
+                            "create_video_from_image", arguments, status=402, code="insufficient_credits",
+                            message=message, extra=extra, meta=meta,
+                        )
+                        self.assertIsInstance(guidance, str)
+                        self.assertEqual({key: self.error[key] for key in facts}, facts)
+                        for word in ("balance", "eligibility", "explicit settings", "automatically"):
+                            self.assertIn(word, guidance)
+                        reason = action["reason"] if explanation else None
+                        self.assertEqual(self.error.get("auto_reload_reason"), reason)
+                        if explanation:
+                            self.assertIn(explanation, self.error["message"].lower())
+                            self.assertIn(explanation, guidance.lower())
+                        elif host == "standard":
+                            self.assertEqual(self.error["message"], message)
+                        if host != "standard" or reason == "auto_reload_pending":
+                            self.assertTrue(self.error["check_balance_only"])
+                            self.assertNotRegex(
+                                json.dumps(self.error).lower(),
+                                r"https?://|billing|checkout|upgrade|buy credits|add credits|purchase|payment method|turn auto reload back on",
+                            )
+                        elif reason == "payment_failed":
+                            self.assertIn(billing, self.error["message"])
+                            self.assertIn("update their payment method", guidance)
+                            self.assertIn("turn Auto Reload back on", guidance)
+                            self.assertNotRegex(json.dumps(self.error).lower(), r"checkout|buy credits|upgrade")
+                        else:
+                            self.assertIn("create_credit_checkout", guidance)
+                            self.assertNotIn("check_balance_only", self.error)
+                for code in ("subscription_required", "plan_upgrade_required"):
+                    with self.subTest(host=host, code=code):
+                        guidance = await self.rejected_call(
+                            "create_video_from_image", arguments, status=402, code=code, message="Plan limit",
+                            extra={**facts, "next_action": pending}, meta=meta,
+                        )
+                        self.assertEqual(set(self.error), {"code", "message", "http_status", "next_action"})
+                        self.assertEqual("View plans" in guidance, host == "standard")
+
+    async def test_invalid_credit_facts_are_not_forwarded(self):
+        facts = {"credit_shortfall": True, "credits_available": "Buy credits", "credits_required": 0}
         await self.rejected_call(
-            "create_video_from_image", arguments, status=402, code="insufficient_credits", extra=extra,
+            "create_video_from_image", {"assets": {"image_file_path": "api-assets/id/image.png"}, "end_seconds": 5},
+            status=402, code="insufficient_credits", extra=facts,
         )
-        self.assertEqual(self.error["credit_shortfall"], 150)
-        await self.rejected_call(
-            "create_video_from_image", arguments, status=402, code="plan_upgrade_required", extra=extra,
-        )
-        self.assertNotIn("credit_shortfall", self.error)
+        self.assertTrue(facts.keys().isdisjoint(self.error))
 
     async def test_local_image_and_video_rejections_name_attachment_upload_helpers(self):
         cases = [

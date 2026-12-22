@@ -225,7 +225,7 @@ API_TOOL_METADATA = {
         "settings. If the user has not specified an aspect ratio, choose it for where the video "
         "will be used, such as 9:16 for TikTok or Reels. To animate an existing starting image, "
         "use create_video_from_image. For a story with several scenes, or a film with a narrator or "
-        "music track, and no reference images, call plan_film first when it is listed and make each "
+        "music track, and no references but photos of its people or products, call plan_film first when it is listed and make each "
         "clip it lists: one long generation loses the story. Words spoken in the shot stay in the prompt. Starts a "
         "background job that costs credits; returns a project id for wait_for_video_project.",
     ),
@@ -333,15 +333,15 @@ API_TOOL_METADATA = {
         "Swap face in photo",
         "Swaps faces in a supplied photo using a source face image or selected face mappings. "
         "It changes the face only; to carry the hair and head shape too, use swap_head_in_photo. "
-        "Costs 10 credits; output size depends on subscription. Returns a project id for "
+        "Cost depends on resolution (from 10 credits); returns a project id for "
         "wait_for_image_project.",
     ),
     ("POST", "/v1/head-swap"): (
         "swap_head_in_photo",
         "Swap head in photo",
         "Swaps a head from a supplied image onto a supplied body image. It has no person choice: "
-        "on a photo of several people it picks one itself. Costs 10 credits; returns "
-        "a project id for wait_for_image_project.",
+        "on a photo of several people it picks one itself. Cost depends on resolution (from 10 "
+        "credits); returns a project id for wait_for_image_project.",
     ),
     ("POST", "/v1/image-background-remover"): (
         "remove_image_background",
@@ -432,10 +432,10 @@ GENERATION_PARAMETER_DESCRIPTIONS = {
         ("style",): "Text to speak in the supplied voice, with language and speech-speed options.",
     },
     "/v1/lip-sync": {
-        ("style", "generation_mode"): "Select the lip-sync mode. `lite` costs 1 credit per video frame. "
-        "`standard` costs 1 credit per video frame; `pro` costs 2. Both `standard` and `pro` require "
-        "visible mouth movement in the opening seconds of the input video. `pro` requires a Creator, "
-        "Pro or Business tier. For a still image, including a static image saved as video, use "
+        ("style", "generation_mode"): "Select the lip-sync mode. Each started second is billed at the "
+        "selected resolution; `pro` costs twice the `standard` rate. Both `standard` and `pro` require "
+        "visible mouth movement in the opening seconds of the input video. `pro` requires a paid "
+        "account. For a still image, including a static image saved as video, use "
         "`create_talking_photo` with the original image and audio.",
     },
     "/v1/face-swap": {
@@ -462,14 +462,28 @@ GENERATION_PARAMETER_DESCRIPTIONS = {
     },
 }
 
+VIDEO_QUOTE_TOOLS = {
+    "create_video_from_image": "image-to-video",
+    "create_video_from_text": "text-to-video",
+}
+SHORTER_VIDEO_GUIDANCE = (
+    "If credits fall short and estimate_video is available, price one shorter supported duration "
+    "only if it still meets the request. Keep the model, media and other settings. Offer the clip "
+    "with its cost only if eligible and within the balance. Get approval before changing duration."
+)
+
 # Observed from API 402 plan_upgrade_required errors; no published source. The API enforces the cap.
 _FREE_CAP_TAIL = (
     "enforced by the API and may change. When the user gave no duration, choose one within it. "
     "Keep an explicitly requested longer one, explain the Free limit and ask before changing it."
 )
+_FREE_VIDEO_CAP = (
+    "Free plans are currently limited to 10 seconds until a qualifying credit pack purchase or "
+    "successful Auto Reload, " + _FREE_CAP_TAIL
+)
 FREE_DURATION_GUIDANCE = {
-    "/v1/text-to-video": "Free plans are currently limited to 10 seconds, " + _FREE_CAP_TAIL,
-    "/v1/image-to-video": "Free plans are currently limited to 10 seconds, " + _FREE_CAP_TAIL,
+    "/v1/text-to-video": _FREE_VIDEO_CAP,
+    "/v1/image-to-video": _FREE_VIDEO_CAP,
     "/v1/audio-to-video": "Free plans are currently limited to 15 seconds of output, " + _FREE_CAP_TAIL,
     "/v1/ai-video-editor": "Free plans are currently limited to 10 seconds of clip "
     "(`end_seconds` minus `start_seconds`), " + _FREE_CAP_TAIL
@@ -719,6 +733,13 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
             "requirements and supplied inputs. Explain incompatible combinations instead of "
             "submitting them. Credit balance alone does not establish eligibility or affordability."
         )
+        quote_tool = VIDEO_QUOTE_TOOLS.get(metadata[0]) if metadata else None
+        if quote_tool:
+            guidance += (
+                " On Free with Auto Reload disabled, if estimate_video is listed, call it before submitting "
+                f"with tool='{quote_tool}' and the same pricing inputs. If estimated_credits exceeds "
+                f"get_account_info.credits, explain the gap and do not submit. {SHORTER_VIDEO_GUIDANCE}"
+            )
         if guidance not in operation.get("description", ""):
             operation["description"] = operation.get("description", "") + guidance
         if metadata and _operation_mentions_file_path(operation) and not attachment_fields(metadata[0]):
@@ -810,6 +831,7 @@ def customize_openapi_component(route: Any, component: Any) -> None:
     path = str(getattr(route, "path", ""))
     route_tags = set(getattr(route, "tags", []) or [])
     is_estimate = method == "POST" and path in GENERATION_ESTIMATE_PATHS
+    is_generation = bool(route_tags.intersection(PROJECT_TAG_TO_ASSET)) and method == "POST" and not is_estimate
 
     if isinstance(component, Tool):
         read_only = method == "GET" or is_estimate
@@ -820,7 +842,9 @@ def customize_openapi_component(route: Any, component: Any) -> None:
             idempotentHint=read_only or method == "DELETE",
             # Only project deletion removes data; generation creates new projects.
             destructiveHint=method == "DELETE",
-            openWorldHint=bool(re.search(r"_file_paths?\b|_urls?\b|direct URL|searchWeb\b", repr(component.parameters))),
+            # Generation hands inputs to Magic Hour and its model providers.
+            openWorldHint=is_generation
+            or bool(re.search(r"_file_paths?\b|_urls?\b|direct URL|searchWeb\b", repr(component.parameters))),
         )
         reopen_labels = {
             "/v1/video-projects/{id}": ("Opening your video project…", "Video project opened"),
@@ -832,7 +856,6 @@ def customize_openapi_component(route: Any, component: Any) -> None:
         elif method == "GET" and path in reopen_labels:
             _attach_result_card(component, *reopen_labels[path])
 
-    is_generation = bool(route_tags.intersection(PROJECT_TAG_TO_ASSET)) and method == "POST" and not is_estimate
     if isinstance(component, Tool) and is_generation:
         # Lets a refused create call show the Add credits card.
         component.meta = {**(component.meta or {}), "ui": {"resourceUri": MCP_APP_VIEW_URI}}
