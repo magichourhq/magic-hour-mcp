@@ -61,7 +61,13 @@ API_TOOL_METADATA = {
         "For clients outside ChatGPT that can PUT raw media bytes. Returns presigned "
         "upload_url and file_path pairs. PUT the bytes to upload_url, then pass file_path "
         "to the creation tool. In ChatGPT, use the creation tool's attachment field, "
-        "upload_chatgpt_image, or upload_chatgpt_media.",
+        "upload_chatgpt_image, or upload_chatgpt_media. "
+        "If your environment's network rules block the PUT, such as a proxy 403 or host_not_allowed, tell the user "
+        "nothing was uploaded or charged and give both ways to continue in this chat. "
+        "(1) Allow videos.magichour.ai, then retry here: in Claude Cowork, Settings > Capabilities > "
+        "Allowed websites > Manage > Add a website; in Claude Code on the web, edit the environment and set "
+        "Network access > Limited > Allowed domains. On a team plan an admin may need to do it. "
+        "(2) Send a direct public link to the file, ending in its extension; pass that link in the file path field.",
     ),
     ("GET", "/v1/face-detection/{id}"): (
         "get_face_detection_results",
