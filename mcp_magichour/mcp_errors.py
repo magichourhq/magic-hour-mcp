@@ -74,7 +74,10 @@ class APIErrorRecoveryMiddleware(Middleware):
                                 402,
                                 "Explain which part of the request requires a subscription if the API says. "
                                 "Offer [View plans](https://magichour.ai/pricing) and an option on the current plan "
-                                "if you can verify it. Name a plan only if verified to unlock the requested settings. "
+                                "if you can verify it. On Free, a qualifying credit pack also gives Creator-level access on "
+                                "supported tools without a subscription. When Creator covers the request, offer a one-time "
+                                "pack through create_credit_checkout too. "
+                                "Name a plan only if verified to unlock the requested settings. "
                                 "Preserve the request. Ask before changing explicit settings, and wait for the user "
                                 "to continue after any plan change. Recheck eligibility and credits before submitting.",
                             ),
