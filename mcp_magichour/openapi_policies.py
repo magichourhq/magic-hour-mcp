@@ -508,13 +508,18 @@ LIKENESS_GENERATION_PATHS = {
     "/v1/face-swap", "/v1/face-swap-photo", "/v1/head-swap", "/v1/body-swap",
     "/v1/lip-sync", "/v1/ai-talking-photo", "/v1/character-replace", "/v1/ai-clothes-changer",
 }
+VIDEO_SOUND_CHECK = (
+    "If sound is unstated and `model` is unset or `default`, first call estimate_video twice, `audio` true "
+    "and false. Send `audio` true only if both cost the same."
+)
 VIDEO_SOUND_GUIDANCE = (
-    "The video is silent unless this is true. If the user did not say, send true when sound adds no credits "
-    "on the model that will run: every model marked so below, and `default` on a Free account. In style.prompt, "
-    "name sounds people will clearly hear, such as footsteps, waves or soft piano; quiet ambience alone can "
-    "come out silent. When sound adds credits, as `default` usually does on a paid plan, leave it out unless "
-    "the user asked for it, and say the clip will be silent. Leave it out when the user wants silence. "
-    "For a plan_film clip, use exactly what the plan gives."
+    "The video is silent unless this is true. If the user did not say, send true only when sound adds no credits "
+    "on the model that will run. A named model marked so below qualifies. With `default` or no model, follow the "
+    "sound price check at the top of this tool; the account tier does not show the price. In style.prompt, name "
+    "sounds people will clearly hear, such as footsteps, waves or soft piano; quiet ambience alone can come out "
+    "silent. When sound adds credits or you cannot check, leave it out unless the user asked for it, and say the "
+    "clip will be silent. Leave it out when the user wants silence. For a plan_film clip, use exactly what the "
+    "plan gives."
 )
 ASPECT_RATIO_GUIDANCE = (
     "Keep an aspect ratio the user explicitly requests. Otherwise, choose by where the output "
@@ -657,6 +662,8 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
 
     audio = properties.get("audio")
     if method == "POST" and path in {"/v1/image-to-video", "/v1/text-to-video"} and isinstance(audio, dict):
+        if not operation.get("description", "").startswith(VIDEO_SOUND_CHECK):
+            operation["description"] = f"{VIDEO_SOUND_CHECK}\n\n{operation.get('description', '')}"
         description = audio.get("description", "")
         if not description.startswith(VIDEO_SOUND_GUIDANCE):
             audio["description"] = f"{VIDEO_SOUND_GUIDANCE}\n\n{description}" if description else VIDEO_SOUND_GUIDANCE
