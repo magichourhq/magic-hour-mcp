@@ -150,14 +150,14 @@ WORKFLOWS = {
     },
     "talking-photo": {
         "title": "Make a portrait speak",
-        "input": "A portrait and an audio file, with start_seconds and end_seconds selecting the spoken segment. Text alone is not a valid input.",
+        "input": "A portrait and an audio file, with start_seconds and end_seconds selecting the spoken segment. From text alone, make both first.",
         "product_url": f"{SITE}/products/ai-talking-photo",
         "api_docs_url": f"{DOCS}/api-reference/video-projects/ai-talking-photo",
         "creation_tool": "create_talking_photo",
         "steps": [
-            "Use a portrait and an existing approved recording. If the user has only text, obtain the audio first; this tool cannot turn text into speech.",
+            "Use a portrait and an existing approved recording. This tool cannot turn text into speech: from a script, make the audio with ai_voice_generator_create_audio, and a portrait with generate_image when the user gave no picture. For a talking head, presenter or lesson with several parts, call plan_film and set on_camera on the spoken beats.",
             "Reuse the supplied portrait and recording, preserving the person's likeness and audio performance. Colorize or edit the portrait only when requested; wait for any requested image edit before animating it.",
-            "Call create_talking_photo with the image and audio attachments or their existing Magic Hour paths. Include the full sentence in the selected segment, then wait_for_video_project.",
+            "Call create_talking_photo with the image and audio attachments or their existing Magic Hour paths. Include the full sentence in the selected segment (for a generated voice, end_seconds is wait_for_audio_project's duration_seconds), then wait_for_video_project.",
         ],
         "example_request": "Bring this old family portrait to life using my recording of the letter. Keep the face recognizable and include the full spoken passage.",
         "follow_up": "Use add_subtitles_to_video on the accepted clip when captions are requested; finish with wait_for_video_project.",
