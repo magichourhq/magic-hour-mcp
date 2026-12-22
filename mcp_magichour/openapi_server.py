@@ -691,28 +691,31 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "Only when the user asks for louder or quieter music: 2 is twice the level the tool sets under the voice, 0.5 half of it. "
             "When the music is the film's only sound, it can only be quieter."
         ))] = 1,
-        clips_talk: Annotated[bool, Field(description=(
-            "True when people speak in the clips and there is no narrator: the clips' sound stays as it is and the music goes "
-            "under it. Otherwise the clips' sound goes under the music and the narrator."
+        clips_talk: Annotated[list[Annotated[int, Field(ge=1)]] | bool, Field(description=(
+            "The numbers of the clips in which people speak, such as [1, 3]: their voices are set to one level with the narrator's, "
+            "the music goes under them, and they are lowered only while a narrator line plays. Every other clip's sound goes under the music and the narrator. "
+            "True if it is not known which: the clips then keep their own levels."
         ))] = False,
         texts: Annotated[list[FilmText], Field(max_length=20, description="Words on screen, each from a time in a clip.")] = [],
     ) -> dict[str, Any]:
-        if any(line.clip > len(ids) for line in [*narration, *texts]):
-            raise ToolError(f"A narration line or text names a clip after the last one; there are {len(ids)}.")
+        talking = clips_talk if isinstance(clips_talk, list) else []
+        if any(clip > len(ids) for clip in [*(line.clip for line in [*narration, *texts]), *talking]):
+            raise ToolError(f"A narration line, a text or clips_talk names a clip after the last one; there are {len(ids)}.")
         if music_id and music:
             raise ToolError("Give either music_id, for a Magic Hour audio project, or music, for a ChatGPT attachment.")
         under = music_id or await _attachment(music, "audio")   # the attachment's bytes stand in for a project's file
 
         def edit(sources: list[Path], out: Path) -> Path:
-            film, sounds = media_tools.join(sources[:len(ids)], out.with_name("joined.mp4")), sources[len(ids):]
+            clips, sounds = sources[:len(ids)], sources[len(ids):]
+            film = media_tools.join(clips, out.with_name("joined.mp4"), gains=media_tools.speech_gains(clips, talking, bool(under)) if talking else None)
             # from the clips as they came out: a clip a little shorter or longer than planned does not move the later lines and words off their pictures
-            lengths = [media_tools.probe(clip)["seconds"] for clip in sources[:len(ids)]] if sounds or texts else []
-            if sounds:   # one sound track for the film: each line at its time, the music and the clips' sound under them
+            lengths = [media_tools.probe(clip)["seconds"] for clip in clips] if sounds or texts else []
+            if sounds or clips_talk:   # one sound track for the film: each line at its time, the music and the clips' sound under them
                 total = media_tools.probe(film)["seconds"]
                 lines = [(file, sum(lengths[:line.clip - 1]) + line.at) for file, line in zip(sounds, narration)]
                 if any(at >= total for _, at in lines):
                     raise ValueError(f"A narration line starts after the film ends; the film is {total:.1f} s long.")
-                film = media_tools.film_sound(film, lines, sounds[-1] if under else None, out.with_name("sound.mp4"), music_volume, clips_talk)
+                film = media_tools.film_sound(film, lines, sounds[-1] if under else None, out.with_name("sound.mp4"), music_volume, bool(clips_talk))
             if texts:
                 drawn = []
                 for t in texts:
