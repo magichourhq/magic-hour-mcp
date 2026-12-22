@@ -508,24 +508,38 @@ def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: flo
 def add_text(video: Path, texts: list[dict], out: Path) -> Path:
     """Exact words drawn on a video. texts: [{text, place (TEXT_PLACES), size (TEXT_SIZES), start_seconds, end_seconds
     (None: to the end)}]. Keeps the sound."""
+    from PIL import Image
+
     info = probe(video)
     if not info["width"]:
         raise ValueError("This file has no picture.")
-    inputs, chain, spans = ["-i", str(video)], [], []
+    others, tracks = " ".join(t["text"] for t in texts), {}
     for i, t in enumerate(texts):
-        start, end = t["start_seconds"], t["end_seconds"] if t["end_seconds"] is not None else 1e9
+        start, end = round(t["start_seconds"], 2), round(t["end_seconds"], 2) if t["end_seconds"] is not None else 1e5
         if start >= end or (info["seconds"] and start >= info["seconds"]):
             raise ValueError(f"A text from {start} s is never on screen: it must start before it ends and before the {info['seconds']} s video ends.")
-        if any(place == t["place"] and start < b and a < end for place, a, b in spans):
+        track = tracks.setdefault(t["place"], [])
+        if any(start < b and a < end for a, b, _ in track):
             raise ValueError(f"Two texts are at the {t['place']} at the same time. Give them different places or times.")
-        spans.append((t["place"], start, end))
-        png = _text_png(t["text"], (info["width"], info["height"]), out.with_name(f"text{i}.png"), TEXT_PLACES[t["place"]], TEXT_SIZES[t["size"]],
-                        " ".join(other["text"] for other in texts))
-        # looped, with shortest=1: a single frame is dropped when the video starts a moment after 0 s. 1 fps: 20 texts took 43 s at 25
-        inputs += ["-loop", "1", "-framerate", "1", "-i", str(png)]
-        chain.append(f"[{f'v{i - 1}' if i else '0:v'}][{i + 1}:v]overlay=shortest=1:enable='gte(t,{start:.2f})*lt(t,{end:.2f})'[v{i}]")
-    chain.append(f"[v{len(texts) - 1}]scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p[v]")   # x264 needs even sides
-    _ffmpeg([*inputs, "-filter_complex", ";".join(chain), "-map", "[v]", "-map", "0:a:0?", *H264, "-c:a", "aac", str(out)])
+        track.append((start, end, _text_png(t["text"], (info["width"], info["height"]), out.with_name(f"text{i}.png"), TEXT_PLACES[t["place"]],
+                                            TEXT_SIZES[t["size"]], others)))
+    # one input for each place, its texts one after the other with a clear picture between: an input for each text took 2 GB for 20 at 1080p
+    Image.new("RGBA", (info["width"], info["height"]), (0, 0, 0, 0)).save(clear := out.with_name("clear.png"))
+    # not started again at a cut where the clips' colour tags differ: ffmpeg 9 then drops the pictures it has already read.
+    # The scale keeps a video that changes size part way, as a screen recording can, at its first size
+    inputs, chain = ["-reinit_filter", "0", "-i", str(video)], [f"[0:v]scale={info['width']}:{info['height']}[v]"]
+    for n, (place, track) in enumerate(tracks.items()):
+        shown, at = [], 0.0
+        for start, end, png in [*sorted(track), (1e5, 1e5 + 1, clear)]:   # to past the video's end, where shortest=1 stops
+            shown += [(clear, start - at)] if start > at else []
+            shown.append((png, end - start))
+            at = end
+        listed = out.with_name(f"{place}.txt")
+        listed.write_text("ffconcat version 1.0\n" + "".join(f"file {png.name}\noption framerate 100\nduration {seconds:.2f}\n" for png, seconds in shown))
+        inputs += ["-f", "concat", "-safe", "0", "-i", str(listed)]
+        chain.append(f"[{f'v{n - 1}' if n else 'v'}][{n + 1}:v]overlay=shortest=1[v{n}]")
+    chain.append(f"[v{len(tracks) - 1}]scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p[out]")   # x264 needs even sides
+    _ffmpeg([*inputs, "-filter_complex", ";".join(chain), "-map", "[out]", "-map", "0:a:0?", *H264, "-c:a", "aac", str(out)])
     return out
 
 
