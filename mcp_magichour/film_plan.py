@@ -22,8 +22,10 @@ FREE_CLIP_SECONDS = 10  # a Free account's longest video, pictured or not (FREE_
 MUSIC_TAIL_SECONDS = 2  # the interns' margin: a track a little short of what was asked still lasts the film; assembly cuts the rest
 TALK_MAX_SECONDS = 300  # the longest create_talking_photo in its default mode (realistic)
 # A talking photo moves only the face and head of what it is given: the framing and the mouth are set by this picture.
-PORTRAIT = ("A portrait of one character for a talking-head video: {looks}. {look}. Head and shoulders, centred, facing the camera "
-            "and looking into the lens, relaxed closed mouth, the face fully visible with nothing in front of it. No text, no captions.")
+# The quiet moment comes first: told "warm smile" in the looks, the image model drew a toothy grin that the mouth then held.
+PORTRAIT = ("A portrait of one character for a talking-head video, in a quiet moment just before they speak: calm face, mouth closed, lips together. "
+            "{looks}. {look}. Head and shoulders, centred, facing the camera and looking into the lens, the face fully visible with nothing in front of it. "
+            "Lips closed, no teeth showing. No text, no captions.")
 # The three checks below are the interns', each from a paid run that went wrong (their evidence is in the messages).
 ENTERS = re.compile(r"\b(enters?|entering|walks? (?:in|up|over|into)|arrives?|comes? (?:in|over|into)|joins?|appears?|steps? in(?:to)?|(?:walk|run|step)(?:s|ing)? (?:in|into)|runs? (?:in|up))\b", re.I)
 FRAMING = re.compile(r"\b(close|medium|wide|two[- ]shot|over[- ]the[- ]shoulder|from behind|aerial|overhead|top[- ]down)\b", re.I)

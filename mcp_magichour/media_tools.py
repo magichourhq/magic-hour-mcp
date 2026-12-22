@@ -180,7 +180,7 @@ def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int]
     with tempfile.TemporaryDirectory() as folder:   # the working files go even when a step fails
         parts = []
         for i, (file, info) in enumerate(zip(files, infos)):
-            part = Path(folder) / f"part{i}.mp4"
+            part = Path(folder) / f"part{i}.mov"
             silent = ["-i", str(file), "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-map", "0:v:0", "-map", "1:a:0", "-shortest"]
             # apad + -shortest: the sound ends with the picture, or the next clip would start late and the picture freeze
             sound = ["-i", str(file), "-af", "apad", "-shortest"] if audio and info["audio"] else silent
@@ -188,11 +188,12 @@ def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int]
             # -t: -shortest alone let the endless sound of a still 1080p card run 15 s past its 3 s picture
             length = ["-t", f"{info['seconds']:.3f}"] if info["seconds"] else []
             _ffmpeg([*sound, *length, "-vf", f"scale=iw*sar:ih,setsar=1,{graph},fps={infos[0]['fps'] or 24:.3f},format=yuv420p",
-                     *H264, "-c:a", "aac", "-ar", "48000", "-ac", "2", str(part)])
+                     *H264, "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", str(part)])
             parts.append(part)
         listing = Path(folder) / "parts.txt"
         listing.write_text("".join(f"file '{p}'\n" for p in parts))
-        _ffmpeg(["-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(out)])
+        # the sound is encoded once, here: copying each part's AAC added some 30 ms of delay at every cut, and lips fell behind
+        _ffmpeg(["-f", "concat", "-safe", "0", "-i", str(listing), "-c:v", "copy", "-af", "aresample=async=1:first_pts=0", "-c:a", "aac", str(out)])
     return out
 
 
