@@ -249,7 +249,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
     # every clip on it: one model keeps one look. A Free account that names a model must ask for 480p
     chosen = {"model": REFERENCE_MODEL, **({"resolution": "480p"} if story.free else {})} if tags or talkers else {}
     sound = bool(talkers) or any(beat.sounds for beat in story.beats)   # every clip or none: sound that cuts in and out between clips
-    heard = {"audio": True} if sound else {}
+    heard = {"audio": sound}
     if len(groups) > 10:   # what assemble_film joins
         problems.append(f"The story makes {len(groups)} clips; the most is 10. Use fewer beats, let more of them continue, or "
                         "put fewer actions in a scene: a clip holds three.")
