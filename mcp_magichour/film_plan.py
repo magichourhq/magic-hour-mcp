@@ -41,7 +41,9 @@ class FilmSubject(BaseModel, extra="forbid"):
         "A photo of it when its exact look matters (the user's face, their product, a logo): a file_path from "
         "upload_chatgpt_image or get_upload_urls, or the picture's URL. Every clip made from text that shows it takes the "
         "photo as a reference. In the interns' tests a product known only by its name came out wrong; its photo kept it "
-        "right in every shot. Not a picture made with an image model: it invents the product."))
+        "right in every shot. Never use generate_image for a real person or product: it invents the look. For a made-up "
+        "character in more than one clip, make one picture with generate_image and use its download URL, so every clip "
+        "shows the same character."))
 
 
 class FilmBeat(BaseModel, extra="forbid"):
@@ -193,6 +195,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
     if story.beats[0].continues:
         problems.append("Beat 1 cannot continue: nothing comes before it.")
     problems += [f"Beat {n + 1} has footage, so it cannot continue: the user's video is a clip of its own." for n, beat in enumerate(story.beats) if beat.footage and beat.continues]
+    drawn: dict[str, list[int]] = {}   # a subject with no picture -> the clips made from text that show it
     changes, groups, clips, warnings, shot = shot_changes(story.beats), split(story.beats, {s.name for s in story.subjects if s.picture}, free=story.free), [], [], set()
     pictures = {s.name: s.picture for s in story.subjects if s.picture}
     tags: dict[str, str] = {}   # a pictured subject's reference name, as the API takes it: a letter first, unique ignoring case
@@ -226,6 +229,9 @@ def plan(story: FilmStory) -> dict[str, Any]:
             guides = " and ".join(f"@{tags[name]}" for name in pictured)
             shown.append(f"Use {guides} as {'likeness guides' if len(pictured) > 1 else 'a likeness guide'}, not "
                          f"{'pasted photos' if len(pictured) > 1 else 'a pasted photo'}. Build the scene around {'them' if len(pictured) > 1 else 'it'}.")
+        for name in names if not carried and not beats[0].footage else []:
+            if name not in tags:
+                drawn.setdefault(name, []).append(n + 1)
         held = n + 1 < len(groups) and story.beats[groups[n + 1][0]].continues
         # The sentences are the interns' tested wording: without "first frame" a carried clip redrew the people.
         prompt = " ".join([
@@ -303,6 +309,12 @@ def plan(story: FilmStory) -> dict[str, Any]:
                     if (kept := {name for b in beats[beats.index(changed[0]):] for name in b.subjects} & set(pictured)) else
                     "The plan cuts at a new shot when both sides make clips of 4 s or more; here one would be shorter. Lengthen the beats, "
                     "or set continues to false on the beat with the new shot and say again where it is."))
+    for name, numbers in drawn.items():
+        if len(numbers) > 1:
+            warnings.append(   # in testing, a boy's face, glasses and shoes changed in each clip; with one picture they stayed
+                f"{name} is in clips {', '.join(map(str, numbers[:-1]))} and {numbers[-1]} with no picture, so each clip draws {name} again from the words "
+                f"and the look changes. If {name} is made up, run generate_image once for a full-body picture of {name} on a plain background, in the "
+                f"film's look, check it matches the words, set it as the subject's picture and plan again. If {name} is real, ask the user for a photo.")
     total, sound, starts = sum(clip["seconds"] for clip in clips), [], [sum(b.seconds for b in story.beats[:n]) for n in range(len(story.beats))]
     lines = [(n + 1, starts[n], beat.says) for n, beat in enumerate(story.beats) if beat.says]   # each line starts with its beat
     for (n, at, says), (_, until, _) in zip(lines, [*lines[1:], (0, total, "")]):
