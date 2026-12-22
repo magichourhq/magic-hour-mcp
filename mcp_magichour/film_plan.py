@@ -1,6 +1,8 @@
-"""A film made clip by clip: the plan a chat model follows. Read-only; no account access or media generation."""
+"""A film made clip by clip: the plan a chat model follows, with its price. Read-only; no media generation."""
 
+import asyncio
 import re
+from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
 from fastmcp import FastMCP
@@ -8,6 +10,8 @@ from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
 from .media_tools import HAN, HANGUL, KANA, TEXT_SIZES, check_text
+from .openapi_auth import current_authorization_header
+from .openapi_policies import VIDEO_QUOTE_TOOLS
 
 CLIP_MAX_SECONDS = 15   # one generation holds a look this long; a longer scene is cut and continued from its last frame
 CLIP_MAX_ACTIONS = 3    # more in one generation, and the model merges or drops actions (the interns' runs)
@@ -44,7 +48,9 @@ class FilmSubject(BaseModel, extra="forbid"):
         "A photo of it when its exact look matters (the user's face, their product, a logo): a file_path from "
         "upload_chatgpt_image or get_upload_urls, or the picture's URL. Every clip made from text that shows it takes the "
         "photo as a reference. In the interns' tests a product known only by its name came out wrong; its photo kept it "
-        "right in every shot. Not a picture made with an image model: it invents the product."))
+        "right in every shot. Never use generate_image for a real person or product: it invents the look. For a made-up "
+        "character in more than one clip, make one picture with generate_image and use its download URL, so every clip "
+        "shows the same character."))
 
 
 class FilmBeat(BaseModel, extra="forbid"):
@@ -76,9 +82,14 @@ class FilmBeat(BaseModel, extra="forbid"):
         "A narrator's line, if any. It starts when this beat starts and must end before the next line: the narrator says about "
         f"{VOICE_WORDS_PER_SECOND} words a second (10 words in 4 s), or 5 characters of Chinese, Japanese or Korean. Fill that time; a line that "
         "is short leaves silence."))
+    captions: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default=[], max_length=40, description=(
+        "Only when the user wants captions or subtitles: says, word for word, cut where a speaker would take a breath into phrases of "
+        "2 to 5 words (up to 28 letters, or 12 Chinese or Japanese characters). Assembly shows each while it is said. For subtitles "
+        "in another language, the translation of says, cut the same way. Every beat with says gets them. If people "
+        "also talk in the clips, give no beat captions, the narrator's neither, and run add_subtitles_to_video once on the whole finished film."))
     words: str | None = Field(None, max_length=200, description=(
         "Words on screen for this beat (a title, a price, a call to action), drawn over the film at assembly, spelled as given; "
-        "a video model misspells them."))
+        "a video model misspells them. Arabic, Persian or Urdu as typed, not reversed."))
     footage: str | None = Field(None, description=(
         "The user's own video, shown in this beat as it is instead of a generated clip: the id of a completed video project, "
         "or \"attached\" for a video the user attached in ChatGPT. The part from footage_start for seconds is used, so it must "
@@ -207,6 +218,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
     if story.beats[0].continues:
         problems.append("Beat 1 cannot continue: nothing comes before it.")
     problems += [f"Beat {n + 1} has footage, so it cannot continue: the user's video is a clip of its own." for n, beat in enumerate(story.beats) if beat.footage and beat.continues]
+    drawn: dict[str, list[int]] = {}   # a subject with no picture -> the clips made from text that show it
     changes, groups, clips, warnings, shot = shot_changes(story.beats), split(story.beats, {s.name for s in story.subjects if s.picture}, free=story.free), [], [], set()
     pictures = {s.name: s.picture for s in story.subjects if s.picture}
     tags: dict[str, str] = {}   # a pictured subject's reference name, as the API takes it: a letter first, unique ignoring case
@@ -240,6 +252,9 @@ def plan(story: FilmStory) -> dict[str, Any]:
             guides = " and ".join(f"@{tags[name]}" for name in pictured)
             shown.append(f"Use {guides} as {'likeness guides' if len(pictured) > 1 else 'a likeness guide'}, not "
                          f"{'pasted photos' if len(pictured) > 1 else 'a pasted photo'}. Build the scene around {'them' if len(pictured) > 1 else 'it'}.")
+        for name in names if not carried and not beats[0].footage else []:
+            if name not in tags:
+                drawn.setdefault(name, []).append(n + 1)
         held = n + 1 < len(groups) and story.beats[groups[n + 1][0]].continues
         # The sentences are the interns' tested wording: without "first frame" a carried clip redrew the people.
         prompt = " ".join([
@@ -317,6 +332,12 @@ def plan(story: FilmStory) -> dict[str, Any]:
                     if (kept := {name for b in beats[beats.index(changed[0]):] for name in b.subjects} & set(pictured)) else
                     "The plan cuts at a new shot when both sides make clips of 4 s or more; here one would be shorter. Lengthen the beats, "
                     "or set continues to false on the beat with the new shot and say again where it is."))
+    for name, numbers in drawn.items():
+        if len(numbers) > 1:
+            warnings.append(   # in testing, a boy's face, glasses and shoes changed in each clip; with one picture they stayed
+                f"{name} is in clips {', '.join(map(str, numbers[:-1]))} and {numbers[-1]} with no picture, so each clip draws {name} again from the words "
+                f"and the look changes. If {name} is made up, run generate_image once for a full-body picture of {name} on a plain background, in the "
+                f"film's look, check it matches the words, set it as the subject's picture and plan again. If {name} is real, ask the user for a photo.")
     total, sound, starts = sum(clip["seconds"] for clip in clips), [], [sum(b.seconds for b in story.beats[:n]) for n in range(len(story.beats))]
     lines = [(n + 1, starts[n], beat.says) for n, beat in enumerate(story.beats) if beat.says]   # each line starts with its beat
     for (n, at, says), (_, until, _) in zip(lines, [*lines[1:], (0, total, "")]):
@@ -326,10 +347,14 @@ def plan(story: FilmStory) -> dict[str, Any]:
                             f"{VOICE_WORDS_PER_SECOND} words a second, and {until - at} s before the next line or the end. Cut words or make the beats longer.")
     frame = {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080)}[story.aspect_ratio]
     for n, beat in enumerate(story.beats):   # what assemble_film would refuse, after every clip is made
-        try:
-            check_text(beat.words, frame, TEXT_SIZES["normal"]) if beat.words else None
-        except ValueError as error:
-            problems.append(f"Beat {n + 1}'s words: {error}")
+        for kind, drawn in (("words", [beat.words] if beat.words else []), ("captions", beat.captions)):
+            try:
+                for text in drawn:
+                    check_text(text, frame, TEXT_SIZES["normal"])
+            except ValueError as error:
+                problems.append(f"Beat {n + 1}'s {kind}: {error}")
+        if beat.captions and not beat.says:
+            problems.append(f"Beat {n + 1} has captions and no narrator's line in says. Text of its own goes in words.")
     where = {i: (c + 1, starts[i] - starts[group[0]]) for c, group in enumerate(groups) for i in group}   # beat -> its clip, seconds into it
     if problems:
         return {"ok": False, "problems": problems}
@@ -338,8 +363,10 @@ def plan(story: FilmStory) -> dict[str, Any]:
             "style": {"prompt": says, "voice_name": story.voice or "<the id of one voice from voices_list, the same for every line>"}}})
     last: dict[str, Any] = {"ids": [f"<id of clip {clip['clip']}>" for clip in clips]}
     if lines:
-        last["narration"] = [{"id": f"<id for the line of beat {n}>", "clip": where[n - 1][0], "at": where[n - 1][1]} for n, _, _ in lines]
-    if texts := [{"text": b.words, "clip": where[i][0], "at": where[i][1], "seconds": b.seconds} for i, b in enumerate(story.beats) if b.words]:
+        last["narration"] = [{"id": f"<id for the line of beat {n}>", "clip": where[n - 1][0], "at": where[n - 1][1],
+                              **({"captions": story.beats[n - 1].captions} if story.beats[n - 1].captions else {})} for n, _, _ in lines]
+    if texts := [{"text": b.words, "clip": where[i][0], "at": where[i][1], "seconds": b.seconds, **({"place": "top"} if any(beat.captions for beat in story.beats) else {})}   # captions are at the bottom
+                 for i, b in enumerate(story.beats) if b.words]:
         last["texts"] = texts
     if story.own_music:
         last["music"] = "<the music the user attached>"
@@ -368,7 +395,55 @@ def plan(story: FilmStory) -> dict[str, Any]:
     }
 
 
-def register_film_plan(mcp: FastMCP) -> None:
+def quote(step: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
+    """The API's estimate for a step: its path and fields. None: the step costs nothing."""
+    tool, given = step["tool"], step["arguments"]
+    if tool in VIDEO_QUOTE_TOOLS:
+        return "/v1/estimate/video", {"tool": VIDEO_QUOTE_TOOLS[tool], **{
+            name: given[name] for name in ("end_seconds", "model", "resolution", "audio") if name in given}}
+    if tool == "ai_voice_generator_create_audio":
+        return "/v1/estimate/audio", {"tool": "ai-voice-generator", "character_count": len(given["style"]["prompt"])}
+    if tool == "generate_music":
+        return "/v1/estimate/audio", {"tool": "ai-music-generator", "duration": given["duration"]}
+    return None
+
+
+async def price(film: dict[str, Any], api: Callable[[], Any]) -> None:
+    """Adds the film's price and the account's balance to its plan, and what to do when the balance is short. The plan
+    stays without a price when any part of it cannot be read: a total with a clip missing would mislead."""
+    quotes = [(part, found) for part, steps in [*((clip, clip["steps"]) for clip in film["clips"]), *((sound, [sound]) for sound in film["sound"])]
+              for step in steps if (found := quote(step))]
+    if not quotes:   # only the user's own footage
+        return
+    async with api() as client:
+        async def read(path: str, fields: dict[str, Any] | None = None) -> dict[str, Any]:
+            response = await client.get(path, params=fields, headers={"Authorization": current_authorization_header()}, timeout=10)
+            response.raise_for_status()
+            return response.json()
+        account, *prices = await asyncio.gather(read("/v1/account"), *(read(*found) for _, found in quotes), return_exceptions=True)
+    if any(isinstance(answer, BaseException) for answer in (account, *prices)):
+        return
+    for (part, _), estimate in zip(quotes, prices):
+        part["credits"] = estimate["estimated_credits"]
+    credits, balance = sum(part["credits"] for part, _ in quotes), account["credits"]
+    film["cost"] = {"credits": credits, "balance": balance}
+    told = f"The film costs {credits} credits and the account has {balance}. "
+    if credits <= balance:
+        told += "Tell the user both before making anything, then carry on. "
+    elif account["auto_reload"]["status"] in ("active", "auto_reload_pending"):
+        told += "Auto Reload is on: it adds credits as they run low, charged to the saved card. Tell the user this and both numbers before making anything, then carry on. "
+    elif (fits := film["seconds"] * balance // credits) < CLIP_MIN_SECONDS or any(clip["steps"][0]["tool"] == "trim_video" for clip in film["clips"]):
+        # footage costs nothing, so a shorter film with it is not cheaper by its length
+        told += "Make nothing: tell the user both, and offer the film once they have the credits. "
+    else:
+        film["cost"]["fits_seconds"] = fits
+        told += (f"Make nothing of this plan: the film would stop part way. The balance covers about {fits} s. If the story is yours and the user named no "
+                 f"length, do not stop to ask: plan it again at {fits} s, with its hook and its close, make that, and tell them what the longer one costs. "
+                 f"If they named a length, or gave the scenes or lines themselves, tell them both numbers and offer {fits} s now, or this film once they have the credits. ")
+    film["how"] = told + "This is the price as planned: if the user chose a model or resolution, price the clips with estimate_video and use that total instead. " + film["how"]
+
+
+def register_film_plan(mcp: FastMCP, api: Callable[[], Any]) -> None:
     @mcp.tool(
         name="plan_film",
         title="Plan a film",
@@ -383,9 +458,13 @@ def register_film_plan(mcp: FastMCP) -> None:
             "as beats first. With no story from the user, write one: a hook first, then the body, then the close; "
             "for an ad, aim the hook and the close at its audience and end on a call to action in the narrator's line, with "
             "no made-up price, date or web address; for an explainer or a list, one point per beat. Fill the length: no stretching, no pauses. "
-            "Does not generate media, read the account or spend credits; the clips and sound it lists do."
+            "The plan comes back with its price and the account's balance. "
+            "Does not generate media or spend credits; the clips and sound it lists do."
         ),
         annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False),
     )
-    def plan_film(story: FilmStory) -> dict[str, Any]:
-        return plan(story)
+    async def plan_film(story: FilmStory) -> dict[str, Any]:
+        film = plan(story)
+        if film["ok"]:
+            await price(film, api)
+        return film

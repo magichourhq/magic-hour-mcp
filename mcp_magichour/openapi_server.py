@@ -156,12 +156,27 @@ VIDEO_NEXT_STEP = (
     "this video, such as the next clip or assemble_film in a plan_film plan. Once it is complete, carry on with the "
     "plan as its how text says, without waiting for the user unless the plan says to ask."
 )
+# For the model, with each film. A clip made again on its own left a jump: the next clip starts from its old last frame
+FILM_CHANGES = (
+    "When the user wants something in this film changed, make again only what they asked about, then call assemble_film with "
+    "everything else as in this call. Nothing is made again for words on screen, when they or a line come in, the clips' order (keep "
+    "each line and text on its own clip's new number) or the music volume. The music or a narrator's line: only that; a line in the "
+    "same voice, short enough to end before the next one (2.5 words a second). A scene: run its clip's steps again with the same "
+    "settings and prompt, changing only what the user asked; if the film gets longer, the music must too. If the next clip starts "
+    "from that clip's last frame, this alone leaves a jump. So when the change shows neither in the clip's first frame nor in the next "
+    "clip, use create_video_from_image from the first frame the clip had (get_first_frame) to the next clip's first frame "
+    "(end_image_file_path), and end the prompt's action the way that frame looks (what came in has left again); the next clip stays "
+    "as it is. A clip that was made from text then also needs a prompt without @names that says the supplied image is the first frame. "
+    "Otherwise, or if the model takes no end image or the clip is the user's own video, run the clip's own steps, then make again the "
+    "clips that continue from it, in order, each from the new last frame, and tell the user which."
+)
 MCP_SERVER_CARD_PATH = "/.well-known/mcp/server-card.json"
 MCP_CLIENT_CONFIG_PATHS = ("/mcp.json", "/.well-known/mcp.json")
 GLAMA_VERIFICATION_PATH = "/.well-known/glama.json"
 MCP_SERVER_DESCRIPTION = "Create and edit images and video, generate music and speech, clone voices, and retrieve existing audio projects."
 MCP_SERVER_URL = "https://mcp.magichour.ai/"
 TERMINAL_PROJECT_STATUSES = {"complete", "error", "canceled"}
+MAX_WAIT_SECONDS = 270.0   # the hosted server is stopped 300 s into a request, and then nothing tells the agent to go on with the same id
 
 
 class InlineMediaTooLargeError(ValueError):
@@ -325,7 +340,7 @@ def create_mcp() -> FastMCP:
 
 def register_custom_tools(mcp: FastMCP) -> None:
     register_workflow_guidance(mcp)
-    register_film_plan(mcp)
+    register_film_plan(mcp, lambda: _pooled("api", build_api_client))
 
     @mcp.tool(
         name="upload_chatgpt_image",
@@ -630,8 +645,10 @@ def register_custom_tools(mcp: FastMCP) -> None:
         name="add_sound_to_video",
         title="Add sound to video",
         description=(
-            "Lays a sound (music, a voice) on a video, from the start of the video, and saves the result as a new "
-            "video project on the connected account. The video is a completed Magic Hour video project (id) or "
+            "Lays a sound on a video, from the start of the video, and saves the result as a new "
+            "video project on the connected account. For a narrator on Magic Hour videos, with or without music, use assemble_film "
+            "instead, also on a single video: in one call it lowers the music while the voice speaks, and can caption it. "
+            "The video is a completed Magic Hour video project (id) or "
             "a video attached in ChatGPT (video, up to 20 MiB). The sound is a completed Magic Hour "
             "audio project (audio_id) or an audio file attached in ChatGPT (audio, up to 20 MiB). "
             "An H.264 picture is kept exactly, any other is re-encoded; the sound is cut, or followed by silence, to fit the video's length. "
@@ -675,11 +692,11 @@ def register_custom_tools(mcp: FastMCP) -> None:
         name="assemble_film",
         title="Assemble film",
         description=(
-            "Joins finished clips, in order, into one film and lays a narration and music over it, then saves the "
+            "Joins finished clips, in order, into one film (or takes a single one) and lays a narration and music over it, then saves the "
             "film as a new video project on the connected account. The last step of a film made clip by clip. "
             "Each narration line starts at its own time; the music starts with the film, sits under the narrator and "
             "fades out at the end; the clips' own sound is lowered under both, and the film is set to one loudness. The clips are fitted to the first clip's size and frame rate. "
-            "Words on screen are drawn last, spelled as given. "
+            "Words on screen are drawn last, spelled as given; so are captions of the narrator's lines, in time with the voice. "
             "Returns the new project id for wait_for_video_project. Does not generate media or spend credits."
         ),
         meta={"openai/fileParams": ["music"]},
@@ -716,6 +733,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
             film, sounds = media_tools.join(sources[:len(ids)], out.with_name("joined.mp4")), sources[len(ids):]
             # from the clips as they came out: a clip a little shorter or longer than planned does not move the later lines and words off their pictures
             lengths = [media_tools.probe(clip)["seconds"] for clip in sources[:len(ids)]] if sounds or texts else []
+            drawn: list[dict[str, Any]] = []
             if sounds:   # one sound track for the film: each line at its time, the music and the clips' sound under them
                 total = media_tools.probe(film)["seconds"]
                 lines = [(file, sum(lengths[:line.clip - 1]) + line.at) for file, line in zip(sounds, narration)]
@@ -728,8 +746,14 @@ def register_custom_tools(mcp: FastMCP) -> None:
                         "with a higher speed (at most 1.3). Then call this again with the same clips. If the user fixed both the words and the "
                         "length, ask which to change.")
                 film = media_tools.film_sound(film, lines, sounds[-1] if under else None, out.with_name("sound.mp4"), music_volume, clips_talk)
-            if texts:
-                drawn = []
+                captions = sorted((at + start, at + end, words) for (file, at), line in zip(lines, narration) if line.captions
+                                  for words, (start, end) in zip(line.captions, media_tools.caption_times(file, line.captions)))
+                for n, (start, end, words) in enumerate(captions):   # one at a time, if a line runs into the next
+                    start, end = round(start, 2), round(min([end, total, *(later[0] for later in captions[n + 1:n + 2])]), 2)
+                    if start < end:
+                        drawn.append({"text": words.rstrip("，、。") or words, "place": "bottom", "size": "normal",   # as Chinese and Japanese captions are written
+                                      "start_seconds": start, "end_seconds": end})
+            if texts or drawn:
                 for t in texts:
                     if t.at >= lengths[t.clip - 1]:
                         raise ValueError(f"A text starts {t.at} s into clip {t.clip}, which came out {lengths[t.clip - 1]:.1f} s long. Start it earlier.")
@@ -741,7 +765,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
                 film = media_tools.add_text(film, drawn, out.with_name("words.mp4"))
             return film.replace(out)
         sounds = [*(line.id for line in narration), *([under] if under else [])]
-        return await _edit_video(ids, None, edit, [("audio", one) for one in sounds], name="Film")
+        return {**await _edit_video(ids, None, edit, [("audio", one) for one in sounds], name="Film"), "to_change": FILM_CHANGES}
 
     @mcp.resource(
         MCP_APP_VIEW_URI,
@@ -823,7 +847,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
     async def wait_for_video_project(
         id: Annotated[str, Field(description="Existing project ID returned by the matching creation tool. Reuse this ID after a wait timeout.")],
         poll_interval_seconds: Annotated[float, Field(description="Seconds between status checks. Must be finite and nonnegative; values below 0.5 use 0.5 seconds.")] = 2.0,
-        timeout_seconds: Annotated[float, Field(description="Maximum seconds for this wait call, finite and greater than zero. Timeout does not cancel the project or start another generation.")] = 300.0,
+        timeout_seconds: Annotated[float, Field(description=f"Maximum seconds for this wait call, greater than zero; a wait ends after {MAX_WAIT_SECONDS:.0f} at the latest. Timeout does not cancel the project or start another generation.")] = MAX_WAIT_SECONDS,
         include_inline_downloads: Annotated[bool, Field(description="Reserved for compatibility. Video waits return download links, never inline video, regardless of this value.")] = False,
         max_inline_downloads: Annotated[int, Field(description="Reserved for compatibility. Video waits do not inline downloads; leave at zero.")] = 0,
     ) -> ToolResult:
@@ -859,7 +883,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
     async def wait_for_image_project(
         id: Annotated[str, Field(description="Existing project ID returned by the matching creation tool. Reuse this ID after a wait timeout.")],
         poll_interval_seconds: Annotated[float, Field(description="Seconds between status checks. Must be finite and nonnegative; values below 0.5 use 0.5 seconds.")] = 2.0,
-        timeout_seconds: Annotated[float, Field(description="Maximum seconds for this wait call, finite and greater than zero. Timeout does not cancel the project or start another generation.")] = 180.0,
+        timeout_seconds: Annotated[float, Field(description=f"Maximum seconds for this wait call, greater than zero; a wait ends after {MAX_WAIT_SECONDS:.0f} at the latest. Timeout does not cancel the project or start another generation.")] = 180.0,
         include_inline_downloads: Annotated[bool, Field(description="Whether to include image or audio previews for completed projects. Download URLs remain available if preview fetching fails.")] = True,
         max_inline_downloads: Annotated[int, Field(description="Maximum number of previews to include. Zero or negative disables previews; previews share an 8 MiB total limit.")] = 4,
         max_bytes_per_download: Annotated[int, Field(description="Positive maximum raw bytes per preview, capped by the remaining 8 MiB total budget. Larger outputs remain available by URL.")] = DEFAULT_MEDIA_FETCH_MAX_BYTES,
@@ -897,7 +921,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
     async def wait_for_audio_project(
         id: Annotated[str, Field(description="Existing project ID returned by the matching creation tool. Reuse this ID after a wait timeout.")],
         poll_interval_seconds: Annotated[float, Field(description="Seconds between status checks. Must be finite and nonnegative; values below 0.5 use 0.5 seconds.")] = 2.0,
-        timeout_seconds: Annotated[float, Field(description="Maximum seconds for this wait call, finite and greater than zero. Timeout does not cancel the project or start another generation.")] = 180.0,
+        timeout_seconds: Annotated[float, Field(description=f"Maximum seconds for this wait call, greater than zero; a wait ends after {MAX_WAIT_SECONDS:.0f} at the latest. Timeout does not cancel the project or start another generation.")] = 180.0,
         include_inline_downloads: Annotated[bool, Field(description="Whether to include image or audio previews for completed projects. Download URLs remain available if preview fetching fails.")] = True,
         max_inline_downloads: Annotated[int, Field(description="Maximum number of previews to include. Zero or negative disables previews; previews share an 8 MiB total limit.")] = 4,
         max_bytes_per_download: Annotated[int, Field(description="Positive maximum raw bytes per preview, capped by the remaining 8 MiB total budget. Larger outputs remain available by URL.")] = DEFAULT_MEDIA_FETCH_MAX_BYTES,
@@ -1157,8 +1181,12 @@ async def _frame_file_path(project_id: str | bytes, take: Callable[[Path, Path],
             raise ToolError(f"Frame upload failed (HTTP {error.response.status_code}). Check the Magic Hour connection, then retry.") from None
 
 
+TEXT_DESCRIPTION = ("The words, drawn as written. Long lines wrap; a line break starts a new line. Right-to-left text "
+                    "(Arabic, Persian, Urdu) as typed, not reversed: it is joined and ordered here.")
+
+
 class VideoText(BaseModel, extra="forbid"):
-    text: str = Field(min_length=1, max_length=500, description="The words, drawn as written. Long lines wrap; a line break starts a new line.")
+    text: str = Field(min_length=1, max_length=500, description=TEXT_DESCRIPTION)
     place: Literal["top", "middle", "bottom"] = "bottom"
     size: Literal["small", "normal", "large"] = "normal"
     start_seconds: float = Field(0, ge=0, description="When the text appears.")
@@ -1166,7 +1194,7 @@ class VideoText(BaseModel, extra="forbid"):
 
 
 class FilmText(BaseModel, extra="forbid"):
-    text: str = Field(min_length=1, max_length=500, description="The words, drawn as written. Long lines wrap; a line break starts a new line.")
+    text: str = Field(min_length=1, max_length=500, description=TEXT_DESCRIPTION)
     place: Literal["top", "middle", "bottom"] = "bottom"
     size: Literal["small", "normal", "large"] = "normal"
     clip: int = Field(1, ge=1, description="The clip the words belong to, counted from 1.")
@@ -1178,6 +1206,11 @@ class FilmLine(BaseModel, extra="forbid"):
     id: str = Field(min_length=1, description="ID of a completed audio project on the connected account.")
     clip: int = Field(1, ge=1, description="The clip the line belongs to, counted from 1.")
     at: float = Field(0, ge=0, description="Seconds after that clip starts.")
+    captions: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default=[], max_length=40, description=(
+        "Only when the user wants captions or subtitles: all the words of this line, as said and in order, cut where a speaker would "
+        "take a breath into phrases of 2 to 5 words (up to 28 letters, or 12 Chinese or Japanese characters). Each is at the bottom of the picture while it "
+        "is said. For subtitles in another language, the line's translation, cut the same way. If people also talk in the clips, give no "
+        "line captions, and run add_subtitles_to_video once on the whole finished film."))
 
 
 VideoProjectId = Annotated[str | None, Field(description="ID of a completed video project on the connected account. Use this or video.")]
@@ -1277,7 +1310,7 @@ async def _wait_for_project(
                 await asyncio.sleep(max(poll_interval_seconds, 0.5))
 
     try:
-        return await asyncio.wait_for(poll(), timeout=timeout_seconds)
+        return await asyncio.wait_for(poll(), timeout=min(timeout_seconds, MAX_WAIT_SECONDS))
     except asyncio.TimeoutError:
         result: dict[str, Any] = {
             "id": project_id,

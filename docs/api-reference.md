@@ -448,6 +448,7 @@ Estimate video credits
 - `model` (query, optional): The `model` of the create request. Used by `image-to-video`, `text-to-video`, `ai-ugc-ad`, `ai-video-editor`, `character-replace`. `image-to-video` and `text-to-video` default to `default`, the model the create request picks for your plan, resolution and duration. For `ai-video-editor`, omit the...
 - `resolution` (query, optional): The `resolution` of the create request. Used by `image-to-video`, `text-to-video`, `ai-ugc-ad`, `ai-video-editor`, `character-replace`, `audio-to-video`, `ai-video-translator`, `ai-video-upscaler`, `face-swap`. `image-to-video`, `text-to-video` and `ai-video-editor` default to the resolution the...
 - `audio` (query, optional): The `audio` of the create request. Used by `image-to-video`, `text-to-video`. Defaults to `false`.
+- `mode` (query, optional): The `style.mode` of the create request. Used by `character-replace`. Defaults to `replace`.
 - `has_video_reference` (query, optional): Whether any of the create request's `references` is a video. Used by `text-to-video`. Defaults to `false`.
 
 **Response 200:**
@@ -463,7 +464,7 @@ Face Swap Video
 
 **Request Body:**
 - `name` (string, optional) default=Face Swap - dateTime: Give your video a custom name for easy identification.
-- `resolution` (string, optional) enum=['480p', '720p', '1080p', '4k'] default=480p: Defaults to 480p. 720p and higher require a paid account. Each started second is billed at the selected resolution. The source video limits output resolution.
+- `resolution` (string, optional) enum=['480p', '720p', '1080p', '4k'] default=480p: Defaults to 480p. 720p and higher require a paid plan, a qualifying credit pack purchase or a successful Auto Reload. Each started second is billed at the selected resolution. The source video limits output resolution.
 - `start_seconds` (number, required) range=[0,None]: Start time of your clip (seconds). Must be ≥ 0.
 - `end_seconds` (number, required) range=[0.1,None]: End time of your clip (seconds). Must be greater than start_seconds.
 - `style` (object, optional): Style of the face swap video.
@@ -517,7 +518,7 @@ Lip Sync
 
 **Request Body:**
 - `name` (string, optional) default=Lip Sync - dateTime: Give your video a custom name for easy identification.
-- `resolution` (string, optional) enum=['480p', '720p', '1080p', '4k'] default=480p: Defaults to 480p. 720p and higher require a paid account. Each started second is billed at the selected resolution. The source video limits output resolution.
+- `resolution` (string, optional) enum=['480p', '720p', '1080p', '4k'] default=480p: Defaults to 480p. 720p and higher require a paid plan, a qualifying credit pack purchase or a successful Auto Reload. Each started second is billed at the selected resolution. The source video limits output resolution.
 - `start_seconds` (number, required) range=[0,None]: Start time of your clip (seconds). Must be ≥ 0.
 - `end_seconds` (number, required) range=[0.1,None]: End time of your clip (seconds). Must be greater than start_seconds.
 - `max_fps_limit` (number, optional) range=[1,None]: Caps the output frame rate. This does not change the price.
@@ -527,7 +528,7 @@ Lip Sync
   - `video_file_path` (string, optional): Your video file. Required if `video_source` is `file`. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
   - `youtube_url` (string, optional): YouTube URL (required if `video_source` is `youtube`).
 - `style` (object, optional): Attributes used to dictate the style of the output
-  - `generation_mode` (string, optional) enum=['lite', 'standard', 'pro'] default=lite: Choose a lip sync mode. Pricing is per started second at the selected resolution. * `lite` - Fast lip sync - best for simple videos. * `standard` - Natural, accurate lip sync - best for most creators. Requires visible...
+  - `generation_mode` (string, optional) enum=['lite', 'standard', 'pro'] default=lite: Choose a lip sync mode. Pricing is per started second at the selected resolution. * `lite` - Fast lip sync - best for simple videos. Costs 25 credits per second at 480p. * `standard` - Natural, accurate lip sync - best...
 
 **Response 200:**
 - `id` (string, required): Unique ID of the video. Use it with the [Get video Project API](https://docs.magichour.ai/api-reference/video-projects/get-video-details) to fetch status and downloads.
