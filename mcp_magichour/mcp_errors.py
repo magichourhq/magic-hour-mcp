@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from difflib import get_close_matches
 
 import httpx
 import jsonschema
@@ -373,7 +374,7 @@ def install_structured_tool_errors(
                 )
             if file_fields and (
                 any(field in file_fields for field in data["field_path"][:1])
-                or error.validator in {"anyOf", "oneOf"}
+                or error.validator in {"anyOf", "oneOf"} and data["field_path"][:1] in ([], ["assets"])
             ):
                 next_action = (
                     "Choose the file again using the ChatGPT attachment picker, "
@@ -455,6 +456,7 @@ def _validation_detail(error: jsonschema.ValidationError) -> tuple[str, dict[str
     ]
     constraint = error.validator
     expected: dict[str, object] = {}
+    # Some clients expose only the error message to the agent, so it carries what would be accepted.
     allowed_text = ""
     next_action = (
         "Correct this field using the current tools/list schema. Preserve explicit requested settings; "
@@ -465,12 +467,20 @@ def _validation_detail(error: jsonschema.ValidationError) -> tuple[str, dict[str
         expected["required"] = missing
         path.append(missing[0])
         detail = f"{missing[0]!r} is a required property"
+        fields = error.schema.get("properties", {})
+        # A missing object is named with its own required fields, so one correction is enough.
+        also = [
+            name for field in missing
+            for name in ([] if field == missing[0] else [field])
+            + [f"{field}.{child}" for child in fields.get(field, {}).get("required", [])]
+        ]
+        if also:
+            allowed_text = f" Also required: {', '.join(also)}."
     elif constraint == "additionalProperties":
         expected["allowed_fields"] = list(error.schema.get("properties", {}))
         detail = "An argument was unexpected"
         allowed = expected["allowed_fields"]
         if allowed:
-            # Some clients expose only the error message to the agent.
             names = ", ".join(allowed[:25]) + (f", and {len(allowed) - 25} more" if len(allowed) > 25 else "")
             allowed_text = f" Allowed fields: {names}."
         next_action = (
@@ -483,6 +493,11 @@ def _validation_detail(error: jsonschema.ValidationError) -> tuple[str, dict[str
     elif constraint == "enum":
         expected["enum"] = error.validator_value
         detail = "The field is not one of the allowed choices"
+        choices = [str(choice) for choice in error.validator_value]
+        if len(choices) <= 25:
+            allowed_text = f" Allowed: {', '.join(choices)}."
+        elif close := get_close_matches(str(error.instance), choices, n=5, cutoff=0.4):
+            allowed_text = f" Closest of {len(choices)} choices: {', '.join(close)}."
     elif constraint == "pattern":
         expected["pattern"] = error.validator_value
         detail = "The field does not match the required pattern"
@@ -495,6 +510,7 @@ def _validation_detail(error: jsonschema.ValidationError) -> tuple[str, dict[str
             "minLength", "maxLength", "minItems", "maxItems", "multipleOf", "uniqueItems",
         }:
             expected[constraint] = error.validator_value
+            allowed_text = f" Limit: {constraint} {error.validator_value}."
         detail = f"The field does not satisfy {constraint!r}"
 
     field = "$" + "".join(f"[{part}]" if isinstance(part, int) else f".{part}" for part in path)
