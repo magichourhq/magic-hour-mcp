@@ -625,9 +625,10 @@ def mix_audio(tracks: list[dict], out: Path, seconds: float | None = None, fade_
         raise ValueError(f"The mix would be {total:.0f} s long; the most is {MIX_MAX_SECONDS} s.")
     end = f",afade=t=out:st={max(0, total - fade_out):.2f}:d={fade_out:.2f}" if fade_out else ""
     # alimiter: full-level tracks summed would clip; level=0 leaves a quieter mix as it is
-    # apad: a `seconds` longer than the tracks ends in silence (a line padded to the video's length)
+    # apad: a `seconds` longer than the tracks ends in silence (a line padded to the video's length). -t ends it: with an atrim
+    # behind the apad, ffmpeg 9 never finished some mixes of two or more tracks
     chain.append("".join(f"[t{i}]" for i in range(len(tracks)))
-                 + f"amix=inputs={len(tracks)}:duration=longest:normalize=0,alimiter=limit=0.89:level=0,apad,atrim=0:{total:.2f}{end}[a]")
+                 + f"amix=inputs={len(tracks)}:duration=longest:normalize=0,alimiter=limit=0.89:level=0,apad{end}[a]")
     codec = {".wav": ["-c:a", "pcm_s16le"], ".mp3": ["-c:a", "libmp3lame", "-q:a", "2"]}.get(out.suffix.lower(), ["-c:a", "aac", "-b:a", "192k"])
     _ffmpeg([*inputs, "-filter_complex", ";".join(chain), "-map", "[a]", "-vn", *codec, "-t", f"{total:.2f}", str(out)])
     return out
