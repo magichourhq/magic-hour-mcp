@@ -5,6 +5,7 @@ ffmpeg comes from the PATH, else from the imageio-ffmpeg package (a server with 
 
 from __future__ import annotations
 
+import itertools
 import json
 import math
 import re
@@ -111,12 +112,16 @@ def first_frame(video: Path, out: Path) -> Path:
     return out
 
 
+def played_seconds(report: str) -> float:
+    """How far ffmpeg got in the file it played, from its report."""
+    times = re.findall(r"time=(\d+):(\d+):(\d+\.?\d*)", report)
+    return sum(float(part) * unit for part, unit in zip(times[-1], (3600, 60, 1))) if times else 0.0
+
+
 def trim(source: Path, out: Path, start: float = 0.0, end: float | None = None) -> Path:
     """The part of a video or sound file from `start` to `end` seconds, cut frame-exact (re-encoded), sound kept."""
-    length = probe(source)["seconds"]
-    if not length:   # no length in the header, as in a browser recording: play the file through for it
-        times = re.findall(r"time=(\d+):(\d+):(\d+\.?\d*)", _ffmpeg(["-i", str(source), "-f", "null", "-"], capture=True))
-        length = sum(float(part) * unit for part, unit in zip(times[-1], (3600, 60, 1))) if times else 0.0
+    # no length in the header, as in a browser recording: play the file through for it
+    length = probe(source)["seconds"] or played_seconds(_ffmpeg(["-i", str(source), "-f", "null", "-"], capture=True))
     end = length if end is None or end > length else end
     if not 0 <= start < end:
         raise ValueError(f"start {start} and end {end} do not give a part of the {length:.1f} s file")
@@ -161,12 +166,13 @@ def frame_filter(width: int, height: int, target_w: int, target_h: int, how: str
     return f"split[a][b];[a]{cover},boxblur={blur}:2[bg];[b]{inside}[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2", "fill"
 
 
-def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int] | None = None, up_to: int = 0) -> Path:
+def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int] | None = None, gains: list[float] | None = None,
+         up_to: int = 0) -> Path:
     """Hard cuts, in the order given. Every clip is fitted to `size` (default: the first clip's size) and to the first clip's frame rate, and gets a sound track.
     A clip of another shape is cropped to fill the frame, or filled with a blur when a crop loses too much (frame_filter).
     up_to: without `size`, a later clip larger than the first raises the frame, keeping the first clip's shape, to that
     clip's long side, stopping at a long side of up_to and a short side of 9/16 of it (1280: 720p).
-    audio=False: every clip is made silent."""
+    audio=False: every clip is made silent. gains: dB for each clip's sound."""
     infos = [probe(f) for f in files]
     if any(not i["width"] for i in infos):
         raise ValueError("Some files have no picture.")
@@ -183,7 +189,7 @@ def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int]
             part = Path(folder) / f"part{i}.mov"
             silent = ["-i", str(file), "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-map", "0:v:0", "-map", "1:a:0", "-shortest"]
             # apad + -shortest: the sound ends with the picture, or the next clip would start late and the picture freeze
-            sound = ["-i", str(file), "-af", "apad", "-shortest"] if audio and info["audio"] else silent
+            sound = ["-i", str(file), "-af", f"volume={gains[i] if gains else 0:.2f}dB,apad", "-shortest"] if audio and info["audio"] else silent
             graph, _ = frame_filter(info["width"], info["height"], width, height)
             # -t: -shortest alone let the endless sound of a still 1080p card run 15 s past its 3 s picture
             length = ["-t", f"{info['seconds']:.3f}"] if info["seconds"] else []
@@ -255,6 +261,7 @@ MUSIC_UNDER_SPEECH_DB = 9    # music under the narrator (18, then 12, left too l
 EFFECTS_UNDER_DB = 10        # the clips' own sound under narration or music
 MATCH_DB = 10                # the most the narrator is turned down to the level of people speaking in the clips
 TARGET_LUFS = -16.0          # the whole film: social video
+SPEECH_RAISE_DB = 15         # the most a clip in which people speak is raised: more brings up the noise of one where nobody is heard
 DUCK_RAMP = 0.3              # seconds to go down or up
 DUCK_BRIDGE = 1.0            # a gap shorter than this between two lines stays lowered (no pumping)
 
@@ -285,34 +292,63 @@ def loudness(file: Path, seconds: float | None = None, without: str = "") -> flo
     return float(found[-1]) if found and float(found[-1]) > -69 else None
 
 
+def sound_end(file: Path) -> float:
+    """The second the sound in the file ends, without the silence after it (0.3 to 0.5 s in the voice generator's files)."""
+    report = _ffmpeg(["-i", str(file), "-vn", "-af", "silencedetect=n=-40dB:d=0.05", "-f", "null", "-"], capture=True)
+    total = played_seconds(report)   # not from the header: some MP3s give a wrong length there, a browser recording none
+    marks = re.findall(r"silence_(start|end): (-?\d+\.?\d*)", report)
+    if marks and marks[-1][0] == "end" and float(marks[-1][1]) > total - 0.1:   # a silence that runs to the end of the file
+        marks.pop()
+    return max(0.0, float(marks[-1][1])) if marks and marks[-1][0] == "start" else total
+
+
+def late_lines(lines: list[tuple[Path, float]], seconds: float) -> str | None:
+    """When each of the narrator's lines is spoken, if one still is when the next starts or a film of `seconds` ends. lines: as for film_sound."""
+    up = lambda value: f"{math.ceil(round(value * 10, 2)) / 10:g}"   # so that a line can start at the second another is said to end
+    late, told, order = False, [], sorted(range(len(lines)), key=lambda n: lines[n][1])
+    for n, after in zip(order, [*order[1:], None]):
+        file, at = lines[n]
+        end = at + sound_end(file)
+        over = end - (seconds if after is None else lines[after][1])
+        told.append(f"line {n + 1} from {at:g} to {up(end)} s")
+        if over > 0.1:   # less is not heard
+            late = True
+            told[-1] += f" ({up(over)} s {'past the end' if after is None else f'into line {after + 1}'})"
+    return f"{', '.join(told)}, and the film ends at {seconds:.1f} s" if late else None
+
+
+def speech_gains(clips: list[Path], talking: list[int], music: bool) -> list[float]:
+    """dB for each clip of a film, for join. A video model's voices came out 23 dB apart from clip to clip, so each clip in which
+    people speak (`talking`, numbers from 1) goes to TARGET_LUFS. Any other goes under the music, or is at most as loud as they are."""
+    def gain(clip: Path, talks: bool) -> float:
+        to_target = TARGET_LUFS - (loudness(clip) or TARGET_LUFS)
+        return min(SPEECH_RAISE_DB, to_target) if talks else -EFFECTS_UNDER_DB if music else min(0.0, to_target)
+    return [gain(clip, n in talking) for n, clip in enumerate(clips, 1)]
+
+
 def film_sound(film: Path, lines: list[tuple[Path, float]], music: Path | None, out: Path, music_volume: float = 1.0,
                clips_talk: bool = False) -> Path:
     """A film's sound track mixed from its layers and set to TARGET_LUFS. lines: the narrator's lines, each a file and the second
     it starts. The music is set MUSIC_UNDER_SPEECH_DB under the measured voice and fades out; the film's own sound goes
-    EFFECTS_UNDER_DB down while a line plays, and all through when there is music too. clips_talk: people speak in the clips, so
-    their sound is lowered only while a line plays, a louder narrator is turned down to their level, and the music goes
-    under them.
+    EFFECTS_UNDER_DB down while a line plays, and all through when there is music too. clips_talk: people speak in the clips: the
+    narrator is set to their level, the music goes under both, and the film's own sound is lowered only while a line plays.
     music_volume: times the level set this way."""
     info = probe(film)
     seconds, work = info["seconds"], out.parent
     fit = f"aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,apad=whole_dur={seconds:.3f},atrim=0:{seconds:.3f}"
-    inputs, chain, spans, under, said = ["-i", str(film)], [], [], "0", None
-    leads = clips_talk and info["audio"]   # people speak in the clips: a presenter, or the user's footage
+    inputs, chain, spans, under, voice = ["-i", str(film)], [], [], "0", None
+    said = loudness(film) if clips_talk else None
     if lines:
         speech = mix_audio([{"file": file, "at": at} for file, at in lines], work / "speech.wav", seconds)
         for start, end in sorted((at, at + probe(file)["seconds"]) for file, at in lines):   # merged: a short gap stays lowered
             spans = [*spans[:-1], (spans[-1][0], max(spans[-1][1], end))] if spans and start - spans[-1][1] < DUCK_BRIDGE else [*spans, (start, end)]
         under = "max(" * (len(spans) - 1) + ",".join(   # 1 while a line plays, 0 elsewhere, a linear ramp at each edge
             f"clip(min((t-{a - DUCK_RAMP:.3f})/{DUCK_RAMP},({b + DUCK_RAMP:.3f}-t)/{DUCK_RAMP}),0,1)" + (")" if n else "") for n, (a, b) in enumerate(spans))
-        said = loudness(speech)
-    theirs = loudness(film, without=under if lines else "") if leads else None   # the people in the clips, heard outside the narrator's lines
-    # a louder narrator is turned down to their level (a talking photo comes out quieter than the voice generator's recordings).
-    # Never up: loud scene sound or footage in the clips would raise the voice over the speaker. Never far: clips holding only noise
-    turn = max(-MATCH_DB, min(0.0, theirs - said)) if theirs is not None and said is not None else 0.0
-    voice = theirs if said is None else said + turn   # what the music is set by
-    if lines:
+        voice = loudness(speech)
         inputs += ["-i", str(speech)]
-        chain.append(f"[1:a]{fit},volume={10 ** (turn / 20):.4f}[l0]")
+        chain.append(f"[1:a]{fit},volume={said - voice if said is not None and voice is not None else 0:.2f}dB[l0]")
+    if said is not None:
+        voice = said
     if music:
         track = loudness(music, seconds)   # of the part that is used
         # a steady bed under the voice, however loud either file came out
@@ -321,7 +357,7 @@ def film_sound(film: Path, lines: list[tuple[Path, float]], music: Path | None, 
         chain.append(f"[{len(chain) + 1}:a]{fit},volume={level:.4f},afade=t=in:d=1,afade=t=out:st={max(0, seconds - 2):.2f}:d=2[l{len(chain)}]")
     if info["audio"]:
         depth = 1 - 10 ** (-EFFECTS_UNDER_DB / 20)
-        chain.append(f"[0:a]{fit},volume='1-{depth:.4f}*({under if leads or not music else '1'})':eval=frame[l{len(chain)}]")
+        chain.append(f"[0:a]{fit},volume='1-{depth:.4f}*({under if clips_talk or not music else '1'})':eval=frame[l{len(chain)}]")
     mix = work / "mix.wav"
     _ffmpeg([*inputs, "-filter_complex", ";".join(chain) + ";" + "".join(f"[l{i}]" for i in range(len(chain)))
              + f"amix=inputs={len(chain)}:normalize=0[a]", "-map", "[a]", "-vn", "-c:a", "pcm_f32le", "-t", f"{seconds:.3f}", str(mix)])   # float: a sum over full level is not cut flat before the limiter
@@ -349,6 +385,8 @@ JOINED_FONTS = (("[\u0600-\u06ff\u0750-\u077f\ufb50-\ufdff\ufe70-\ufefc]", "Noto
                 ("[\u0c80-\u0cff]", "NotoSansKannada-Black.ttf", "Noto Sans Kannada Black"))
 ABOVE, BELOW = 1.9, 1.0   # the room these get around the baseline, in letter sizes: stacked marks go past the fonts' own
 KANA, HANGUL, HAN = "\u3040-\u30ff\uff66-\uff9f", "\uac00-\ud7a3", "\u3005\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff"
+WAYS = 8   # so many commas or pauses back are weighed for each pause of a voice: a long line takes no longer than it must
+STOPS = ",.!?;:…—，。！？；：、؟،؛۔।"
 NO_SPACES = KANA + HAN   # Chinese and Japanese: a line can break at any letter
 OPENS, CLOSES = "（「『【《〈〔", "）」』】》〉〕、。，．！？：；…”’!?,.:;)%ーぁぃぅぇぉっゃゅょァィゥェォッャュョ々ｧ-ｰﾞﾟ・･·ヵヶゝゞヽヾ〜～"   # but not after, or before, these
 WIDE_STOPS = "）」』】》〉〕、。，．！？：；"   # a line can break after these in a list of Latin names too
@@ -542,25 +580,80 @@ def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: flo
 def add_text(video: Path, texts: list[dict], out: Path) -> Path:
     """Exact words drawn on a video. texts: [{text, place (TEXT_PLACES), size (TEXT_SIZES), start_seconds, end_seconds
     (None: to the end)}]. Keeps the sound."""
+    from PIL import Image
+
     info = probe(video)
     if not info["width"]:
         raise ValueError("This file has no picture.")
-    inputs, chain, spans = ["-i", str(video)], [], []
+    others, tracks = " ".join(t["text"] for t in texts), {}
     for i, t in enumerate(texts):
-        start, end = t["start_seconds"], t["end_seconds"] if t["end_seconds"] is not None else 1e9
+        start, end = round(t["start_seconds"], 2), round(t["end_seconds"], 2) if t["end_seconds"] is not None else 1e5
         if start >= end or (info["seconds"] and start >= info["seconds"]):
             raise ValueError(f"A text from {start} s is never on screen: it must start before it ends and before the {info['seconds']} s video ends.")
-        if any(place == t["place"] and start < b and a < end for place, a, b in spans):
+        track = tracks.setdefault(t["place"], [])
+        if any(start < b and a < end for a, b, _ in track):
             raise ValueError(f"Two texts are at the {t['place']} at the same time. Give them different places or times.")
-        spans.append((t["place"], start, end))
-        png = _text_png(t["text"], (info["width"], info["height"]), out.with_name(f"text{i}.png"), TEXT_PLACES[t["place"]], TEXT_SIZES[t["size"]],
-                        " ".join(other["text"] for other in texts))
-        # looped, with shortest=1: a single frame is dropped when the video starts a moment after 0 s. 1 fps: 20 texts took 43 s at 25
-        inputs += ["-loop", "1", "-framerate", "1", "-i", str(png)]
-        chain.append(f"[{f'v{i - 1}' if i else '0:v'}][{i + 1}:v]overlay=shortest=1:enable='gte(t,{start:.2f})*lt(t,{end:.2f})'[v{i}]")
-    chain.append(f"[v{len(texts) - 1}]scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p[v]")   # x264 needs even sides
-    _ffmpeg([*inputs, "-filter_complex", ";".join(chain), "-map", "[v]", "-map", "0:a:0?", *H264, "-c:a", "aac", str(out)])
+        track.append((start, end, _text_png(t["text"], (info["width"], info["height"]), out.with_name(f"text{i}.png"), TEXT_PLACES[t["place"]],
+                                            TEXT_SIZES[t["size"]], others)))
+    # one input for each place, its texts one after the other with a clear picture between: an input for each text took 2 GB for 20 at 1080p
+    Image.new("RGBA", (info["width"], info["height"]), (0, 0, 0, 0)).save(clear := out.with_name("clear.png"))
+    # not started again at a cut where the clips' colour tags differ: ffmpeg 9 then drops the pictures it has already read.
+    # The scale keeps a video that changes size part way, as a screen recording can, at its first size
+    inputs, chain = ["-reinit_filter", "0", "-i", str(video)], [f"[0:v]scale={info['width']}:{info['height']}[v]"]
+    for n, (place, track) in enumerate(tracks.items()):
+        shown, at = [], 0.0
+        for start, end, png in [*sorted(track), (1e5, 1e5 + 1, clear)]:   # to past the video's end, where shortest=1 stops
+            shown += [(clear, start - at)] if start > at else []
+            shown.append((png, end - start))
+            at = end
+        listed = out.with_name(f"{place}.txt")
+        listed.write_text("ffconcat version 1.0\n" + "".join(f"file {png.name}\noption framerate 100\nduration {seconds:.2f}\n" for png, seconds in shown))
+        inputs += ["-f", "concat", "-safe", "0", "-i", str(listed)]
+        chain.append(f"[{f'v{n - 1}' if n else 'v'}][{n + 1}:v]overlay=shortest=1[v{n}]")
+    chain.append(f"[v{len(tracks) - 1}]scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p[out]")   # x264 needs even sides
+    _ffmpeg([*inputs, "-filter_complex", ";".join(chain), "-map", "[out]", "-map", "0:a:0?", *H264, "-c:a", "aac", str(out)])
     return out
+
+
+def caption_times(file: Path, phrases: list[str]) -> list[tuple[float, float]]:
+    """When each of `phrases`, the words said in `file`, in order, is on screen: from when it is said to when the next one is.
+    A voice comes with no word times. The letters of a phrase say how long it takes. Of all ways to lay the phrases over the
+    voice's pauses, the likeliest is taken: each stretch as long as its letters say, a pause at each comma and nowhere else."""
+    # a pause is quieter than the voice's own level: at a fixed one, the soft words of a quiet voice were pauses
+    report = _ffmpeg(["-i", str(file), "-vn", "-af", f"silencedetect=n={(loudness(file) or TARGET_LUFS) - 11:.1f}dB:d=0.12", "-f", "null", "-"], capture=True)
+    starts, ends = ([max(0.0, float(at)) for at in re.findall(rf"silence_{edge}: (-?[\d.]+)", report)] for edge in ("start", "end"))
+    spoken = [(a, b) for a, b in zip([0.0, *ends], [*starts, probe(file)["seconds"]]) if b - a > 0.05]
+    if not spoken:
+        raise ValueError("A narration line has captions and no voice in it.")
+
+    def said(words: str) -> int:   # about as long as so many Latin letters
+        return sum(4 if c.isdigit() or re.match(f"[{HAN}]", c) else 2 if re.match(f"[{KANA}{HANGUL}]", c) else 1 for c in words if c.isalnum())
+    parts = [(n, part) for n, phrase in enumerate(phrases) for part in re.findall(rf"[^{STOPS}]+[{STOPS}]*|[{STOPS}]+", phrase)]   # a voice pauses at a comma inside a phrase too
+    letters = [0, *itertools.accumulate(said(part) or 1 for _, part in parts)]
+    talk = [0, *itertools.accumulate(b - a for a, b in spoken)]   # seconds spoken before each pause, and in all
+    pace = talk[-1] / letters[-1]
+    # what it costs to say that a voice went on through a full stop or a comma, and that it stopped inside a part
+    stops = [0, *itertools.accumulate(1.5 * (part.strip()[-1:] in tuple(STOPS)) for _, part in parts)]
+    breaks = [0, *itertools.accumulate(2 * min(b[0] - a[1], 0.6) for a, b in itertools.pairwise(spoken))]
+    best = {(0, 0): (0.0, (0, 0))}   # the likeliest way to have said so many parts by a pause: its cost, and the pause before it
+    for j in range(1, len(parts) + 1):
+        for b in range(1, len(spoken)) if j < len(parts) else [len(spoken)]:
+            best[j, b] = min((best[i, a][0] + stops[j - 1] - stops[i] + breaks[b - 1] - breaks[a]
+                              + (talk[b] - talk[a] - (due := (letters[j] - letters[i]) * pace)) ** 2 / (0.24 * due + 0.02), (i, a))
+                             for i in {0, *range(max(0, j - WAYS), j)} for a in {0, *range(max(0, b - WAYS), b)} if (i, a) in best)
+    told, way = [], (len(parts), len(spoken))   # the parts that start or end at a pause, last first, and the seconds spoken by then
+    while way != (0, 0):
+        told.append((way[0], talk[way[1]]))
+        way = best[way][1]
+    at = []
+    for (i, a), (j, b) in itertools.pairwise([(0, 0.0), *reversed(told)]):
+        for n in range(i, j):
+            if n and parts[n][0] == parts[n - 1][0]:
+                continue
+            before = a + (b - a) * (letters[n] - letters[i]) / (letters[j] - letters[i])
+            span = next(k for k in range(len(spoken)) if before < talk[k + 1])
+            at.append(spoken[span][0] + before - talk[span])
+    return list(zip(at, [*at[1:], spoken[-1][1]]))
 
 
 def card(texts: list[dict], out: Path, seconds: float = 3.0, size: tuple[int, int] = (1920, 1080), color: str = "black",
@@ -659,9 +752,10 @@ def mix_audio(tracks: list[dict], out: Path, seconds: float | None = None, fade_
         raise ValueError(f"The mix would be {total:.0f} s long; the most is {MIX_MAX_SECONDS} s.")
     end = f",afade=t=out:st={max(0, total - fade_out):.2f}:d={fade_out:.2f}" if fade_out else ""
     # alimiter: full-level tracks summed would clip; level=0 leaves a quieter mix as it is
-    # apad: a `seconds` longer than the tracks ends in silence (a line padded to the video's length)
+    # apad: a `seconds` longer than the tracks ends in silence (a line padded to the video's length). -t ends it: with an atrim
+    # behind the apad, ffmpeg 9 never finished some mixes of two or more tracks
     chain.append("".join(f"[t{i}]" for i in range(len(tracks)))
-                 + f"amix=inputs={len(tracks)}:duration=longest:normalize=0,alimiter=limit=0.89:level=0,apad,atrim=0:{total:.2f}{end}[a]")
+                 + f"amix=inputs={len(tracks)}:duration=longest:normalize=0,alimiter=limit=0.89:level=0,apad{end}[a]")
     codec = {".wav": ["-c:a", "pcm_s16le"], ".mp3": ["-c:a", "libmp3lame", "-q:a", "2"]}.get(out.suffix.lower(), ["-c:a", "aac", "-b:a", "192k"])
     _ffmpeg([*inputs, "-filter_complex", ";".join(chain), "-map", "[a]", "-vn", *codec, "-t", f"{total:.2f}", str(out)])
     return out

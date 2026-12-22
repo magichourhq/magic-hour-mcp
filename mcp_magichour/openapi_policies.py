@@ -226,7 +226,7 @@ API_TOOL_METADATA = {
         "Generates a video from a text prompt, with optional supported reference inputs and model "
         "settings. If the user has not specified an aspect ratio, choose it for where the video "
         "will be used, such as 9:16 for TikTok or Reels. To animate an existing starting image, "
-        "use create_video_from_image. For a story with several scenes, a film with a narrator or "
+        "use create_video_from_image. For a story with several scenes, characters who talk to each other, a film with a narrator or "
         "music track, or someone presenting to camera (a talking head or lesson), and no references but photos of its people or "
         "products, call plan_film first when it is listed and make each "
         "clip it lists: one long generation loses the story. Words spoken in the shot stay in the prompt. Starts a "
