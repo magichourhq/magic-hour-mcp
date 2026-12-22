@@ -165,7 +165,7 @@ def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int]
     """Hard cuts, in the order given. Every clip is fitted to `size` (default: the first clip's size) and to the first clip's frame rate, and gets a sound track.
     A clip of another shape is cropped to fill the frame, or filled with a blur when a crop loses too much (frame_filter).
     up_to: without `size`, a later clip larger than the first raises the frame, keeping the first clip's shape, to that
-    clip's long side but no more than up_to.
+    clip's long side, stopping at a long side of up_to and a short side of 9/16 of it (1280: 720p).
     audio=False: every clip is made silent."""
     infos = [probe(f) for f in files]
     if any(not i["width"] for i in infos):
@@ -174,7 +174,8 @@ def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int]
         info["width"] = round(info["width"] * info["sar"])
     width, height = size or (infos[0]["width"] - infos[0]["width"] % 2, infos[0]["height"] - infos[0]["height"] % 2)
     if up_to and not size:
-        grow = max(1.0, min(up_to, max(max(i["width"], i["height"]) for i in infos)) / max(width, height))
+        longest = min(up_to, max(max(i["width"], i["height"]) for i in infos))
+        grow = max(1.0, min(longest / max(width, height), up_to * 9 / 16 / min(width, height)))
         width, height = round(width * grow / 2) * 2, round(height * grow / 2) * 2
     with tempfile.TemporaryDirectory() as folder:   # the working files go even when a step fails
         parts = []
@@ -251,7 +252,7 @@ def add_sound(video: Path, sound: Path, out: Path, keep_own: bool = True, volume
 # The levels are the interns', set by ear over their test films and measured (ENG-7084, their #241).
 MUSIC_UNDER_SPEECH_DB = 9    # music under the narrator (18, then 12, left too little music)
 EFFECTS_UNDER_DB = 10        # the clips' own sound under narration or music
-MATCH_DB = 10                # the most the narrator is turned to the level of people speaking in the clips
+MATCH_DB = 10                # the most the narrator is turned down to the level of people speaking in the clips
 TARGET_LUFS = -16.0          # the whole film: social video
 DUCK_RAMP = 0.3              # seconds to go down or up
 DUCK_BRIDGE = 1.0            # a gap shorter than this between two lines stays lowered (no pumping)
@@ -288,7 +289,8 @@ def film_sound(film: Path, lines: list[tuple[Path, float]], music: Path | None, 
     """A film's sound track mixed from its layers and set to TARGET_LUFS. lines: the narrator's lines, each a file and the second
     it starts. The music is set MUSIC_UNDER_SPEECH_DB under the measured voice and fades out; the film's own sound goes
     EFFECTS_UNDER_DB down while a line plays, and all through when there is music too. clips_talk: people speak in the clips, so
-    their sound is lowered only while a line plays, the narrator is set as loud as they are, and the music goes under them.
+    their sound is lowered only while a line plays, a louder narrator is turned down to their level, and the music goes
+    under them.
     music_volume: times the level set this way."""
     info = probe(film)
     seconds, work = info["seconds"], out.parent
@@ -303,9 +305,9 @@ def film_sound(film: Path, lines: list[tuple[Path, float]], music: Path | None, 
             f"clip(min((t-{a - DUCK_RAMP:.3f})/{DUCK_RAMP},({b + DUCK_RAMP:.3f}-t)/{DUCK_RAMP}),0,1)" + (")" if n else "") for n, (a, b) in enumerate(spans))
         said = loudness(speech)
     theirs = loudness(film, without=under if lines else "") if leads else None   # the people in the clips, heard outside the narrator's lines
-    # the narrator is turned to their level (a talking photo comes out quieter than the voice generator's recordings), but not so
-    # far that clips holding only noise take the voice down to it
-    turn = max(-MATCH_DB, min(MATCH_DB, theirs - said)) if theirs is not None and said is not None else 0.0
+    # a louder narrator is turned down to their level (a talking photo comes out quieter than the voice generator's recordings).
+    # Never up: loud scene sound or footage in the clips would raise the voice over the speaker. Never far: clips holding only noise
+    turn = max(-MATCH_DB, min(0.0, theirs - said)) if theirs is not None and said is not None else 0.0
     voice = theirs if said is None else said + turn   # what the music is set by
     if lines:
         inputs += ["-i", str(speech)]

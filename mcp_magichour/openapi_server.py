@@ -671,7 +671,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "Each narration line starts at its own time; the music starts with the film, sits under the narrator and "
             "fades out at the end; the clips' own sound is lowered under both unless clips_talk says people speak in it, "
             "and the film is set to one loudness. The clips are fitted to the first clip's shape and frame rate; a larger later clip "
-            "raises the size, up to 720p. "
+            "raises the size, to at most 720p. "
             "Words on screen are drawn last, spelled as given. "
             "Returns the new project id for wait_for_video_project. Does not generate media or spend credits."
         ),

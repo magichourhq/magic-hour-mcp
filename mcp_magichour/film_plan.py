@@ -209,9 +209,10 @@ def split(beats: list[FilmBeat], pictured: frozenset[str] | set[str] = frozenset
 
 
 def plan(story: FilmStory) -> dict[str, Any]:
-    story = story.model_copy(update={"beats": [   # whoever speaks on camera is seen in the beat
-        beat.model_copy(update={"subjects": [*beat.subjects, beat.on_camera]})
-        if beat.on_camera and beat.on_camera not in beat.subjects else beat for beat in story.beats]})
+    story = story.model_copy(update={"beats": [   # whoever speaks on camera is seen in the beat; an empty on_camera is nobody
+        beat.model_copy(update={"on_camera": beat.on_camera or None, "subjects": [
+            *beat.subjects, *([beat.on_camera] if beat.on_camera and beat.on_camera not in beat.subjects else [])]})
+        for beat in story.beats]})
     looks = {s.name: s.looks for s in story.subjects}
     subjects = {s.name: s for s in story.subjects}
     speakers = list(dict.fromkeys(beat.on_camera for beat in story.beats if beat.on_camera))
@@ -241,7 +242,9 @@ def plan(story: FilmStory) -> dict[str, Any]:
     heard = {"audio": True} if sound else {}
     if len(groups) > 10:   # what assemble_film joins
         problems.append(f"The story makes {len(groups)} clips; the most is 10. Use fewer beats, let more of them continue, or "
-                        "put fewer actions in a scene: a clip holds three.")
+                        "put fewer actions in a scene: a clip holds three."
+                        + (" On camera, each beat with words starts a new take: give words to fewer of them."
+                           if any(beat.on_camera and beat.words for beat in story.beats) else ""))
     if unknown:   # the prompts need every subject's looks
         return {"ok": False, "problems": problems}
     for n, group in enumerate(groups):
@@ -296,7 +299,8 @@ def plan(story: FilmStory) -> dict[str, Any]:
             ]
             if subjects[speaker].picture:   # the take has its picture's shape: set it to the film's, or it would set the film's
                 steps += [{"tool": "wait_for_video_project", "arguments": {"id": "<id from create_talking_photo>"}},
-                          {"tool": "reframe_video", "arguments": {"id": "<id from create_talking_photo>", "aspect_ratio": story.aspect_ratio}}]
+                          {"tool": "reframe_video", "arguments": {"id": "<id from create_talking_photo>", "aspect_ratio": story.aspect_ratio,
+                                                              **({"fit": "crop"} if held else {})}}]
         elif carried:
             steps = [
                 {"tool": "get_last_frame", "arguments": {"id": f"<id of clip {n}>"}},
@@ -310,6 +314,9 @@ def plan(story: FilmStory) -> dict[str, Any]:
         clips.append({"clip": n + 1, "beats": [i + 1 for i in group], "seconds": seconds, "steps": steps})
         if speaker and any(beat.sounds for beat in beats):
             warnings.append(f"Clip {n + 1}'s sounds are left out: {speaker}'s take on camera has only their voice.")
+        if speaker and (others := [name for name in names if name != speaker]):
+            warnings.append(f"Clip {n + 1} is {speaker}'s picture speaking, so {' and '.join(others)} can show only if that picture "
+                            "already has them. Show them in a cutaway beat.")
         if story.free and seconds > FREE_CLIP_SECONDS and not (footage or speaker):   # one beat longer than a clip
             problems.append(f"Clip {n + 1} (from beat {group[0] + 1}) is {seconds} s; a Free account makes {FREE_CLIP_SECONDS} s at most. Split the beat into beats that continue.")
         if speaker and seconds > TALK_MAX_SECONDS:
@@ -395,7 +402,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
             "duration": min(300, max(15, total + MUSIC_TAIL_SECONDS)), "style": {"prompt": story.music, "instrumental": True}}})
         last["music_id"] = "<id from generate_music>"
     faces = [{"for": f"{name}'s portrait", "steps": [
-        {"tool": "generate_image", "arguments": {"aspect_ratio": story.aspect_ratio, "style": {"prompt": PORTRAIT.format(looks=looks[name].rstrip("."), look=story.look.rstrip("."))}}},
+        {"tool": "generate_image", "arguments": {"image_count": 1, "aspect_ratio": story.aspect_ratio, "style": {"prompt": PORTRAIT.format(looks=looks[name].rstrip("."), look=story.look.rstrip("."))}}},
         {"tool": "wait_for_image_project", "arguments": {"id": "<id from generate_image>"}}]} for name in portraits]
     return {
         "ok": True, "seconds": total, **({"portraits": faces} if faces else {}), "clips": clips, "sound": sound, "warnings": warnings,
