@@ -1,6 +1,8 @@
-"""A film made clip by clip: the plan a chat model follows. Read-only; no account access or media generation."""
+"""A film made clip by clip: the plan a chat model follows, with its price. Read-only; no media generation."""
 
+import asyncio
 import re
+from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
 from fastmcp import FastMCP
@@ -8,6 +10,8 @@ from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
 from .media_tools import TEXT_SIZES, check_text
+from .openapi_auth import current_authorization_header
+from .openapi_policies import VIDEO_QUOTE_TOOLS
 
 CLIP_MAX_SECONDS = 15   # one generation holds a look this long; a longer scene is cut and continued from its last frame
 CLIP_MAX_ACTIONS = 3    # more in one generation, and the model merges or drops actions (the interns' runs)
@@ -377,7 +381,55 @@ def plan(story: FilmStory) -> dict[str, Any]:
     }
 
 
-def register_film_plan(mcp: FastMCP) -> None:
+def quote(step: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
+    """The API's estimate for a step: its path and fields. None: the step costs nothing."""
+    tool, given = step["tool"], step["arguments"]
+    if tool in VIDEO_QUOTE_TOOLS:
+        return "/v1/estimate/video", {"tool": VIDEO_QUOTE_TOOLS[tool], **{
+            name: given[name] for name in ("end_seconds", "model", "resolution", "audio") if name in given}}
+    if tool == "ai_voice_generator_create_audio":
+        return "/v1/estimate/audio", {"tool": "ai-voice-generator", "character_count": len(given["style"]["prompt"])}
+    if tool == "generate_music":
+        return "/v1/estimate/audio", {"tool": "ai-music-generator", "duration": given["duration"]}
+    return None
+
+
+async def price(film: dict[str, Any], api: Callable[[], Any]) -> None:
+    """Adds the film's price and the account's balance to its plan, and what to do when the balance is short. The plan
+    stays without a price when any part of it cannot be read: a total with a clip missing would mislead."""
+    quotes = [(part, found) for part, steps in [*((clip, clip["steps"]) for clip in film["clips"]), *((sound, [sound]) for sound in film["sound"])]
+              for step in steps if (found := quote(step))]
+    if not quotes:   # only the user's own footage
+        return
+    async with api() as client:
+        async def read(path: str, fields: dict[str, Any] | None = None) -> dict[str, Any]:
+            response = await client.get(path, params=fields, headers={"Authorization": current_authorization_header()}, timeout=10)
+            response.raise_for_status()
+            return response.json()
+        account, *prices = await asyncio.gather(read("/v1/account"), *(read(*found) for _, found in quotes), return_exceptions=True)
+    if any(isinstance(answer, BaseException) for answer in (account, *prices)):
+        return
+    for (part, _), estimate in zip(quotes, prices):
+        part["credits"] = estimate["estimated_credits"]
+    credits, balance = sum(part["credits"] for part, _ in quotes), account["credits"]
+    film["cost"] = {"credits": credits, "balance": balance}
+    told = f"The film costs {credits} credits and the account has {balance}. "
+    if credits <= balance:
+        told += "Tell the user both before making anything, then carry on. "
+    elif account["auto_reload"]["status"] in ("active", "auto_reload_pending"):
+        told += "Auto Reload is on: it adds credits as they run low, charged to the saved card. Tell the user this and both numbers before making anything, then carry on. "
+    elif (fits := film["seconds"] * balance // credits) < CLIP_MIN_SECONDS or any(clip["steps"][0]["tool"] == "trim_video" for clip in film["clips"]):
+        # footage costs nothing, so a shorter film with it is not cheaper by its length
+        told += "Make nothing: tell the user both, and offer the film once they have the credits. "
+    else:
+        film["cost"]["fits_seconds"] = fits
+        told += (f"Make nothing of this plan: the film would stop part way. The balance covers about {fits} s. If the story is yours and the user named no "
+                 f"length, do not stop to ask: plan it again at {fits} s, with its hook and its close, make that, and tell them what the longer one costs. "
+                 f"If they named a length, or gave the scenes or lines themselves, tell them both numbers and offer {fits} s now, or this film once they have the credits. ")
+    film["how"] = told + "This is the price as planned: if the user chose a model or resolution, price the clips with estimate_video and use that total instead. " + film["how"]
+
+
+def register_film_plan(mcp: FastMCP, api: Callable[[], Any]) -> None:
     @mcp.tool(
         name="plan_film",
         title="Plan a film",
@@ -392,9 +444,13 @@ def register_film_plan(mcp: FastMCP) -> None:
             "as beats first. With no story from the user, write one: a hook first, then the body, then the close; "
             "for an ad, aim the hook and the close at its audience and end on a call to action in the narrator's line, with "
             "no made-up price, date or web address; for an explainer or a list, one point per beat. Fill the length: no stretching, no pauses. "
-            "Does not generate media, read the account or spend credits; the clips and sound it lists do."
+            "The plan comes back with its price and the account's balance. "
+            "Does not generate media or spend credits; the clips and sound it lists do."
         ),
         annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False),
     )
-    def plan_film(story: FilmStory) -> dict[str, Any]:
-        return plan(story)
+    async def plan_film(story: FilmStory) -> dict[str, Any]:
+        film = plan(story)
+        if film["ok"]:
+            await price(film, api)
+        return film
