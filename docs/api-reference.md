@@ -446,7 +446,7 @@ Estimate video credits
 - `end_seconds` (query, required): The `end_seconds` of the create request. Used by every tool.
 - `start_seconds` (query, optional): The `start_seconds` of the create request, for tools whose create request has it. Defaults to 0.
 - `model` (query, optional): The `model` of the create request. Used by `image-to-video`, `text-to-video`, `ai-ugc-ad`, `ai-video-editor`, `character-replace`. `image-to-video` and `text-to-video` default to `default`, the model the create request picks for your plan, resolution and duration. For `ai-video-editor`, omit the...
-- `resolution` (query, optional): The `resolution` of the create request. Used by `image-to-video`, `text-to-video`, `ai-ugc-ad`, `ai-video-editor`, `character-replace`, `audio-to-video`, `ai-video-translator`, `ai-video-upscaler`, `face-swap`. `image-to-video`, `text-to-video` and `ai-video-editor` default to the resolution the...
+- `resolution` (query, optional): The `resolution` of the create request. Used by `image-to-video`, `text-to-video`, `ai-ugc-ad`, `ai-video-editor`, `character-replace`, `audio-to-video`, `ai-video-translator`, `ai-video-upscaler`, `face-swap`. `image-to-video`, `text-to-video`, `ai-video-editor` and `character-replace` default to...
 - `audio` (query, optional): The `audio` of the create request. Used by `image-to-video`, `text-to-video`. Defaults to `false`.
 - `mode` (query, optional): The `style.mode` of the create request. Used by `character-replace`. Defaults to `replace`.
 - `has_video_reference` (query, optional): Whether any of the create request's `references` is a video. Used by `text-to-video`. Defaults to `false`.
@@ -1090,6 +1090,7 @@ Get audio details
 - `created_at` (string, required):
 - `enabled` (boolean, required): Whether this resource is active. If false, it is deleted.
 - `credits_charged` (integer, required): The amount of credits deducted from your account to generate the audio. We charge credits right when the request is made.
+- `duration_seconds` (number, optional): Measured duration in seconds of the completed audio. Omitted when no measurement is available.
 - `downloads` (array, required):
   items:
     - `url` (string, required):
