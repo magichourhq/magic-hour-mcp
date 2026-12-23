@@ -27,6 +27,14 @@ PROJECT_WAIT_OUTPUT_SCHEMA = {
     "additionalProperties": True,
 }
 
+AUDIO_WAIT_OUTPUT_SCHEMA = {
+    **PROJECT_WAIT_OUTPUT_SCHEMA,
+    "properties": {
+        **PROJECT_WAIT_OUTPUT_SCHEMA["properties"],
+        "duration_seconds": {"type": "number", "description": "Length of a completed WAV recording, such as a generated voice: create_talking_photo's end_seconds."},
+    },
+}
+
 WORKFLOW_GUIDE_OUTPUT_SCHEMA = {
     "type": "object",
     "description": "Static workflow planning guidance. Does not verify account access, eligibility, current price or output quality.",

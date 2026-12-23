@@ -46,7 +46,7 @@ from .chatgpt_media import (
     CHATGPT_CHECKOUT_TOOLS, ChatGPTFile, ProjectType, add_chatgpt_media_inputs,
     is_chatgpt_request, is_openai_request, prepare_chatgpt_media, with_curated_voices, without_inline_voice_enum,
 )
-from .helper_schemas import PROJECT_WAIT_OUTPUT_SCHEMA
+from .helper_schemas import AUDIO_WAIT_OUTPUT_SCHEMA, PROJECT_WAIT_OUTPUT_SCHEMA
 from .openapi_auth import BearerPassthroughAuth, BearerPassthroughMiddleware, current_authorization_header
 from .mcp_errors import APIErrorRecoveryMiddleware, UnsupportedResolutionMiddleware, install_structured_tool_errors
 from .oauth_compat import MCPToolOAuthMiddleware, create_oauth_compatibility_app, install_oauth_list_tools
@@ -695,7 +695,9 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "Joins finished clips, in order, into one film (or takes a single one) and lays a narration and music over it, then saves the "
             "film as a new video project on the connected account. The last step of a film made clip by clip. "
             "Each narration line starts at its own time; the music starts with the film, sits under the narrator and "
-            "fades out at the end; the clips' own sound is lowered under both, and the film is set to one loudness. The clips are fitted to the first clip's size and frame rate. "
+            "fades out at the end; the clips' own sound is lowered under both unless clips_talk says people speak in it, "
+            "and the film is set to one loudness. The clips are fitted to the first clip's shape and frame rate; a larger later clip "
+            "raises the size, to at most 720p. "
             "Words on screen are drawn last, spelled as given; so are captions of the narrator's lines, in time with the voice. "
             "Returns the new project id for wait_for_video_project. Does not generate media or spend credits."
         ),
@@ -733,7 +735,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
 
         def edit(sources: list[Path], out: Path) -> Path:
             clips, sounds = sources[:len(ids)], sources[len(ids):]
-            film = media_tools.join(clips, out.with_name("joined.mp4"), gains=media_tools.speech_gains(clips, talking, bool(under)) if talking else None)
+            film = media_tools.join(clips, out.with_name("joined.mp4"), up_to=1280, gains=media_tools.speech_gains(clips, talking, bool(under)) if talking else None)
             # from the clips as they came out: a clip a little shorter or longer than planned does not move the later lines and words off their pictures
             lengths = [media_tools.probe(clip)["seconds"] for clip in clips] if sounds or texts else []
             drawn: list[dict[str, Any]] = []
@@ -907,7 +909,8 @@ def register_custom_tools(mcp: FastMCP) -> None:
         description=(
             'Polls an audio project until it completes, errors, is canceled or times out. Use with '
             'the id returned by an audio create tool. Read-only; returns the project and download '
-            'URLs, with optional inline audio previews sharing an 8 MiB total limit. After a '
+            'URLs, the duration_seconds of a WAV recording such as a generated voice, and optional '
+            'inline audio previews sharing an 8 MiB total limit. After a '
             'timeout, resume with the same id rather than creating another generation. Use signed '
             'download URLs exactly as returned.'
         ),
@@ -918,7 +921,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
             },
         },
         app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
-        output_schema=PROJECT_WAIT_OUTPUT_SCHEMA,
+        output_schema=AUDIO_WAIT_OUTPUT_SCHEMA,
         annotations=ToolAnnotations(title="Wait for Audio Project", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False),
     )
     async def wait_for_audio_project(
@@ -929,7 +932,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         max_inline_downloads: Annotated[int, Field(description="Maximum number of previews to include. Zero or negative disables previews; previews share an 8 MiB total limit.")] = 4,
         max_bytes_per_download: Annotated[int, Field(description="Positive maximum raw bytes per preview, capped by the remaining 8 MiB total budget. Larger outputs remain available by URL.")] = DEFAULT_MEDIA_FETCH_MAX_BYTES,
     ) -> ToolResult:
-        return await _wait_for_project_result(
+        result = await _wait_for_project_result(
             "audio",
             id,
             poll_interval_seconds,
@@ -938,6 +941,12 @@ def register_custom_tools(mcp: FastMCP) -> None:
             max_inline_downloads=max_inline_downloads,
             max_bytes_per_download=max_bytes_per_download,
         )
+        urls = _project_download_urls(result.structured_content or {})
+        if result.structured_content and result.structured_content.get("status") == "complete" and urls:
+            if seconds := await _recording_seconds(urls[0]):
+                result.structured_content["duration_seconds"] = seconds
+                result.content.append(TextContent(type="text", text=f"The recording is {seconds} s long."))
+        return result
 
     _register_media_fetch_tool(mcp, "image")
     _register_media_fetch_tool(mcp, "audio")
@@ -1403,6 +1412,24 @@ def _declared_size(response: httpx.Response) -> int:
     value = response.headers.get("Content-Length", "")
     encoded = response.headers.get("Content-Encoding", "identity") != "identity"   # decoded size may differ
     return int(value) if value.isascii() and value.isdigit() and not encoded else 0
+
+
+async def _recording_seconds(download_url: str) -> float | None:
+    """A WAV recording's length, rounded down so that a clip made to it does not run past its end; None when it cannot be read."""
+    try:
+        _require_file_host(download_url, urlparse(MCP_APP_MEDIA_ORIGIN).hostname or "", purpose="Download")
+        async with _pooled("files", build_files_client) as client:
+            async with client.stream("GET", download_url, headers={"Range": "bytes=0-4095"}) as response:
+                response.raise_for_status()
+                head = b""
+                async for chunk in response.aiter_bytes():
+                    head += chunk
+                    if len(head) >= 4096:
+                        break
+    except (ToolError, httpx.HTTPError):
+        return None
+    seconds = media_tools.wav_seconds(head)
+    return math.floor(seconds * 100) / 100 if seconds else None
 
 
 async def _fetch_media_bytes(download_url: str, expected_prefix: str, max_bytes: int) -> tuple[bytes, str]:

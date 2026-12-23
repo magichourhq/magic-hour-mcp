@@ -166,9 +166,12 @@ def frame_filter(width: int, height: int, target_w: int, target_h: int, how: str
     return f"split[a][b];[a]{cover},boxblur={blur}:2[bg];[b]{inside}[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2", "fill"
 
 
-def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int] | None = None, gains: list[float] | None = None) -> Path:
+def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int] | None = None, gains: list[float] | None = None,
+         up_to: int = 0) -> Path:
     """Hard cuts, in the order given. Every clip is fitted to `size` (default: the first clip's size) and to the first clip's frame rate, and gets a sound track.
     A clip of another shape is cropped to fill the frame, or filled with a blur when a crop loses too much (frame_filter).
+    up_to: without `size`, a later clip larger than the first raises the frame, keeping the first clip's shape, to that
+    clip's long side, stopping at a long side of up_to and a short side of 9/16 of it (1280: 720p).
     audio=False: every clip is made silent. gains: dB for each clip's sound."""
     infos = [probe(f) for f in files]
     if any(not i["width"] for i in infos):
@@ -176,10 +179,14 @@ def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int]
     for info in infos:   # as shown: an attached camera file can have pixels that are not square, and each clip's graph makes them square
         info["width"] = round(info["width"] * info["sar"])
     width, height = size or (infos[0]["width"] - infos[0]["width"] % 2, infos[0]["height"] - infos[0]["height"] % 2)
+    if up_to and not size:
+        longest = min(up_to, max(max(i["width"], i["height"]) for i in infos))
+        grow = max(1.0, min(longest / max(width, height), up_to * 9 / 16 / min(width, height)))
+        width, height = round(width * grow / 2) * 2, round(height * grow / 2) * 2
     with tempfile.TemporaryDirectory() as folder:   # the working files go even when a step fails
         parts = []
         for i, (file, info) in enumerate(zip(files, infos)):
-            part = Path(folder) / f"part{i}.mp4"
+            part = Path(folder) / f"part{i}.mov"
             silent = ["-i", str(file), "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-map", "0:v:0", "-map", "1:a:0", "-shortest"]
             # apad + -shortest: the sound ends with the picture, or the next clip would start late and the picture freeze
             sound = ["-i", str(file), "-af", f"volume={gains[i] if gains else 0:.2f}dB,apad", "-shortest"] if audio and info["audio"] else silent
@@ -187,11 +194,12 @@ def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int]
             # -t: -shortest alone let the endless sound of a still 1080p card run 15 s past its 3 s picture
             length = ["-t", f"{info['seconds']:.3f}"] if info["seconds"] else []
             _ffmpeg([*sound, *length, "-vf", f"scale=iw*sar:ih,setsar=1,{graph},fps={infos[0]['fps'] or 24:.3f},format=yuv420p",
-                     *H264, "-c:a", "aac", "-ar", "48000", "-ac", "2", str(part)])
+                     *H264, "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", str(part)])
             parts.append(part)
         listing = Path(folder) / "parts.txt"
         listing.write_text("".join(f"file '{p}'\n" for p in parts))
-        _ffmpeg(["-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(out)])
+        # the sound is encoded once, here: copying each part's AAC added some 30 ms of delay at every cut, and lips fell behind
+        _ffmpeg(["-f", "concat", "-safe", "0", "-i", str(listing), "-c:v", "copy", "-af", "aresample=async=1:first_pts=0", "-c:a", "aac", str(out)])
     return out
 
 
@@ -251,16 +259,36 @@ def add_sound(video: Path, sound: Path, out: Path, keep_own: bool = True, volume
 # The levels are the interns', set by ear over their test films and measured (ENG-7084, their #241).
 MUSIC_UNDER_SPEECH_DB = 9    # music under the narrator (18, then 12, left too little music)
 EFFECTS_UNDER_DB = 10        # the clips' own sound under narration or music
+MATCH_DB = 10                # the most the narrator is turned down to the level of people speaking in the clips
 TARGET_LUFS = -16.0          # the whole film: social video
 SPEECH_RAISE_DB = 15         # the most a clip in which people speak is raised: more brings up the noise of one where nobody is heard
 DUCK_RAMP = 0.3              # seconds to go down or up
 DUCK_BRIDGE = 1.0            # a gap shorter than this between two lines stays lowered (no pumping)
 
 
-def loudness(file: Path, seconds: float | None = None) -> float | None:
-    """Integrated loudness in LUFS of the file, or of its first `seconds`; None when nothing is heard."""
+
+
+def wav_seconds(head: bytes) -> float | None:
+    """A WAV recording's length, from the first bytes of the file; None when they do not say."""
+    if head[:4] != b"RIFF" or head[8:12] != b"WAVE":
+        return None
+    at, rate = 12, 0
+    while at + 8 <= len(head):
+        chunk, size = head[at:at + 4], struct.unpack_from("<I", head, at + 4)[0]
+        if chunk == b"fmt " and at + 20 <= len(head):
+            rate = struct.unpack_from("<I", head, at + 16)[0]   # bytes a second
+        elif chunk == b"data":   # a recording written as a stream leaves the size at 0 or all ones
+            return size / rate if rate and 0 < size < 0xFFFFFFFF else None
+        at += 8 + size + size % 2
+    return None
+
+
+def loudness(file: Path, seconds: float | None = None, without: str = "") -> float | None:
+    """Integrated loudness in LUFS of the file, or of its first `seconds`; None when nothing is heard.
+    without: an ffmpeg expression of t that is 1 where the sound is not counted."""
     cut = ["-t", f"{seconds:.3f}"] if seconds else []
-    found = re.findall(r"I:\s+(-?\d+\.?\d*) LUFS", _ffmpeg([*cut, "-i", str(file), "-af", "ebur128", "-vn", "-f", "null", "-"], capture=True))
+    heard = f"volume='1-{without}':eval=frame,ebur128" if without else "ebur128"
+    found = re.findall(r"I:\s+(-?\d+\.?\d*) LUFS", _ffmpeg([*cut, "-i", str(file), "-af", heard, "-vn", "-f", "null", "-"], capture=True))
     return float(found[-1]) if found and float(found[-1]) > -69 else None
 
 

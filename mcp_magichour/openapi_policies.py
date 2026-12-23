@@ -104,7 +104,9 @@ API_TOOL_METADATA = {
         "create_talking_photo",
         "Create talking photo",
         "Use a still portrait and an existing speech recording to make the portrait speak. "
-        "A written script needs audio first. For a prepared ad image and written script, use "
+        "A written script needs audio first (ai_voice_generator_create_audio); set end_seconds to "
+        "its duration_seconds. For a talking head, presenter or lesson made from text, plan_film "
+        "plans the portrait, voice and clips. For a prepared ad image and written script, use "
         "create_spoken_ad_video. For existing video and replacement audio, use "
         "create_lip_sync_video. The video is at most as long as the recording: asked longer, it repeats "
         "the recording's start (8 s asked for a 4.8 s line: the first words again at 4.9 s). Starts a "
@@ -223,9 +225,9 @@ API_TOOL_METADATA = {
         "Create video from text",
         "Generates a video from a text prompt, with optional supported reference inputs and model "
         "settings. If the user has not specified an aspect ratio, choose it for where the video "
-        "will be used, such as 9:16 for TikTok or Reels. To animate an existing starting image, "
-        "use create_video_from_image. For a story with several scenes, characters who talk to each other, or a film with a narrator or "
-        "music track, and no references but photos of its people or products, call plan_film first when it is listed and make each "
+        "will be used, such as 9:16 for TikTok or Reels. To animate a starting image, "
+        "use create_video_from_image. For a story with several scenes, characters talking to each other or to camera, or a film with "
+        "narration or music, and no references but photos of its people or products, call plan_film first when it is listed and make each "
         "clip it lists: one long generation loses the story. Words spoken in the shot stay in the prompt. Starts a "
         "background job that costs credits; returns a project id for wait_for_video_project.",
     ),
