@@ -1,0 +1,11 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "magic-hour-mcp",
+  "version": "0.1.3",
+  "description": "Create images, video and audio or retrieve an existing Magic Hour project by ID.",
+  "author": { "name": "Magic Hour", "url": "https://magichour.ai" },
+  "homepage": "https://magichour.ai/mcp",
+  "repository": "https://github.com/magichourhq/magic-hour-mcp",
+  "license": "Apache-2.0",
+  "keywords": ["mcp", "image-generation", "video-generation", "audio"]
+}
