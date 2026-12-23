@@ -77,6 +77,9 @@ REFERENCE_GROUPS: dict[str, tuple[tuple[str, ...], str, dict[ProjectType, tuple[
     "swap_face_in_photo": (("assets", "face_mappings"), "new_face", {"image": ("replacement_faces", 5)}),
 }
 
+# The API needs start_seconds and video_source here. The rest of the call already says both.
+VIDEO_SOURCE_TOOLS = frozenset({"swap_face_in_video", "create_lip_sync_video", "restyle_video"})
+
 
 class ChatGPTFile(BaseModel):
     download_url: str = Field(min_length=1, description="Exact HTTPS download URL supplied for the native ChatGPT attachment, including its signed query.")
@@ -219,6 +222,17 @@ def add_chatgpt_media_inputs(tool: Tool) -> None:
     asset_alternatives: dict[str, list[str]] = {}
     alternatives = []
 
+    if tool.name in VIDEO_SOURCE_TOOLS:
+        schema["required"].remove("start_seconds")
+        properties["start_seconds"]["default"] = 0
+        assets["required"].remove("video_source")
+        asset_properties["video_source"]["description"] = "Omit: it follows from the video or youtube_url you send."
+        alternatives.append({"anyOf": [
+            {"required": ["video"]},
+            *({"required": ["assets"], "properties": {"assets": {"required": [field]}}}
+              for field in ("video_file_path", "youtube_url")),
+        ]})
+
     for media_type, tools in ASSET_FIELDS.items():
         for name, field in tools.get(tool.name, {}).items():
             if field not in asset_properties:
@@ -230,9 +244,6 @@ def add_chatgpt_media_inputs(tool: Tool) -> None:
                 description = "The ChatGPT photo to use as the video's first frame."
             if max_items is not None:
                 description += " Keep the files in the order the user requested."
-            source = f"{media_type}_source"
-            if "file" in asset_properties.get(source, {}).get("enum", []):
-                description += f" Set assets.{source} to file."
             properties[name] = _file_schema(description, max_items)
             attachment_names.append(name)
             asset_alternatives.setdefault(field, []).append(name)
@@ -297,6 +308,16 @@ def add_chatgpt_media_inputs(tool: Tool) -> None:
             "if their roles are unclear. If a file fails, ask the user to attach it again "
             "and keep the requested settings."
         )
+
+
+def fill_video_source(arguments: dict[str, Any]) -> dict[str, Any]:
+    assets = arguments.get("assets", {})
+    from_file = "video" in arguments or "video_file_path" in assets
+    return {
+        "start_seconds": 0,
+        **arguments,
+        "assets": {"video_source": "file" if from_file else "youtube", **assets},
+    }
 
 
 def prepare_chatgpt_media(

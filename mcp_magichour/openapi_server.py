@@ -43,7 +43,7 @@ from starlette.staticfiles import StaticFiles
 from . import media_tools
 from .app_events import app_events
 from .chatgpt_media import (
-    CHATGPT_CHECKOUT_TOOLS, ChatGPTFile, ProjectType, add_chatgpt_media_inputs,
+    CHATGPT_CHECKOUT_TOOLS, ChatGPTFile, ProjectType, VIDEO_SOURCE_TOOLS, add_chatgpt_media_inputs, fill_video_source,
     is_chatgpt_request, is_openai_request, prepare_chatgpt_media, with_curated_voices, without_inline_voice_enum,
 )
 from .helper_schemas import AUDIO_WAIT_OUTPUT_SCHEMA, PROJECT_WAIT_OUTPUT_SCHEMA
@@ -243,6 +243,9 @@ class _ChatGPTMediaMiddleware(ToolMiddleware):
         if in_chatgpt and context.message.name in {"wait_for_image_project", "wait_for_audio_project"}:
             # ChatGPT shows the result card, and inline previews can overflow the conversation.
             original = {**original, "include_inline_downloads": False}
+            context = context.copy(message=context.message.model_copy(update={"arguments": original}))
+        if context.message.name in VIDEO_SOURCE_TOOLS:
+            original = fill_video_source(original)
             context = context.copy(message=context.message.model_copy(update={"arguments": original}))
         arguments, uploads = prepare_chatgpt_media(context.message.name, original)
         if not uploads:
