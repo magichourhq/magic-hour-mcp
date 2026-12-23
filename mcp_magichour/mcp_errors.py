@@ -65,7 +65,7 @@ class APIErrorRecoveryMiddleware(Middleware):
                                 "If that call fails, link https://magichour.ai/pricing#credit-pack. "
                                 "If the user asks about a subscription, show https://magichour.ai/pricing. "
                                 "Ask them to use the same Magic Hour account and return here to continue. "
-                                "A qualifying pack purchase or successful Auto Reload unlocks premium models and resolutions in the web editor only. API and MCP plan limits still apply. "
+                                "On Free, a qualifying pack purchase or successful Auto Reload also gives Creator-level model and resolution access on supported MCP tools. "
                                 "When the user asks to continue, refresh get_account_info and recheck the "
                                 "original request's eligibility; balance alone is not proof. Preserve supplied "
                                 "media and explicit settings. Do not purchase, change plans or retry "
@@ -75,7 +75,10 @@ class APIErrorRecoveryMiddleware(Middleware):
                                 402,
                                 "Explain which part of the request requires a subscription if the API says. "
                                 "Offer [View plans](https://magichour.ai/pricing) and an option on the current plan "
-                                "if you can verify it. Name a plan only if verified to unlock the requested settings. "
+                                "if you can verify it. On Free, a qualifying credit pack also gives Creator-level access on "
+                                "supported tools without a subscription. When Creator covers the request, offer a one-time "
+                                "pack through create_credit_checkout too. "
+                                "Name a plan only if verified to unlock the requested settings. "
                                 "Preserve the request. Ask before changing explicit settings, and wait for the user "
                                 "to continue after any plan change. Recheck eligibility and credits before submitting.",
                             ),
@@ -84,6 +87,9 @@ class APIErrorRecoveryMiddleware(Middleware):
                                 "Explain the specific model, duration or resolution limit reported by the API. "
                                 "Offer an option on the current plan if you can verify it. When a plan change can "
                                 "resolve the reported limit, offer [View plans](https://magichour.ai/pricing). "
+                                "On Free, a qualifying credit pack also gives Creator-level model, duration and resolution "
+                                "access on supported tools without a subscription. When Creator covers the reported limit, "
+                                "offer a one-time pack through create_credit_checkout too. "
                                 "Name a plan only if verified to unlock the requested settings. Preserve the request. "
                                 "Ask before changing explicit settings, and wait for the user to continue after any "
                                 "plan change. Recheck eligibility and credits before submitting.",

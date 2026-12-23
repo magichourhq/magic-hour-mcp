@@ -202,7 +202,7 @@ def workflow_guide(workflow: str) -> dict:
             "This guide reads static documentation only; it spends no generation credits and does not verify account access.",
             "Inspect the current creation tool schema and check model eligibility and estimated credits before generating.",
             "Check request credits at https://docs.magichour.ai/api-reference/models.md and with the available read-only credit estimators. "
-            "Compare subscription and credit-pack terms at https://docs.magichour.ai/billing/overview.md. A qualifying credit pack purchase or successful Auto Reload unlocks premium models and resolutions in the web editor. Each generation still uses credits. API and MCP requests still follow your plan’s model and resolution limits. "
+            "Compare subscription and credit-pack terms at https://docs.magichour.ai/billing/overview.md. On Free, a qualifying credit pack purchase or successful Auto Reload gives Creator-level model and resolution access in the web editor and on supported API and MCP tools. Each generation still uses credits. "
             "Match the model, resolution, audio, duration and reference inputs.",
             "An effective annual allocation assumes use of all included credits; it is not a standalone per-output purchase. This static guide is not an account-specific price or eligibility quote.",
             "In ChatGPT, prefer the matching attachment fields. When a path is needed, use upload_chatgpt_image or upload_chatgpt_media. "
@@ -213,7 +213,7 @@ def workflow_guide(workflow: str) -> dict:
             "Record the initial credits_charged with the project ID. Reconcile that entry with "
             "the terminal project response's credits_charged when available.",
             "A timeout or failed inline download is not permission to create a replacement job. Resume the same project id; after completion, retrieve its existing download URLs.",
-            "Commercial use requires a paid subscription, credit-pack purchase or agreed paid usage-based arrangement, plus rights to the assets used. Check current terms at https://magichour.ai/terms-of-service.",
+            "Commercial use requires a paid subscription, credit-pack purchase or agreed paid usage-based arrangement, plus rights to the assets used. A qualifying credit pack also covers commercial use of eligible outputs created earlier and saved to the same Magic Hour account. Check current terms at https://magichour.ai/terms-of-service.",
         ],
     }
 

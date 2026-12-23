@@ -837,7 +837,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         title="Create Credit Checkout",
         description=(
             "Returns a checkout link for a one-time credit pack purchase on the connected Magic Hour account. "
-            "A qualifying credit pack purchase or successful Auto Reload unlocks premium models and resolutions in the web editor. Each generation still uses credits. API and MCP requests still follow your plan’s model and resolution limits. Pass credit_shortfall from an insufficient_credits refusal to start with enough packs. "
+            "On Free, a qualifying credit pack purchase or successful Auto Reload gives Creator-level model and resolution access in the web editor and on supported API and MCP tools. Each generation still uses credits. Pass credit_shortfall from an insufficient_credits refusal to start with enough packs. "
             "Charges nothing; the user pays on the checkout page. Show checkout_url unchanged."
         ),
         annotations=ToolAnnotations(title="Create Credit Checkout", readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),
