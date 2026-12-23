@@ -111,8 +111,8 @@ API_TOOL_METADATA = {
         "Create talking photo",
         "Use a still portrait and an existing speech recording to make the portrait speak. "
         "A written script needs audio first (ai_voice_generator_create_audio); set end_seconds to "
-        "its duration_seconds. For a talking head, presenter or lesson made from text, plan_film "
-        "plans the portrait, voice and clips. For a prepared ad image and written script, use "
+        "its duration_seconds. For a talking head, presenter or lesson made from text, use "
+        "plan_film: its clips speak the lines. For a prepared ad image and written script, use "
         "create_spoken_ad_video. For existing video and replacement audio, use "
         "create_lip_sync_video. The video is at most as long as the recording: asked longer, it repeats "
         "the recording's start (8 s asked for a 4.8 s line: the first words again at 4.9 s). Starts a "

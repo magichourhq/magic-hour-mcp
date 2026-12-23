@@ -155,7 +155,7 @@ WORKFLOWS = {
         "api_docs_url": f"{DOCS}/api-reference/video-projects/ai-talking-photo",
         "creation_tool": "create_talking_photo",
         "steps": [
-            "Use a portrait and an existing approved recording. This tool cannot turn text into speech: from a script, make the audio with ai_voice_generator_create_audio, and a portrait with generate_image when the user gave no picture. For a talking head, presenter or lesson with several parts, call plan_film and set on_camera on the spoken beats.",
+            "Use a portrait and an existing approved recording. This tool cannot turn text into speech: from a script, make the audio with ai_voice_generator_create_audio, and a portrait with generate_image when the user gave no picture. For a talking head, presenter or lesson with several parts, call plan_film and set said_by on the spoken beats.",
             "Reuse the supplied portrait and recording, preserving the person's likeness and audio performance. Colorize or edit the portrait only when requested; wait for any requested image edit before animating it.",
             "Call create_talking_photo with the image and audio attachments or their existing Magic Hour paths. Include the full sentence in the selected segment (for a generated voice, end_seconds is wait_for_audio_project's duration_seconds), then wait_for_video_project.",
         ],
