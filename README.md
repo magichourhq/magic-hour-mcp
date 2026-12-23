@@ -45,7 +45,7 @@ Use the [workload evaluation guide](https://docs.magichour.ai/integration/evalua
 to compare a finished image or video job, including its inputs, model, settings,
 output and cost. Use the Markdown tables for [model limits and credit costs](https://docs.magichour.ai/api-reference/models.md)
 and [billing options](https://docs.magichour.ai/billing/overview.md). The
-[Kling 3.0 annual example](https://docs.magichour.ai/billing/subscription-pricing.md#kling-30-annual-pricing-example)
+[Kling 3.0 annual example](https://docs.magichour.ai/billing/subscription-pricing#kling-3-0-annual-pricing-example)
 shows the upfront payment and effective cost when all credits are used.
 Audio, higher resolutions, and video-reference inputs change credit usage.
 
