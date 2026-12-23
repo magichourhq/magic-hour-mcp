@@ -156,6 +156,20 @@ VIDEO_NEXT_STEP = (
     "this video, such as the next clip or assemble_film in a plan_film plan. Once it is complete, carry on with the "
     "plan as its how text says, without waiting for the user unless the plan says to ask."
 )
+# ChatGPT checks the account when someone connects the app, and many chats end there with nothing made.
+ACCOUNT_NEXT_STEP = (
+    "If the user has already asked for something, carry on with it. If they only set up or checked the connection, "
+    "say that it works and how many credits they have, then ask what to make first: a video from an idea, a photo "
+    "turned into a video, or a face swap in a photo or video. Say what each one needs from them, such as a photo to "
+    "attach. Create nothing until they choose."
+)
+# About 3 in 10 ChatGPT users who get a video price never go on to make the video.
+VIDEO_ESTIMATE_NEXT_STEP = (
+    "If the user asked for this video and the cost fits the credits they have now, make it with these same settings. "
+    "Do not stop to ask whether the cost is fine. If they only asked for the price, or want to approve it first, give "
+    "the cost and wait. If they do not have enough credits, say how many it needs and how many they have, then offer "
+    "the longest version that fits. Never rely on Auto Reload to cover the cost unless they agree to it."
+)
 # For the model, with each film. A clip made again on its own left a jump: the next clip starts from its old last frame
 FILM_CHANGES = (
     "When the user wants something in this film changed, make again only what they asked about, then call assemble_film with "
@@ -1645,6 +1659,10 @@ class _ProjectResultCard(ToolMiddleware):
                 "message": VIDEO_ACCEPTED_MESSAGE,
                 "next_step": VIDEO_NEXT_STEP,
             }
+        elif context.message.name == "get_account_info" and project and project.get("credits"):
+            result.structured_content = {**project, "next_step": ACCOUNT_NEXT_STEP}
+        elif context.message.name == "estimate_video" and project and project.get("estimated_credits"):
+            result.structured_content = {**project, "next_step": VIDEO_ESTIMATE_NEXT_STEP}
         return result
 
 
