@@ -1,6 +1,7 @@
 """A film made clip by clip: the plan a chat model follows, with its price. Read-only; no media generation."""
 
 import asyncio
+import math
 import re
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
@@ -9,7 +10,7 @@ from fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
-from .media_tools import TEXT_SIZES, check_text
+from .media_tools import HAN, HANGUL, KANA, TEXT_SIZES, check_text
 from .openapi_auth import current_authorization_header
 from .openapi_policies import VIDEO_QUOTE_TOOLS
 
@@ -18,11 +19,23 @@ CLIP_MAX_ACTIONS = 3    # more in one generation, and the model merges or drops 
 CLIP_MIN_SECONDS = 4    # shorter, and several video models refuse the length
 PROMPT_MAX = 2500       # the shortest prompt limit among the video models
 VOICE_WORDS_PER_SECOND = 2.5  # the narrator's pace: the interns measured 3.0 and 2.6 (22 words in 7.3 s, 16 in 6.2 s); the slower, so a line fits
-LETTERS_PER_WORD = 7  # a line also counts a word for every 7 letters: Chinese or Japanese, numbers and web addresses have few spaces
+LETTERS_PER_WORD = 7  # a line also counts a word for every 7 letters: numbers and web addresses have few spaces
+# Scripts whose letters take longer to say, and how many of them count as a word. The voice generator read 39 Chinese characters in
+# 7.5 s, 50 Japanese in 8.1 s, 47 Korean in 8.6 s and 74 Thai letters in 6.6 s
+SLOW_LETTERS = ((f"[{KANA}{HANGUL}{HAN}]", 2), ("[\u0e00-\u0e7f]", 4))
 REFERENCE_MODEL = "minimax-h3"  # the interns' model for a clip with a subject's picture: it takes named references, on every plan
+# It also speaks the lines of characters who talk. In testing it said them word for word, in the right mouth; given a voice
+# recording to follow, it added made-up words in 7 of 11 clips, so a voice is described in words.
 PICTURED_MAX_SECONDS = 30  # what it makes in one call: a scene that shows a pictured subject all through stays one clip this long (the interns' rule)
 FREE_CLIP_SECONDS = 10  # a Free account's longest video, pictured or not (FREE_DURATION_GUIDANCE in openapi_policies)
 MUSIC_TAIL_SECONDS = 2  # the interns' margin: a track a little short of what was asked still lasts the film; assembly cuts the rest
+TALK_FPS, TALK_CREDITS_PER_FRAME = 24, 2  # what 14 of them were charged on Dec 21 (6.19 s: 298, 8.2 s: 394); the API has no estimate for it
+TALK_MAX_SECONDS = 300  # the longest create_talking_photo in its default mode (realistic)
+# A talking photo moves only the face and head of what it is given: the framing and the mouth are set by this picture.
+# The quiet moment comes first: told "warm smile" in the looks, the image model drew a toothy grin that the mouth then held.
+PORTRAIT = ("A portrait of one character for a talking-head video, in a quiet moment just before they speak: calm face, mouth closed, lips together. "
+            "{looks}. {look}. Head and shoulders, centred, facing the camera and looking into the lens, the face fully visible with nothing in front of it. "
+            "Lips closed, no teeth showing. No text, no captions.")
 # The three checks below are the interns', each from a paid run that went wrong (their evidence is in the messages).
 ENTERS = re.compile(r"\b(enters?|entering|walks? (?:in|up|over|into)|arrives?|comes? (?:in|over|into)|joins?|appears?|steps? in(?:to)?|(?:walk|run|step)(?:s|ing)? (?:in|into)|runs? (?:in|up))\b", re.I)
 FRAMING = re.compile(r"\b(close|medium|wide|two[- ]shot|over[- ]the[- ]shoulder|from behind|aerial|overhead|top[- ]down)\b", re.I)
@@ -48,6 +61,10 @@ class FilmSubject(BaseModel, extra="forbid"):
         "right in every shot. Never use generate_image for a real person or product: it invents the look. For a made-up "
         "character in more than one clip, make one picture with generate_image and use its download URL, so every clip "
         "shows the same character."))
+    sounds_like: str | None = Field(None, max_length=120, description=(
+        "For one who talks (said_by): their voice, repeated in every clip so it stays close: age, tone, pace, accent (a man of 50, "
+        "warm and low, slow, Texan accent)."))
+    voice: str | None = Field(None, description="The id of a voice from voices_list, not its name, when they speak on camera; omit for the film's voice.")
 
 
 class FilmBeat(BaseModel, extra="forbid"):
@@ -71,13 +88,25 @@ class FilmBeat(BaseModel, extra="forbid"):
         "True when it carries on from the beat before: same place, same people, no cut. Keep one motion that goes on "
         "(a logo forming, a jump and its landing) together this way. A beat in a new place does not continue: a clip "
         "that starts from the last one's final frame stays in that place whatever the text says. A beat that continues with a "
-        "new framing starts a new clip from the last frame, where the camera moves to it."))
+        "new framing starts a new clip from the last frame, where the camera moves to it; in a film with said_by it stays in the clip."))
     sounds: str | None = Field(None, max_length=200, description=(
         "What this beat sounds like, made with the clip (an espresso machine hissing, milk steaming). Any beat with sounds makes "
-        "every clip with sound; some models charge more for it. Not speech and not music: the narrator and music are their own tracks."))
+        "every clip with sound; some models charge more for it. Not speech and not music: the narrator and music are their own tracks, "
+        "and a character's words go in says."))
     says: str | None = Field(None, max_length=400, description=(
-        "A narrator's line, if any. It starts when this beat starts and must end before the next line: the narrator says about "
-        f"{VOICE_WORDS_PER_SECOND} words a second (10 words in 4 s). Fill that time; a line that is short leaves silence."))
+        "The line spoken in this beat, if any: by the narrator, by the subject in on_camera, or by the character in said_by. Only the words that "
+        "are heard: how a character says them (whispering, laughing) goes in text. It starts when this beat starts and "
+        f"must end before the next line: about {VOICE_WORDS_PER_SECOND} words a second (10 words in 4 s), or 5 characters of Chinese, Japanese or Korean. Fill that time; a line that is short leaves silence."))
+    said_by: str | None = Field(None, description=(
+        "The name of the subject who says this beat's line in the scene, lips moving: characters who talk to each other. Omit for the "
+        "narrator. One beat is one line by one character; the answer is the next beat, which continues, also in a closer or new framing: "
+        "a beat that does not continue draws the room and the faces again. List everyone in the shot in subjects, frame them so the "
+        "speaker's face is seen, and leave the talking out of text: it is what they do as they say it."))
+    on_camera: str | None = Field(None, description=(
+        "The name of the subject who speaks this beat's says to the viewer, lips in sync: a presenter, teacher, host, founder "
+        "or anyone talking to camera. The clip is their picture (or a portrait the plan makes from their looks and the film's "
+        "look) speaking the line, so it lasts as long as the line. A video model's clip with a narrator over it does not "
+        "lip-sync. Leave out for a narrator's voiceover, and for characters who talk to each other (said_by). Beats of one speaker that continue are one take."))
     captions: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default=[], max_length=40, description=(
         "Only when the user wants captions or subtitles: says, word for word, cut where a speaker would take a breath into phrases of "
         "2 to 5 words (up to 28 letters, or 12 Chinese or Japanese characters). Assembly shows each while it is said. For subtitles "
@@ -102,11 +131,11 @@ class FilmStory(BaseModel, extra="forbid"):
     subjects: list[FilmSubject] = Field(default=[], max_length=6)
     beats: list[FilmBeat] = Field(min_length=1, max_length=20, description=(
         "The story, in order. Beats that continue share a clip of up to 15 s and three actions (30 s when a subject with a picture "
-        "is in every one of them: a clip cut from a last frame cannot take the picture; 10 s for either on a Free account); "
+        "is in every one of them and has no said_by: a clip cut from a last frame cannot take the picture; 10 s for either on a Free account); "
         "the film has at most 10 clips."))
     free: bool = Field(False, description=(
         f"True when get_account_info's tier is Free: its videos are at most {FREE_CLIP_SECONDS} s, so the clips are cut shorter."))
-    voice: str | None = Field(None, description="The narrator: a voice_name from voices_list. Omit to choose one when the plan comes back.")
+    voice: str | None = Field(None, description="The voice of the narrator and of anyone on camera: the id of a voice from voices_list, not its name. Omit to choose one when the plan comes back.")
     music: str | None = Field(None, max_length=300, description=(
         "The music under the film: genre, mood, instruments. A reel, an ad or a social post gets music unless the user says "
         "otherwise; omit for none."))
@@ -115,6 +144,16 @@ class FilmStory(BaseModel, extra="forbid"):
 
 def actions(beat: FilmBeat) -> int:
     return 1 + beat.text.count(";")   # not "then": a beat says how its one action ends with it
+
+
+def spoken_words(line: str) -> float:
+    """How many words of VOICE_WORDS_PER_SECOND the line takes to say."""
+    words = sum(map(str.isdigit, line))   # a digit is said as a word or more
+    for letters, per_word in SLOW_LETTERS:
+        if slow := re.findall(letters, line):   # their marks (, 。) are not words: the paces above include the pauses
+            words += len(slow) / per_word
+            line = " ".join(re.sub(rf"{letters}|[^\w\s]", "", line).split())
+    return words + max(len(line.split()), round(len(line) / LETTERS_PER_WORD))
 
 
 def shot_changes(beats: list[FilmBeat]) -> set[int]:
@@ -134,13 +173,20 @@ def split(beats: list[FilmBeat], pictured: frozenset[str] | set[str] = frozenset
     from the last frame). A clip cut off this way starts from the last frame of the one before.
     pictured: subjects with a picture; a clip made from text (not continued) that shows one in every beat holds up to
     PICTURED_MAX_SECONDS: it takes the picture, and a clip from a last frame cannot.
-    shots: cut at new shots; dropped (the shots stay in their clips, with the warning) when the cuts make a plan refuses (more than 10
+    shots: cut at new shots, except in a film whose characters talk: REFERENCE_MODEL cut to them inside the clip as written, and a
+    clip per line changed the look and the voices. Dropped (the shots stay in their clips, with the warning) when the cuts make a plan refuses (more than 10
     clips, or one under CLIP_MIN_SECONDS) and the split without them does not.
-    free: every clip holds up to FREE_CLIP_SECONDS. A beat with footage is a clip of its own."""
+    free: every clip holds up to FREE_CLIP_SECONDS. A beat with footage is a clip of its own.
+    A clip of someone speaking on camera (on_camera) holds only their beats that continue, up to TALK_MAX_SECONDS."""
     seconds = lambda clip: sum(beats[i].seconds for i in clip)
-    photo = lambda clip: not beats[clip[0]].continues and pictured.intersection(*(beats[i].subjects for i in clip))
-    fits = lambda clip: (len(clip) == 1 or not any(beats[i].footage for i in clip)) and seconds(clip) <= (
-        FREE_CLIP_SECONDS if free else PICTURED_MAX_SECONDS if photo(clip) else CLIP_MAX_SECONDS)
+    photo = lambda clip: not beats[clip[0]].continues and not any(beats[i].said_by for i in clip) and pictured.intersection(*(beats[i].subjects for i in clip))
+    def fits(clip: list[int]) -> bool:
+        speakers = {beats[i].on_camera for i in clip}
+        if speakers != {None}:   # one take of one speaker; a later title would need the line's timing, unknown until it is made
+            return len(speakers) == 1 and not any(beats[i].words for i in clip[1:]) and seconds(clip) <= TALK_MAX_SECONDS
+        return (len(clip) == 1 or not any(beats[i].footage for i in clip)) and seconds(clip) <= (
+            FREE_CLIP_SECONDS if free else PICTURED_MAX_SECONDS if photo(clip) else CLIP_MAX_SECONDS)
+    short = lambda clip: seconds(clip) < CLIP_MIN_SECONDS and not beats[clip[0]].on_camera   # a talking photo has no such floor
     count = lambda clip: sum(actions(beats[i]) for i in clip)
     def keeps(clip: list[int], n: int) -> bool:   # a shot cut at beat n would lose a picture in a beat that joins this clip without it
         grown = list(clip)
@@ -151,17 +197,17 @@ def split(beats: list[FilmBeat], pictured: frozenset[str] | set[str] = frozenset
                 return True
             grown.append(j)
         return False
-    changes = shot_changes(beats) if shots else set()
+    changes = shot_changes(beats) if shots and not any(beat.said_by for beat in beats) else set()
     cut: list[list[int]] = []
     for n, beat in enumerate(beats):   # no cut on actions or shots before a clip is long enough to make; no cut on a shot that
-        if (n and beat.continues and fits([*cut[-1], n]) and (seconds(cut[-1]) < CLIP_MIN_SECONDS   # would lose a picture
+        if (n and beat.continues and fits([*cut[-1], n]) and (beat.on_camera or seconds(cut[-1]) < CLIP_MIN_SECONDS   # would lose a picture
                 or (count(cut[-1]) + actions(beat) <= CLIP_MAX_ACTIONS and (n not in changes or keeps(cut[-1], n))))):
             cut[-1].append(n)
         else:
             cut.append([n])
     clips: list[list[int]] = []
     for clip in cut:   # a leftover too short to make takes the last beat of the clip before, or else goes back into it (with the warning)
-        if clips and beats[clip[0]].continues and seconds(clip) < CLIP_MIN_SECONDS:
+        if clips and beats[clip[0]].continues and short(clip):
             moved = [clips[-1][-1], *clip]
             movable = seconds(clips[-1][:-1]) >= CLIP_MIN_SECONDS <= seconds(moved) and fits(moved) and count(moved) <= CLIP_MAX_ACTIONS
             back = clips[-1] + clip   # a short new shot goes back rather than take the old shot's end, within the action limit
@@ -187,10 +233,10 @@ def split(beats: list[FilmBeat], pictured: frozenset[str] | set[str] = frozenset
         return pull(out, i) if seconds(clip) < CLIP_MIN_SECONDS else pull(out, i - 1) if seconds(before) < CLIP_MIN_SECONDS else out
     def pulled(clips: list[list[int]]) -> list[list[int]]:
         for i in range(len(clips)):
-            if seconds(clips[i]) < CLIP_MIN_SECONDS:
+            if short(clips[i]):
                 clips = pull(clips, i) or clips
         return clips
-    bad = lambda clips: len(clips) > 10 or any(seconds(clip) < CLIP_MIN_SECONDS and not beats[clip[0]].footage for clip in clips)   # plan refuses these
+    bad = lambda clips: len(clips) > 10 or any(short(clip) and not beats[clip[0]].footage for clip in clips)   # plan refuses these
     if shots and bad(clips):   # the split without shot cuts first, as before; then each with its cuts moved back
         plain = split(beats, pictured, False, free)
         return next((option for option in (plain, pulled(clips), pulled(plain)) if not bad(option)), clips)
@@ -198,15 +244,32 @@ def split(beats: list[FilmBeat], pictured: frozenset[str] | set[str] = frozenset
 
 
 def plan(story: FilmStory) -> dict[str, Any]:
+    story = story.model_copy(update={"beats": [   # whoever talks is seen in the beat; an empty on_camera is nobody
+        beat.model_copy(update={"on_camera": beat.on_camera or None, "subjects": list(dict.fromkeys(
+            [*beat.subjects, *(name for name in (beat.said_by, beat.on_camera) if name)]))})
+        for beat in story.beats]})
     looks = {s.name: s.looks for s in story.subjects}
+    voices = {s.name: s.sounds_like for s in story.subjects if s.sounds_like}
+    subjects = {s.name: s for s in story.subjects}
+    speakers = list(dict.fromkeys(beat.on_camera for beat in story.beats if beat.on_camera))
     unknown = sorted({name for beat in story.beats for name in beat.subjects} - set(looks))
     problems = [f"Beats name subjects that are not listed: {', '.join(unknown)}."] if unknown else []
     if story.beats[0].continues:
         problems.append("Beat 1 cannot continue: nothing comes before it.")
     problems += [f"Beat {n + 1} has footage, so it cannot continue: the user's video is a clip of its own." for n, beat in enumerate(story.beats) if beat.footage and beat.continues]
+    problems += [f"Beat {n + 1} has said_by, so it needs says: the line {beat.said_by} speaks." for n, beat in enumerate(story.beats) if beat.said_by and not beat.says]
+    problems += [f"Beat {n + 1} has footage, so leave said_by out: the user's video has its own sound." for n, beat in enumerate(story.beats) if beat.said_by and beat.footage]
+    talkers = {beat.said_by for beat in story.beats if beat.said_by}
     drawn: dict[str, list[int]] = {}   # a subject with no picture -> the clips made from text that show it
-    changes, groups, clips, warnings, shot = shot_changes(story.beats), split(story.beats, {s.name for s in story.subjects if s.picture}, free=story.free), [], [], set()
-    pictures = {s.name: s.picture for s in story.subjects if s.picture}
+    problems += [f"Beat {n + 1} has said_by and on_camera; use one: said_by for characters who talk to each other, on_camera for someone who talks to the viewer." for n, beat in enumerate(story.beats) if beat.said_by and beat.on_camera]
+    problems += [f"Beat {n + 1} is on camera, so it needs says: the line {beat.on_camera} speaks." for n, beat in enumerate(story.beats) if beat.on_camera and not beat.says]
+    problems += [f"Beat {n + 1} has footage, so leave on_camera out: the user's video is shown with its own sound." for n, beat in enumerate(story.beats) if beat.on_camera and beat.footage]
+    # a speaker with no picture gets a portrait; where clips made from a prompt show them too, it is also their reference there
+    portraits = {name: f"<download url of {name}'s portrait>" for name in speakers if name in subjects and not subjects[name].picture}
+    prompted = {name for beat in story.beats if not beat.on_camera for name in beat.subjects}
+    pictures = {s.name: s.picture or portraits[s.name] for s in story.subjects
+                if (s.picture or s.name in portraits) and (s.name in prompted or s.name not in speakers)}
+    changes, groups, clips, warnings, shot = shot_changes(story.beats), split(story.beats, set(pictures), free=story.free), [], [], set()
     tags: dict[str, str] = {}   # a pictured subject's reference name, as the API takes it: a letter first, unique ignoring case
     for name in pictures:
         tag = re.sub(r"[^A-Za-z0-9_-]+", "_", name).strip("_-")
@@ -215,33 +278,43 @@ def plan(story: FilmStory) -> dict[str, Any]:
             tag += "_"
         tags[name] = tag
     # every clip on it: one model keeps one look. A Free account that names a model must ask for 480p
-    chosen = {"model": REFERENCE_MODEL, **({"resolution": "480p"} if story.free else {})} if tags else {}
-    sound = any(beat.sounds for beat in story.beats)   # every clip or none: sound that cuts in and out between clips
-    heard = {"audio": True} if sound else {}
+    chosen = {"model": REFERENCE_MODEL, **({"resolution": "480p"} if story.free else {})} if tags or talkers else {}
+    sound = bool(talkers) or any(beat.sounds for beat in story.beats if not beat.on_camera)   # every clip or none: sound that cuts in and out between clips
+    heard = {"audio": sound}
     if len(groups) > 10:   # what assemble_film joins
         problems.append(f"The story makes {len(groups)} clips; the most is 10. Use fewer beats, let more of them continue, or "
-                        "put fewer actions in a scene: a clip holds three.")
+                        "put fewer actions in a scene: a clip holds three."
+                        + (" On camera, each beat with words starts a new take: give words to fewer of them."
+                           if any(beat.on_camera and beat.words for beat in story.beats) else ""))
     if unknown:   # the prompts need every subject's looks
         return {"ok": False, "problems": problems}
     for n, group in enumerate(groups):
         beats, at, shots = [story.beats[i] for i in group], 0, []
         for beat in beats:
-            shots.append(f"{at}-{at + beat.seconds} s: {beat.text}" + (f" Sound: {beat.sounds.rstrip('.')}." if beat.sounds else ""))
+            # The line is joined to the action: in the interns' runs a talking verb in a sentence of its own gave made-up words after it
+            line = f"{beat.text.rstrip('. ')}, and {beat.said_by} says, word for word: \"{beat.says}\"" if beat.said_by else beat.text
+            if beat.said_by and (others := [name for name in beat.subjects if name in talkers - {beat.said_by}]):   # not a product
+                line += f" {' and '.join(others)} {'listen' if len(others) > 1 else 'listens'}, mouth closed."
+            shots.append(f"{at}-{at + beat.seconds} s: {line}" + (f" Sound: {beat.sounds.rstrip('.')}." if beat.sounds else ""))
             at += beat.seconds
-        seconds = at
-        carried = beats[0].continues   # the scene was too long for one clip: this one starts where the last ended
+        seconds, speaker = at, beats[0].on_camera
+        line = " ".join(beat.says or "" for beat in beats) if speaker else ""
+        if speaker:   # the take lasts as long as its line: planned by the slower of the two, so the music is not short
+            seconds = max(seconds, math.ceil(spoken_words(line) / VOICE_WORDS_PER_SECOND))
+        carried = beats[0].continues and not speaker   # the scene was too long for one clip: this one starts where the last ended
         names = list(dict.fromkeys(name for beat in beats for name in beat.subjects))
         pictured = [] if carried else [name for name in names if name in tags]   # image to video takes no references
         # The interns' tested wording for a picture reference
-        shown = [f"{f'@{tags[name]} is the reference for ' if name in pictured else ''}{name}: {looks[name].rstrip('.')}." for name in names]
+        shown = [f"{f'@{tags[name]} is the reference for ' if name in pictured else ''}{name}: {looks[name].rstrip('.')}." + (
+            f" {name}'s voice: {voices[name].rstrip('.')}." if name in voices and any(beat.said_by == name for beat in beats) else "") for name in names]
         if pictured:
             guides = " and ".join(f"@{tags[name]}" for name in pictured)
             shown.append(f"Use {guides} as {'likeness guides' if len(pictured) > 1 else 'a likeness guide'}, not "
                          f"{'pasted photos' if len(pictured) > 1 else 'a pasted photo'}. Build the scene around {'them' if len(pictured) > 1 else 'it'}.")
-        for name in names if not carried and not beats[0].footage else []:
+        for name in names if not carried and not beats[0].footage and not speaker else []:
             if name not in tags:
                 drawn.setdefault(name, []).append(n + 1)
-        held = n + 1 < len(groups) and story.beats[groups[n + 1][0]].continues
+        held = n + 1 < len(groups) and story.beats[groups[n + 1][0]].continues and not story.beats[groups[n + 1][0]].on_camera
         # The sentences are the interns' tested wording: without "first frame" a carried clip redrew the people.
         prompt = " ".join([
             f"A {seconds}-second {story.aspect_ratio} clip. {story.look}",
@@ -252,9 +325,10 @@ def plan(story: FilmStory) -> dict[str, Any]:
             *shown, *shots,
             # no hold before a new shot: the next clip moves the camera, and a motion would stop for a second
             *([f"End with everyone from the last action still in frame{'' if groups[n + 1][0] in changes else ', held still for the last second'}."] if held else []),
+            *(["After the last line nobody speaks." if any(beat.said_by for beat in beats) else "Nobody speaks."] if talkers else []),
             "Each action happens once, in this order. No repeated shots, no title cards, no captions, no other scenes.",
             # the interns' sentence; music is one track for the whole film, added at assembly
-            *(["Sound: only the sounds of the scene itself. No music."] if sound else []),
+            *([f"Sound: only {'the voices and ' if any(beat.said_by for beat in beats) else ''}the sounds of the scene itself. No music."] if sound else []),
         ])
         if footage := beats[0].footage:   # the user's own video, cut to its beat and set to the film's shape: nothing is generated
             start = beats[0].footage_start
@@ -264,6 +338,19 @@ def plan(story: FilmStory) -> dict[str, Any]:
                 {"tool": "wait_for_video_project", "arguments": {"id": "<id from trim_video>"}},   # reframe reads a finished project
                 # crop when the next clip starts from its last frame: a fill's blurred bars would carry into it
                 {"tool": "reframe_video", "arguments": {"id": "<id from trim_video>", "aspect_ratio": story.aspect_ratio, **({"fit": "crop"} if held else {})}}]
+        elif speaker:   # the line first: the talking photo lasts as long as its recording
+            steps = [
+                {"tool": "ai_voice_generator_create_audio", "arguments": {"style": {"prompt": line, "voice_name": (
+                    subjects[speaker].voice or story.voice or "<one voice_name from voices_list, the same for all their lines>")}}},
+                {"tool": "wait_for_audio_project", "arguments": {"id": "<id from ai_voice_generator_create_audio>"}},
+                {"tool": "create_talking_photo", "arguments": {"assets": {
+                    "image_file_path": subjects[speaker].picture or portraits[speaker], "audio_file_path": "<download url from wait_for_audio_project>"},
+                    "start_seconds": 0, "end_seconds": "<duration_seconds from wait_for_audio_project>"}},
+            ]
+            if subjects[speaker].picture:   # the take has its picture's shape: set it to the film's, or it would set the film's
+                steps += [{"tool": "wait_for_video_project", "arguments": {"id": "<id from create_talking_photo>"}},
+                          {"tool": "reframe_video", "arguments": {"id": "<id from create_talking_photo>", "aspect_ratio": story.aspect_ratio,
+                                                              **({"fit": "crop"} if held else {})}}]
         elif carried:
             steps = [
                 {"tool": "get_last_frame", "arguments": {"id": f"<id of clip {n}>"}},
@@ -275,12 +362,21 @@ def plan(story: FilmStory) -> dict[str, Any]:
                 "end_seconds": seconds, "aspect_ratio": story.aspect_ratio, "style": {"prompt": prompt}, **chosen, **heard,
                 **({"references": [{"name": tags[name], "file_path": pictures[name]} for name in pictured]} if pictured else {})}}]
         clips.append({"clip": n + 1, "beats": [i + 1 for i in group], "seconds": seconds, "steps": steps})
-        if story.free and seconds > FREE_CLIP_SECONDS and not footage:   # one beat longer than a clip
+        if speaker and any(beat.sounds for beat in beats):
+            warnings.append(f"Clip {n + 1}'s sounds are left out: {speaker}'s take on camera has only their voice.")
+        if speaker and (others := [name for name in names if name != speaker]):
+            warnings.append(f"Clip {n + 1} is only {speaker}'s picture speaking, so it will not add {' or '.join(others)}. "
+                            "Show what is missing in a cutaway beat.")
+        if story.free and seconds > FREE_CLIP_SECONDS and not (footage or speaker):   # one beat longer than a clip
             problems.append(f"Clip {n + 1} (from beat {group[0] + 1}) is {seconds} s; a Free account makes {FREE_CLIP_SECONDS} s at most. Split the beat into beats that continue.")
-        if seconds < CLIP_MIN_SECONDS and not footage:
-            problems.append(f"Clip {n + 1} (from beat {group[0] + 1}) is {seconds} s; a clip is at least {CLIP_MIN_SECONDS} s. Lengthen it, or "
-                            + ("set continues to false: a beat cannot join footage." if carried and story.beats[group[0] - 1].footage else "shorten the beats before it so it joins them."))
-        if len(prompt) > PROMPT_MAX and not footage:
+        if speaker and seconds > TALK_MAX_SECONDS:
+            problems.append(f"Clip {n + 1}'s lines take about {seconds} s; a take on camera is at most {TALK_MAX_SECONDS} s. Cut words, or set continues to false on a later beat.")
+        if seconds < CLIP_MIN_SECONDS and not (footage or speaker):
+            problems.append(f"Clip {n + 1} (from beat {group[0] + 1}) is {seconds} s; a clip is at least {CLIP_MIN_SECONDS} s. Lengthen it"
+                            + ("." if carried and story.beats[group[0] - 1].on_camera else
+                               ", or set continues to false: a beat cannot join footage." if carried and story.beats[group[0] - 1].footage
+                               else ", or shorten the beats before it so it joins them."))
+        if len(prompt) > PROMPT_MAX and not (footage or speaker):
             problems.append(f"Clip {n + 1}'s prompt is {len(prompt)} characters; the most is {PROMPT_MAX}. Shorten look, the subjects' looks or the beats' text.")
         # who the last frame shows: the subjects of the beat that ends the clip before. A subject is fine if the first beat that shows it says it comes in
         there = set(story.beats[group[0] - 1].subjects) if carried else None
@@ -298,7 +394,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
                 f"Clip {n + 1} starts from the last frame of clip {n}, so it takes no pictures, and {' and '.join(lost)} "
                 f"{'is' if len(lost) == 1 else 'are'} not in that frame: the model draws {'them' if len(lost) > 1 else 'it'} from the words alone. "
                 f"Set continues to false on beat {group[0] + 1}, or show {' and '.join(lost)} in beat {group[0]} already.")
-        if sum(map(actions, beats)) > CLIP_MAX_ACTIONS and not footage:   # one beat with several, or beats too short to cut into two clips
+        if sum(map(actions, beats)) > CLIP_MAX_ACTIONS and not (footage or speaker):   # one beat with several, or beats too short to cut into two clips
             warnings.append(
                 f"Clip {n + 1} holds about {sum(map(actions, beats))} actions in {seconds} s. After three, the model merges or drops actions (in testing, "
                 "seven in 12 s: a man rose into the air with the plane; three: he stayed on the sand). Give each action its own beat that "
@@ -309,7 +405,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
             if k and shot and framing(beat.text) - shot:
                 changed.append(beat)
             shot = framing(beat.text) or shot
-        if changed:
+        if changed and not talkers and not speaker:
             warnings.append(
                 f"Clip {n + 1} changes the shot with no cut ({changed[0].text[:40]}...). The model turns a new shot inside a clip into an unclear move (in testing, "
                 "close two-shot then wide from behind: a second umbrella came in front of the camera). " + (
@@ -325,11 +421,15 @@ def plan(story: FilmStory) -> dict[str, Any]:
                 f"and the look changes. If {name} is made up, run generate_image once for a full-body picture of {name} on a plain background, in the "
                 f"film's look, check it matches the words, set it as the subject's picture and plan again. If {name} is real, ask the user for a photo.")
     total, sound, starts = sum(clip["seconds"] for clip in clips), [], [sum(b.seconds for b in story.beats[:n]) for n in range(len(story.beats))]
-    lines = [(n + 1, starts[n], beat.says) for n, beat in enumerate(story.beats) if beat.says]   # each line starts with its beat
-    for (n, at, says), (_, until, _) in zip(lines, [*lines[1:], (0, total, "")]):
-        words = max(len(says.split()), round(len(says) / LETTERS_PER_WORD)) + sum(map(str.isdigit, says))   # a digit is said as a word or more
+    spoken = [(n + 1, starts[n], beat) for n, beat in enumerate(story.beats) if beat.says]   # each line starts with its beat
+    lines = [(n, at, beat.says) for n, at, beat in spoken if not beat.on_camera and not beat.said_by]   # the narrator's; the others are in their clip
+    ends = {i: starts[group[-1]] + story.beats[group[-1]].seconds for group in groups for i in group}   # beat -> the second its clip ends
+    for (n, at, beat), (_, until, _) in zip(spoken, [*spoken[1:], (0, sum(b.seconds for b in story.beats), None)]):
+        if beat.said_by:   # a character cannot talk on into the next clip, as the narrator can
+            until = min(until, ends[n - 1])
+        words = 0 if beat.on_camera else spoken_words(beat.says)
         if words > (until - at) * VOICE_WORDS_PER_SECOND:   # in testing, 12 words in a 4 s beat ran past the film's end
-            problems.append(f"Beat {n}'s line is about {words} words: {words / VOICE_WORDS_PER_SECOND:.1f} s at the narrator's "
+            problems.append(f"Beat {n}'s line is about {words:.0f} words: {words / VOICE_WORDS_PER_SECOND:.1f} s at "
                             f"{VOICE_WORDS_PER_SECOND} words a second, and {until - at} s before the next line or the end. Cut words or make the beats longer.")
     frame = {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080)}[story.aspect_ratio]
     for n, beat in enumerate(story.beats):   # what assemble_film would refuse, after every clip is made
@@ -339,15 +439,21 @@ def plan(story: FilmStory) -> dict[str, Any]:
                     check_text(text, frame, TEXT_SIZES["normal"])
             except ValueError as error:
                 problems.append(f"Beat {n + 1}'s {kind}: {error}")
-        if beat.captions and not beat.says:
-            problems.append(f"Beat {n + 1} has captions and no narrator's line in says. Text of its own goes in words.")
+        if beat.captions and (not beat.says or beat.said_by or beat.on_camera):
+            problems.append(f"Beat {n + 1} has captions and no narrator's line in says. Text of its own goes in words; for what people say in the clips, use add_subtitles_to_video on the finished film.")
     where = {i: (c + 1, starts[i] - starts[group[0]]) for c, group in enumerate(groups) for i in group}   # beat -> its clip, seconds into it
     if problems:
         return {"ok": False, "problems": problems}
+    # over the cutaways, a lone speaker's voice unless the story names a narrator's
+    narrator = story.voice or (subjects[speakers[0]].voice if len(speakers) == 1 else None) or (
+        f"<the voice id chosen for {speakers[0]}'s lines>" if len(speakers) == 1
+        else "<the id of one voice from voices_list, the same for every line>")
     for n, at, says in lines:
         sound.append({"for": f"the line of beat {n}", "tool": "ai_voice_generator_create_audio", "arguments": {
-            "style": {"prompt": says, "voice_name": story.voice or "<one voice_name from voices_list, the same for every line>"}}})
+            "style": {"prompt": says, "voice_name": narrator}}})
     last: dict[str, Any] = {"ids": [f"<id of clip {clip['clip']}>" for clip in clips]}
+    if talkers or speakers:
+        last["clips_talk"] = [n + 1 for n, group in enumerate(groups) if any(story.beats[i].said_by or story.beats[i].on_camera for i in group)]
     if lines:
         last["narration"] = [{"id": f"<id for the line of beat {n}>", "clip": where[n - 1][0], "at": where[n - 1][1],
                               **({"captions": story.beats[n - 1].captions} if story.beats[n - 1].captions else {})} for n, _, _ in lines]
@@ -360,21 +466,27 @@ def plan(story: FilmStory) -> dict[str, Any]:
         sound.append({"for": "music_id", "tool": "generate_music", "arguments": {
             "duration": min(300, max(15, total + MUSIC_TAIL_SECONDS)), "style": {"prompt": story.music, "instrumental": True}}})
         last["music_id"] = "<id from generate_music>"
+    faces = [{"for": f"{name}'s portrait", "steps": [
+        {"tool": "generate_image", "arguments": {"image_count": 1, "aspect_ratio": story.aspect_ratio, "style": {"prompt": PORTRAIT.format(looks=looks[name].rstrip("."), look=story.look.rstrip("."))}}},
+        {"tool": "wait_for_image_project", "arguments": {"id": "<id from generate_image>"}}]} for name in portraits]
     return {
-        "ok": True, "seconds": total, "clips": clips, "sound": sound, "warnings": warnings,
-        "assemble": {"tool": "assemble_film", "arguments": last} if len(clips) > 1 or sound or texts or story.own_music else None,
+        "ok": True, "seconds": total, **({"portraits": faces} if faces else {}), "clips": clips, "sound": sound, "warnings": warnings,
+        "assemble": {"tool": "assemble_film", "arguments": last} if len(clips) > 1 or sound or texts or story.own_music or speakers or talkers else None,
         "how": (
             ("Make the footage clips first: trim_video keeps only what the video has, so if one comes out shorter than its beat, "
              "plan again with that length before anything is generated. " if any(b.footage for b in story.beats) else "") +
+            ("Make the portraits first and use each one's download url. In a speaker's clip the line comes first: its "
+             "duration_seconds is create_talking_photo's end_seconds, since a longer one repeats the first words. " if speakers else "") +
             "Make the clips in order: run each clip's steps, then wait_for_video_project, and keep its id. A clip that starts "
             "from a last frame needs the clip before it finished. Leave model and resolution out unless the user chose them "
-            f"(with subjects' pictures the clips name {REFERENCE_MODEL}: on a Free account add resolution 480p. A model the user "
+            f"(with subjects' pictures or characters who talk the clips name {REFERENCE_MODEL}: on a Free account add resolution 480p. A model the user "
             "chose replaces it only if create_video_from_text says it takes that many image references at that length, with a "
             "resolution that model offers on the account's plan in place of 480p; "
             "else tell the user the pictures would be dropped and ask; without them, plan again with no pictures); "
-            "if a chosen model makes no sound and the clips have audio, tell the user the scene sounds will be missing and drop audio. "
-            "Run the sound steps and wait_for_audio_project. Then call assemble, if there is one, with the ids filled in, and "
-            "clips_talk true if people speak in clips made with sound or in the user's footage and there is no narrator. "
+            + (f"if a chosen model makes no sound, nobody would be heard: tell the user, and keep {REFERENCE_MODEL} unless they want that. " if talkers else
+               "if a chosen model makes no sound and the clips have audio, tell the user the scene sounds will be missing and drop audio. ") +
+            "Run the sound steps and wait_for_audio_project. Then call assemble, if there is one, with the ids filled in and "
+            "clips_talk listing every clip in which people speak, such as [1, 3], the user's footage included. "
             + (f"The user's music must last the film, {total} s; a shorter track stops early, so tell the user. " if story.own_music else "") +
             "If there are warnings, fix the story and plan again before making anything, or tell the user what may go wrong."
         ),
@@ -389,6 +501,8 @@ def quote(step: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
             name: given[name] for name in ("end_seconds", "model", "resolution", "audio") if name in given}}
     if tool == "ai_voice_generator_create_audio":
         return "/v1/estimate/audio", {"tool": "ai-voice-generator", "character_count": len(given["style"]["prompt"])}
+    if tool == "generate_image":
+        return "/v1/estimate/image", {"tool": "ai-image-generator", "image_count": given["image_count"]}
     if tool == "generate_music":
         return "/v1/estimate/audio", {"tool": "ai-music-generator", "duration": given["duration"]}
     return None
@@ -397,7 +511,7 @@ def quote(step: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
 async def price(film: dict[str, Any], api: Callable[[], Any]) -> None:
     """Adds the film's price and the account's balance to its plan, and what to do when the balance is short. The plan
     stays without a price when any part of it cannot be read: a total with a clip missing would mislead."""
-    quotes = [(part, found) for part, steps in [*((clip, clip["steps"]) for clip in film["clips"]), *((sound, [sound]) for sound in film["sound"])]
+    quotes = [(part, found) for part, steps in [*((part, part["steps"]) for part in [*film.get("portraits", []), *film["clips"]]), *((sound, [sound]) for sound in film["sound"])]
               for step in steps if (found := quote(step))]
     if not quotes:   # only the user's own footage
         return
@@ -411,6 +525,8 @@ async def price(film: dict[str, Any], api: Callable[[], Any]) -> None:
         return
     for (part, _), estimate in zip(quotes, prices):
         part["credits"] = estimate["estimated_credits"]
+        if any(step["tool"] == "create_talking_photo" for step in part.get("steps", [])):
+            part["credits"] += math.ceil(TALK_FPS * part["seconds"]) * TALK_CREDITS_PER_FRAME
     credits, balance = sum(part["credits"] for part, _ in quotes), account["credits"]
     film["cost"] = {"credits": credits, "balance": balance}
     told = f"The film costs {credits} credits and the account has {balance}. "
@@ -436,8 +552,11 @@ def register_film_plan(mcp: FastMCP, api: Callable[[], Any]) -> None:
         description=(
             "Turns a story into the tool calls that make it as one film: the clips, each with its prompt and how it "
             "starts, the narration and music, and the final assemble_film call. Use for a video with more than one "
-            "shot, or with narration or music, and when the user asks for a plan or storyboard of such a video before anything is made: "
-            "it is free, and the plan it returns is the one the tools can make. A single shot goes straight to create_video_from_text. "
+            "shot, with narration or music, with characters who talk to each other (says with said_by), or with anyone speaking to camera (a talking "
+            "head, presenter, lesson, training video or spoken ad), and when the user asks for a plan or storyboard of such a video before anything is made: "
+            "it is free, and the plan it returns is the one the tools can make. Otherwise a single shot goes straight to "
+            "create_video_from_text. For someone speaking to camera, set on_camera on their beats so their lips match; "
+            "cutaways are other beats with a narrator line in the same voice. "
             "Photos of its people or products go in as the subjects' pictures, the user's own videos as beats' footage and music "
             "they attached as own_music; other reference files are not for this tool. "
             "Call get_account_info first: on the Free tier set free, or the longer clips are refused. Write the story "
