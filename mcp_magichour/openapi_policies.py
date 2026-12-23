@@ -379,6 +379,28 @@ API_TOOL_METADATA = {
     ),
 }
 
+# From artStyleConfig in the web app: the presets whose version runs without a reference picture.
+RESTYLE_VIDEO_ONLY_STYLES = (
+    "3D Render, Airbender, Android, Anime Warrior, Armored Knight, Assassin's Creed, Avatar, Black "
+    "Spiderman, Bold Anime, Celestial Skin, Chinese Swordsmen, Cyberpunk, Cypher, Dark Fantasy, Future "
+    "Bot, Futuristic Fantasy, Ghibli Anime, Gundam, Illustration, Ink, Ink Poster, Jinx, Knight, Link, "
+    "Marble, Mech, Naruto, Neon Dream, No Art Style, Oil Painting, On Fire, Painterly Anime, Pixar, Power "
+    "Armor, Power Ranger, Radiant Anime, Realistic Anime, Realistic Pixar, Retro Anime, Samurai Bot, "
+    "Sharp Anime, Soft Anime, Starfield, The Void, Tomb Raider, Underwater, Van Gogh, Viking, Western "
+    "Anime, Wu Kong, Wuxia Anime, Zelda"
+)
+RESTYLE_VIDEO_ONLY_V2_STYLES = (
+    "Boba Fett, Clay, Comic, Dragonball Z, GTA, Ghost, Hologram, Impressionism, Lego, Mario, Master "
+    "Chief, Minecraft, Mystique, Origami, Pixel, Retro Sci-Fi, Samurai, Solid Snake, Spartan, Street "
+    "Fighter, Studio Ghibli, Sub-Zero, Watercolor"
+)
+RESTYLE_STYLE_GUIDANCE = (
+    f"With only a video, these work: {RESTYLE_VIDEO_ONLY_STYLES}. "
+    f"These work too when you send version `v2`: {RESTYLE_VIDEO_ONLY_V2_STYLES}. "
+    "Every other style is refused without a reference picture, width and height. If the user wants one of those "
+    "or a style not listed and has no picture, use edit_video and describe the style in its prompt."
+)
+
 # Reviewer-facing parameter copy describes selection without ranking models.
 GENERATION_PARAMETER_DESCRIPTIONS = {
     "/v1/video-import": {("assets",): "The uploaded video and its poster image."},
@@ -456,8 +478,7 @@ GENERATION_PARAMETER_DESCRIPTIONS = {
     },
     "/v1/video-to-video": {
         ("style",): "Art preset, rendering version, model and prompt controls for restyling the video.",
-        ("style", "art_style"): "Art-style preset to apply to the source video. The preset determines "
-        "the default rendering version, model and prompt; check their compatibility before generation.",
+        ("style", "art_style"): RESTYLE_STYLE_GUIDANCE,
         ("style", "prompt_type"): "`default` uses the art style's preset prompt and ignores `prompt`. "
         "`custom` uses the supplied `prompt`; v1 still adds its LoRA prompt to apply the art style. "
         "`append_default` appends the preset prompt to the supplied `prompt`.",
