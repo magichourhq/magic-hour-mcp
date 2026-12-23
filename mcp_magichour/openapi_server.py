@@ -170,6 +170,13 @@ VIDEO_ESTIMATE_NEXT_STEP = (
     "the cost and wait. If they do not have enough credits, say how many it needs and how many they have, then offer "
     "the longest version that fits. Never rely on Auto Reload to cover the cost unless they agree to it."
 )
+# ChatGPT cannot show a checkout link, so this is what a Free user can do when credits run out.
+FREE_DAILY_CREDITS = (
+    "Free accounts can claim 100 free credits a day, a limited number of times. To claim, open https://magichour.ai/create "
+    "signed in to this same account, open the profile menu at the top right and choose Claim 100 daily credits. Earn credits "
+    "in the same menu has more. Mention this only when the user is short of credits, and say where to click. The new balance "
+    "shows here after the claim."
+)
 # For the model, with each film. A clip made again on its own left a jump: the next clip starts from its old last frame
 FILM_CHANGES = (
     "When the user wants something in this film changed, make again only what they asked about, then call assemble_film with "
@@ -1659,8 +1666,13 @@ class _ProjectResultCard(ToolMiddleware):
                 "message": VIDEO_ACCEPTED_MESSAGE,
                 "next_step": VIDEO_NEXT_STEP,
             }
-        elif context.message.name == "get_account_info" and project and project.get("credits"):
-            result.structured_content = {**project, "next_step": ACCOUNT_NEXT_STEP}
+        elif context.message.name == "get_account_info" and project:
+            account = dict(project)
+            if project.get("credits"):
+                account["next_step"] = ACCOUNT_NEXT_STEP
+            if project.get("tier") == "free" and is_openai_request(context):
+                account["free_daily_credits"] = FREE_DAILY_CREDITS
+            result.structured_content = account
         elif context.message.name == "estimate_video" and project and project.get("estimated_credits"):
             result.structured_content = {**project, "next_step": VIDEO_ESTIMATE_NEXT_STEP}
         return result
