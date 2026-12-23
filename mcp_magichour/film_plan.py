@@ -417,7 +417,13 @@ async def price(film: dict[str, Any], api: Callable[[], Any]) -> None:
     if credits <= balance:
         film["cost"]["left"] = balance - credits
         told += f"That leaves {balance - credits}. "
-        if redo := max((clip.get("credits", 0) for clip in film["clips"]), default=0):   # the user's footage costs nothing
+        redo = chain = 0
+        for clip in reversed(film["clips"]):   # redoing a clip means redoing those that start from its last frame
+            chain += clip.get("credits", 0)   # the user's footage costs nothing
+            redo = max(redo, chain)
+            if clip["steps"][0]["tool"] != "get_last_frame":
+                chain = 0
+        if redo:
             film["cost"]["redo_scene"] = redo
             told += f"Making one scene again costs up to {redo}. "
         told += "Tell the user these numbers before making anything, then carry on. "
