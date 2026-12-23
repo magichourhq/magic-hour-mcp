@@ -14,7 +14,9 @@ from jsonschema.protocols import Validator
 from jsonschema.validators import validator_for
 from mcp.shared.exceptions import McpError
 
-from .chatgpt_media import attachment_fields, is_openai_request, with_curated_voices
+from .chatgpt_media import (
+    ASSET_FIELDS, attachment_fields, is_chatgpt_request, is_openai_request, with_curated_voices,
+)
 from .openapi_policies import (
     IMAGE_DEFAULT_MODELS,
     SHORTER_VIDEO_GUIDANCE,
@@ -109,7 +111,15 @@ class APIErrorRecoveryMiddleware(Middleware):
                                     "Explain the specific plan limit from the API. Preserve the request and offer "
                                     "a verified option on the connected plan. Ask before changing explicit settings."
                                 )
-                            if code == "unprocessable_entity" and _has_local_asset_path(context.message.arguments):
+                            fields = _local_asset_attachments(context.message) if is_chatgpt_request(context) else {}
+                            if fields and code == "unprocessable_entity" and message.startswith("Invalid asset path"):
+                                next_action = (
+                                    "Nothing was generated or charged. This server cannot read chat-local paths. "
+                                    f"Call {context.message.name} again now with the same settings and the user's attached file in "
+                                    + " and ".join(f"{name} instead of assets.{field}" for field, name in fields.items())
+                                    + ". If a file is not attached in this chat, ask the user to attach it."
+                                )
+                            elif code == "unprocessable_entity" and _has_local_asset_path(context.message.arguments):
                                 next_action += (
                                     " Local sandbox paths such as /mnt/data/... are not uploaded API assets; "
                                     "this server cannot read the client's sandbox. Remove the local path and use the "
@@ -248,6 +258,17 @@ class UnsupportedResolutionMiddleware(Middleware):
             }}
             return ToolResult(content=json.dumps(payload), structured_content=payload, is_error=True)
         return await call_next(context)
+
+
+def _local_asset_attachments(request: mt.CallToolRequestParams) -> dict[str, str]:
+    # Each asset field sent as a chat-local path, with the attachment field that takes the same file.
+    assets = (request.arguments or {}).get("assets")
+    fields: dict[str, str] = {}
+    for tools in ASSET_FIELDS.values():
+        for name, field in tools.get(request.name, {}).items():
+            if isinstance(assets, dict) and _has_local_asset_path({"file_path": assets.get(field)}):
+                fields[field] = f"{fields[field]} or {name}" if field in fields else name
+    return fields
 
 
 def _has_local_asset_path(value: object) -> bool:
