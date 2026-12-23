@@ -475,9 +475,13 @@ SHORTER_VIDEO_GUIDANCE = (
 )
 
 # Observed from API 402 plan_upgrade_required errors; no published source. The API enforces the cap.
+_FREE_CAP_NOTE = "enforced by the API and may change. When the user gave no duration, "
+_FREE_LONGER_REQUEST = " Keep an explicitly requested longer one, explain the Free limit and ask before changing it."
+# A short first clip leaves Free credits for another try.
 _FREE_CAP_TAIL = (
-    "enforced by the API and may change. When the user gave no duration, choose one within it. "
-    "Keep an explicitly requested longer one, explain the Free limit and ask before changing it."
+    "enforced by the API and may change. On a Free plan only, when the user gave no duration, use about "
+    "5 seconds so credits are left for another try, or longer only when a spoken line needs it."
+    + _FREE_LONGER_REQUEST
 )
 _FREE_VIDEO_CAP = (
     "Free plans are currently limited to 10 seconds until a qualifying credit pack purchase or "
@@ -486,7 +490,9 @@ _FREE_VIDEO_CAP = (
 FREE_DURATION_GUIDANCE = {
     "/v1/text-to-video": _FREE_VIDEO_CAP,
     "/v1/image-to-video": _FREE_VIDEO_CAP,
-    "/v1/audio-to-video": "Free plans are currently limited to 15 seconds of output, " + _FREE_CAP_TAIL,
+    # The audio sets this length.
+    "/v1/audio-to-video": "Free plans are currently limited to 15 seconds of output, " + _FREE_CAP_NOTE
+    + "choose one within it." + _FREE_LONGER_REQUEST,
     "/v1/ai-video-editor": "Free plans are currently limited to 10 seconds of clip "
     "(`end_seconds` minus `start_seconds`), " + _FREE_CAP_TAIL
     + " Do not default to the source video's full length.",
