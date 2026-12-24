@@ -451,14 +451,18 @@ GENERATION_PARAMETER_DESCRIPTIONS = {
         "version, which may change over time. Preserve an explicitly requested version. If a completed "
         "v1 swap has duplicated or distorted mouths, offer a v2 comparison on the same short segment. "
         "This is a separately charged generation, not a retry, and still needs quality review.",
-        ("assets", "face_swap_mode"): "Choose which faces to swap. `all-faces` uses one source image "
-        "for all detected faces (`image_file_path` required). `individual-faces` uses exact "
-        "`face_mappings`.",
+        ("assets", "face_swap_mode"): "Choose which faces to swap. `all-faces` puts one source image on "
+        "every face in the video (`image_file_path` required). Use it when the user wants everyone changed or only "
+        "one person is shown. If the user asks to change one person, such as 'her' or 'the man', and others may "
+        "be shown, use `individual-faces`: run `detect_faces`, then `get_face_detection_results`, and list only "
+        "that person's faces in `face_mappings`. Unlisted faces stay unchanged.",
     },
     "/v1/face-swap-photo": {
-        ("assets", "face_swap_mode"): "Choose which faces to swap. `all-faces` uses one source image "
-        "for all detected faces (`source_file_path` required). `individual-faces` uses exact "
-        "`face_mappings`.",
+        ("assets", "face_swap_mode"): "Choose which faces to swap. `all-faces` puts one source image on "
+        "every face in the photo (`source_file_path` required). Use it when the user wants everyone changed or only "
+        "one person is shown. If the user asks to change one person, such as 'her' or 'the man', and others may "
+        "be shown, use `individual-faces`: run `detect_faces`, then `get_face_detection_results`, and list only "
+        "that person's faces in `face_mappings`. Unlisted faces stay unchanged.",
     },
     "/v1/video-to-video": {
         ("style",): "Art preset, rendering version, model and prompt controls for restyling the video.",
