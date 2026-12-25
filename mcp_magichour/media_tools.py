@@ -306,6 +306,9 @@ def add_sound(video: Path, sound: Path, out: Path, keep_own: bool = True, volume
 # A film's sound, in layers: 1 the narrator, 2 the music, 3 the clips' own sound. A layer is lowered only under a higher one.
 # The levels are the interns', set by ear over their test films and measured (ENG-7084, their #241).
 MUSIC_UNDER_SPEECH_DB = 9    # music under the narrator (18, then 12, left too little music)
+MUSIC_RISE_DB = 6            # how much it comes up while the narrator is silent: at one level all through, a pause sounded empty
+MUSIC_EVEN = "acompressor=threshold=0.01:ratio=4:attack=300:release=1500:detection=rms:knee=6"   # one generated track was 25 dB quieter for its first 13 s: nobody heard it under the voice
+MUSIC_SPARE_SECONDS = 20     # a track no more than this longer than the film was made for it, so it ends with it; a whole song plays from its start
 EFFECTS_UNDER_DB = 10        # the clips' own sound under narration or music
 MATCH_DB = 10                # the most the narrator is turned down to the level of people speaking in the clips
 TARGET_LUFS = -16.0          # the whole film: social video
@@ -377,7 +380,7 @@ def speech_gains(clips: list[Path], talking: list[int], music: bool) -> list[flo
 def film_sound(film: Path, lines: list[tuple[Path, float]], music: Path | None, out: Path, music_volume: float = 1.0,
                clips_talk: bool = False) -> Path:
     """A film's sound track mixed from its layers and set to TARGET_LUFS. lines: the narrator's lines, each a file and the second
-    it starts. The music is set MUSIC_UNDER_SPEECH_DB under the measured voice and fades out; the film's own sound goes
+    it starts. The music is set MUSIC_UNDER_SPEECH_DB under the measured voice, comes up while no line plays, and its ending is the film's; the film's own sound goes
     EFFECTS_UNDER_DB down while a line plays, and all through when there is music too. clips_talk: people speak in the clips: the
     narrator is set to their level, the music goes under both, and the film's own sound is lowered only while a line plays.
     music_volume: times the level set this way."""
@@ -398,11 +401,18 @@ def film_sound(film: Path, lines: list[tuple[Path, float]], music: Path | None, 
     if said is not None:
         voice = said
     if music:
-        track = loudness(music, seconds)   # of the part that is used
+        # Tracks end by themselves, up to 7 s before the length that was asked for. That ending is put at the film's end: a track cut
+        # there stops in the middle of a bar, and one that ended earlier left a film silent for its last seconds
+        ends = sound_end(music)
+        skip = ends - seconds if 0 < ends - seconds <= MUSIC_SPARE_SECONDS else 0.0
+        _ffmpeg(["-ss", f"{skip:.3f}", "-i", str(music), "-t", f"{seconds:.3f}", "-vn", *(["-af", MUSIC_EVEN] if voice is not None else []), "-c:a", "pcm_f32le", str(used := work / "music.wav")])
+        fade = 0.5 if skip and probe(music)["seconds"] - ends > 0.2 else 2.0   # its own ending needs no fade
+        track = loudness(used)
         # a steady bed under the voice, however loud either file came out
         level = music_volume * (10 ** ((voice - MUSIC_UNDER_SPEECH_DB - track) / 20) if voice is not None and track is not None else 1.0)
-        inputs += ["-i", str(music)]
-        chain.append(f"[{len(chain) + 1}:a]{fit},volume={level:.4f},afade=t=in:d=1,afade=t=out:st={max(0, seconds - 2):.2f}:d=2[l{len(chain)}]")
+        inputs += ["-i", str(used)]
+        rise = f"*(1+{10 ** (MUSIC_RISE_DB / 20) - 1:.4f}*(1-{under}))" if lines and not clips_talk else ""
+        chain.append(f"[{len(chain) + 1}:a]{fit},volume='{level:.4f}{rise}':eval=frame,afade=t=in:d=0.5,afade=t=out:st={max(0, seconds - fade):.2f}:d={fade}[l{len(chain)}]")
     if info["audio"]:
         depth = 1 - 10 ** (-EFFECTS_UNDER_DB / 20)
         chain.append(f"[0:a]{fit},volume='1-{depth:.4f}*({under if clips_talk or not music else '1'})':eval=frame[l{len(chain)}]")
