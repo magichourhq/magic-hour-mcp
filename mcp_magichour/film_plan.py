@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+import unicodedata
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
@@ -17,7 +18,7 @@ CLIP_MAX_SECONDS = 15   # one generation keeps its people, places and light this
 SHOT_MAX_ACTIONS = 3    # more in one shot, and the model merges or drops actions (the interns' runs)
 CLIP_MIN_SECONDS = 4    # shorter, and several video models refuse the length
 PROMPT_MAX = 5000       # FILM_MODEL takes 20,000; six shots with their subjects fit in this
-VOICE_WORDS_PER_SECOND = 2.5  # the narrator's pace: the interns measured 3.0 and 2.6 (22 words in 7.3 s, 16 in 6.2 s); the slower, so a line fits
+VOICE_WORDS_PER_SECOND = 2.5  # a character's pace, acted: 30 lines in finished clips took up to 1.2 s more than this, half of them less than 0.3 s more
 LETTERS_PER_WORD = 7  # a line also counts a word for every 7 letters: numbers and web addresses have few spaces
 # Scripts whose letters take longer to say, and how many of them count as a word. The voice generator read 39 Chinese characters in
 # 7.5 s, 50 Japanese in 8.1 s, 47 Korean in 8.6 s and 74 Thai letters in 6.6 s
@@ -90,7 +91,8 @@ class FilmBeat(BaseModel, extra="forbid"):
     says: str | None = Field(None, max_length=400, description=(
         "The line spoken in this beat, if any: by the narrator, or by the character in said_by. Only the words that are heard: how a "
         "character says them (whispering, laughing) goes in text. It starts when this beat starts and "
-        f"must end before the next line, and may run on over the beats after it: about {VOICE_WORDS_PER_SECOND} words a second (10 words in 4 s), or 5 characters of Chinese, Japanese or Korean. "
+        f"must end before the next line, and may run on over the beats after it: the narrator says 8 or 9 words in 3 s, a character 7, less when they are long, and each full stop inside "
+        "the line takes half a second; or 5 characters of Chinese, Japanese or Korean a second. "
         "The last line ends in the film's last second: no silent seconds after it. The first line starts in beat 1 and is the hook: what is odd, at stake or wrong, in under 10 words. Write as people talk: short, "
         "one real detail (a number, a place, a thing that went wrong) instead of praise. No \"meet\", \"imagine\", \"say goodbye to\", \"isn't just\", no question the viewer would answer no to."))
     said_by: str | None = Field(None, description=(
@@ -155,6 +157,16 @@ def spoken_words(line: str) -> float:
             words += len(slow) / per_word
             line = " ".join(re.sub(rf"{letters}|[^\w\s]", "", line).split())
     return words + max(len(line.split()), round(len(line) / LETTERS_PER_WORD))
+
+
+def narrator_seconds(line: str) -> float:
+    """How long the narrator takes to say the line. The narrator reads by letters and stops at marks, whatever the number of words:
+    on 137 lines timed in testing this was off by 0.3 s, words a second by 1 s."""
+    seconds = 0.1 + 0.5 * len(re.findall(r"[.?!:;]\s|[。？！]\s*(?=\S)|\d\s(?=\d)", line)) + 0.3 * len(re.findall(r"[,\u2013\u2014]\s|[、，]", line))
+    for letters, per_word in SLOW_LETTERS:
+        seconds += len(re.findall(letters, line)) / per_word / VOICE_WORDS_PER_SECOND
+        line = re.sub(letters, "", line)
+    return seconds + 0.35 * sum(map(str.isdigit, line)) + 0.062 * sum(unicodedata.category(letter)[0] in "LM" for letter in line)
 
 
 def cuts(beats: list[FilmBeat]) -> set[int]:
@@ -333,14 +345,17 @@ def plan(story: FilmStory) -> dict[str, Any]:
     lines = [line for line in spoken if not story.beats[line[0] - 1].said_by]   # the narrator's; a character's are in their clip
     ends = {i: starts[group[-1]] + story.beats[group[-1]].seconds for group in groups for i in group}   # beat -> the second its clip ends
     for (n, at, says), (_, until, _) in zip(spoken, [*spoken[1:], (0, total, "")]):
-        if story.beats[n - 1].said_by:   # a character cannot talk on into the next clip, as the narrator can
-            until = min(until, ends[n - 1])
+        if not story.beats[n - 1].said_by:
+            if (lasts := narrator_seconds(says) + 0.3) > until - at:
+                problems.append(f"Beat {n}'s line takes the narrator about {lasts:.1f} s, and there are {until - at} s before the next line or the end. Cut words or make the beats longer.")
+            continue
+        until = min(until, ends[n - 1])   # a character cannot talk on into the next clip, as the narrator can
         words = spoken_words(says)
         if words > (until - at) * VOICE_WORDS_PER_SECOND:   # in testing, 12 words in a 4 s beat ran past the film's end
             problems.append(f"Beat {n}'s line is about {words:.0f} words: {words / VOICE_WORDS_PER_SECOND:.1f} s at "
                             f"{VOICE_WORDS_PER_SECOND} words a second, and {until - at} s before the next line or the end. Cut words or make the beats longer.")
     for (n, at, says), (m, until, _) in zip(lines, lines[1:]):   # in testing, pauses of 2 s between an explainer's lines
-        quiet = until - at - spoken_words(says) / 3   # as fast as the narrator speaks
+        quiet = until - at - narrator_seconds(says)
         if quiet > 1.5 and not any(beat.said_by for beat in story.beats[n - 1:m - 1]):
             warnings.append(f"The narrator is silent for about {quiet:.0f} s between the lines of beats {n} and {m}. Unless the picture needs the pause, shorten the beats or say more.")
     frame = {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080)}[story.aspect_ratio]
