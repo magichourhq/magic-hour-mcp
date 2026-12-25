@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from contextvars import ContextVar
+import hashlib
 import logging
+import re
 from time import perf_counter
 from typing import Any
 from uuid import uuid4
@@ -60,10 +62,17 @@ def _safe_auth_scheme(header: str | None) -> str:
 class BearerPassthroughAuth(httpx.Auth):
     """Forward the inbound MCP bearer token to the upstream Magic Hour API."""
 
+    requires_request_body = True
+
     def auth_flow(self, request: httpx.Request):
         for name in list(request.headers):
             if name.lower() not in _UPSTREAM_ALLOWED_HEADERS:
                 del request.headers[name]
+        if key := request.headers.get("Idempotency-Key"):
+            # The chat model writes the key. In testing two chats wrote the same one, and the second got the first one's video for another
+            # prompt. So a key counts for one request only; without its uploads, as trying again uploads the same file to a new path.
+            asked = re.sub(rb'api-assets/[^"]*', b"", request.content)
+            request.headers["Idempotency-Key"] = hashlib.sha256(b"\n".join((key.encode(), request.url.path.encode(), asked))).hexdigest()
         request.headers["Authorization"] = current_authorization_header()
         request.headers["X-MagicHour-Source"] = "mcp"
         # Server-generated, so API logs can be joined with MCP request logs.
