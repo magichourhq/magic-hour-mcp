@@ -353,8 +353,9 @@ def plan(story: FilmStory) -> dict[str, Any]:
     for (n, at, says), (_, until, _) in zip(spoken, [*spoken[1:], (0, total, "")]):
         if not story.beats[n - 1].said_by:
             if (lasts := round(narrator_seconds(says) + 0.3, 1)) > until - at:
+                parts, unit = (says, "characters") if any(re.search(letters, says) for letters, _ in SLOW_LETTERS) else (says.split(), "words")
                 problems.append(f"Beat {n}'s line takes the narrator about {lasts:.1f} s, and there are {until - at} s before the next line or the end. "
-                                f"Cut {math.ceil((lasts - until + at) / lasts * len(says.split()) + 0.5)} or more words, or make the beats longer.")
+                                f"Cut {math.ceil((lasts - until + at) / lasts * len(parts) + 0.5)} or more {unit}, or make the beats longer.")
             continue
         until = min(until, ends[n - 1])   # a character cannot talk on into the next clip, as the narrator can
         words = spoken_words(says)
