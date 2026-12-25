@@ -28,11 +28,15 @@ SITE = "https://magichour.ai"
 WORKFLOWS = {
     "video-face-swap": {
         "title": "Replace a face in an existing video",
-        "input": "An existing video and an approved replacement face image.",
+        "input": "An existing video and an approved replacement face image. Someone without a video needs only the photo: "
+        "tell them you can make a new short scene with them in it.",
         "product_url": f"{SITE}/products/face-swap",
         "api_docs_url": f"{DOCS}/api-reference/video-projects/face-swap-video",
         "creation_tool": "swap_face_in_video",
         "steps": [
+            "If the clip or the face photo is missing, ask for it in one or two sentences and offer the photo-only scene. "
+            "Do not ask about resolution, length or settings: use the defaults. For the photo-only scene, call create_video_from_text "
+            "with the photo in references; on Free use model minimax-h3 at resolution 480p.",
             "Reuse the approved face image and clip. In ChatGPT, pass the attached clip as video and the face as "
             "source_face, or use replacement_faces for face mappings. For clients outside ChatGPT that can upload local file bytes "
             "themselves, call get_upload_urls and send those bytes to upload_url.",

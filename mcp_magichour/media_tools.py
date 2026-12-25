@@ -114,19 +114,62 @@ def first_frame(video: Path, out: Path, at: float = 0.0) -> Path:
     return out
 
 
+def contact_sheet(video: Path, out: Path, start: float = 0.0, end: float | None = None) -> list[float]:
+    """Frames of the video from `start` to `end`, evenly spaced, in one picture, left to right and then down, each marked with
+    its second. Returns those seconds. The sheet is about as large as a chat model sees a picture without shrinking it."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    info = probe(video)
+    if not info["width"]:
+        raise ValueError("This file has no picture.")
+    length = info["seconds"] or played_seconds(_ffmpeg(["-i", str(video), "-f", "null", "-"], capture=True))
+    end = length if end is None else min(end, length)
+    if not 0 <= start < end:
+        raise ValueError(f"start_seconds {start:g} and end_seconds {end:g} do not give a part of the {length:.1f} s video.")
+    shape = info["width"] * info["sar"] / info["height"]
+    across, down = (4, 4) if shape > 1.2 else (5, 3) if shape > 0.8 else (6, 2)
+    wide = 1536 // across
+    step = (end - start) / (across * down)
+    with tempfile.TemporaryDirectory() as folder:   # the middle frame of each step
+        _ffmpeg(["-ss", f"{start + step / 2:.3f}", "-t", f"{end - start - step / 2:.3f}", "-i", str(video), "-an", "-vf",
+                 f"setpts=PTS-STARTPTS,fps={1 / step:.6f}:round=up,{SHOWN},scale={wide}:-2,setsar=1", "-frames:v", str(across * down), f"{folder}/%03d.png"])
+        frames = [Image.open(file).convert("RGB") for file in sorted(Path(folder).glob("*.png"))]
+    if not frames:
+        raise RuntimeError("ffmpeg found no video frame")
+    high = frames[0].height
+    sheet = Image.new("RGB", (wide * across, high * math.ceil(len(frames) / across)))
+    font, times = ImageFont.truetype(str(FONT_DIR / TEXT_FONTS[0]), 20), []
+    for n, frame in enumerate(frames):
+        times.append(round(start + (n + 0.5) * step, 2))
+        ImageDraw.Draw(frame).text((6, 4), f"{times[-1]:g} s", font=font, fill="white", stroke_width=3, stroke_fill="black")
+        sheet.paste(frame, (n % across * wide, n // across * high))
+    sheet.save(out, quality=85)
+    return times
+
+
+def cut_times(video: Path) -> list[float]:
+    """The seconds at which the picture cuts to another shot."""
+    report = _ffmpeg(["-i", str(video), "-an", "-vf", "scale=320:-2,select='gt(scene,0.25)',showinfo", "-f", "null", "-"], capture=True)
+    return [round(float(at), 2) for at in re.findall(r"pts_time:(\d+\.?\d*)", report)]
+
+
 def played_seconds(report: str) -> float:
     """How far ffmpeg got in the file it played, from its report."""
     times = re.findall(r"time=(\d+):(\d+):(\d+\.?\d*)", report)
     return sum(float(part) * unit for part, unit in zip(times[-1], (3600, 60, 1))) if times else 0.0
 
 
+def length(file: Path) -> float:
+    # no length in the header, as in a browser recording: play the file through for it
+    return probe(file)["seconds"] or played_seconds(_ffmpeg(["-i", str(file), "-f", "null", "-"], capture=True))
+
+
 def trim(source: Path, out: Path, start: float = 0.0, end: float | None = None) -> Path:
     """The part of a video or sound file from `start` to `end` seconds, cut frame-exact (re-encoded), sound kept."""
-    # no length in the header, as in a browser recording: play the file through for it
-    length = probe(source)["seconds"] or played_seconds(_ffmpeg(["-i", str(source), "-f", "null", "-"], capture=True))
-    end = length if end is None or end > length else end
+    seconds = length(source)
+    end = seconds if end is None or end > seconds else end
     if not 0 <= start < end:
-        raise ValueError(f"start {start} and end {end} do not give a part of the {length:.1f} s file")
+        raise ValueError(f"start {start} and end {end} do not give a part of the {seconds:.1f} s file")
     if out.suffix.lower() in (".m4a", ".mp3", ".wav"):
         codec = {".wav": ["-c:a", "pcm_s16le"], ".mp3": ["-c:a", "libmp3lame", "-q:a", "2"]}.get(out.suffix.lower(), ["-c:a", "aac"])
         _ffmpeg(["-ss", f"{start:.3f}", "-i", str(source), "-t", f"{end - start:.3f}", "-vn", *codec, str(out)])
@@ -383,7 +426,10 @@ FONT_DIR = Path(__file__).with_name("fonts")   # open licences beside them
 TEXT_FONTS = ("ArchivoBlack-Regular.ttf", "NotoSans-Black.ttf", "NotoSansArmenian-Black.ttf", "NotoSansCJK-Black.ttc")
 # scripts whose letters join, drawn by ffmpeg's subtitle renderer: their letters, the font and its name
 JOINED_FONTS = (("[\u0600-\u06ff\u0750-\u077f\ufb50-\ufdff\ufe70-\ufefc]", "NotoSansArabic-Black.ttf", "Noto Sans Arabic Black"),   # Persian and Urdu too
-                ("[\u0900-\u097f]", "NotoSansDevanagari-Black.ttf", "Noto Sans Devanagari Black"),   # Hindi, Marathi and Nepali
+                ("[\u0900-\u0963\u0966-\u097f]", "NotoSansDevanagari-Black.ttf", "Noto Sans Devanagari Black"),   # Hindi, Marathi and Nepali. Not the full stops । ॥, which the next ones use too
+                ("[\u0980-\u09ff]", "NotoSansBengali-Black.ttf", "Noto Sans Bengali Black"),
+                ("[\u0a80-\u0aff]", "NotoSansGujarati-Black.ttf", "Noto Sans Gujarati Black"),
+                ("[\u0b80-\u0bff]", "NotoSansTamil-Black.ttf", "Noto Sans Tamil Black"),
                 ("[\u0c80-\u0cff]", "NotoSansKannada-Black.ttf", "Noto Sans Kannada Black"))
 ABOVE, BELOW = 1.9, 1.0   # the room these get around the baseline, in letter sizes: stacked marks go past the fonts' own
 KANA, HANGUL, HAN = "\u3040-\u30ff\uff66-\uff9f", "\uac00-\ud7a3", "\u3005\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff"
@@ -435,7 +481,7 @@ def _missing(font, text: str) -> list[str]:
 
 def _no_letter(missing: list[str]) -> ValueError:
     return ValueError(f"The text font has no letter for: {' '.join(missing)}. One text can have Latin letters, digits and most common signs, "
-                      "with one of: Greek and Cyrillic; Armenian; Arabic, Persian and Urdu; Hindi; Kannada; Chinese, Japanese and Korean.")
+                      "with one of: Greek and Cyrillic; Armenian; Arabic, Persian and Urdu; Hindi; Bengali; Gujarati; Tamil; Kannada; Chinese, Japanese and Korean.")
 
 
 def _text_font(text: str, points: int, others: str):
