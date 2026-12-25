@@ -244,6 +244,9 @@ def add_chatgpt_media_inputs(tool: Tool) -> None:
                 description = "The ChatGPT photo to use as the video's first frame."
             if max_items is not None:
                 description += " Keep the files in the order the user requested."
+            source = f"{media_type}_source"
+            if source in assets.get("required", []):
+                description += f" Set assets.{source} to file."
             properties[name] = _file_schema(description, max_items)
             attachment_names.append(name)
             asset_alternatives.setdefault(field, []).append(name)
