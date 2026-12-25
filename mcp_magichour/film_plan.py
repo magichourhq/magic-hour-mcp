@@ -152,9 +152,10 @@ class FilmStory(BaseModel, extra="forbid"):
         "The narrator: the id of a voice from voices_list, not its name. Omit to choose one when the plan comes back. " + VOICES))
     music: str | None = Field(None, max_length=300, description=(
         "The music under the film: genre, tempo, two or three instruments. A reel, an ad or a social post gets music unless the user says "
-        "otherwise; omit for none. Choose what someone who posts about this would put under it, for this subject and mood: a slow lo-fi "
-        "hip-hop beat, a funk bass line, a house groove, a synth-pop loop, one sparse piano. Unless the user asks, not the music of "
-        "stock ads, which gives an ad away: upbeat acoustic guitar, ukulele, claps, finger snaps, whistling, corporate pop."))
+        "otherwise; omit for none. Choose what people who post about this subject put under it: a funk bass line for a trade, a trap or "
+        "drum-and-bass beat for sport, a house groove or synth-pop for fashion, beauty or an app, a soul or bossa nova groove for food or travel, a slow "
+        "lo-fi beat for something cosy, one sparse piano or synth for a story or an explainer; or what fits better. Unless the user asks, not the "
+        "music of stock ads, which gives an ad away: upbeat acoustic guitar, ukulele, claps, finger snaps, whistling, corporate pop."))
     own_music: bool = Field(False, description="True when the user attached their own music in ChatGPT: it goes under the film, and music is not made.")
 
 
