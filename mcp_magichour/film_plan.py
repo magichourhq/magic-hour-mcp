@@ -374,11 +374,12 @@ def plan(story: FilmStory) -> dict[str, Any]:
             problems.append(f"Beat {n}'s line is about {words:.0f} words: {words / VOICE_WORDS_PER_SECOND:.1f} s at "
                             f"{VOICE_WORDS_PER_SECOND} words a second, and {until - at} s before the next line or the end. Cut words or make the beats longer.")
     frame = {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080)}[story.aspect_ratio]
+    size = "large" if story.aspect_ratio == "9:16" else "normal"   # read on a phone
     for n, beat in enumerate(story.beats):   # what assemble_film would refuse, after every clip is made
         for kind, drawn in (("words", [beat.words] if beat.words else []), ("captions", beat.captions)):
             try:
                 for text in drawn:
-                    check_text(text, frame, TEXT_SIZES["normal"])
+                    check_text(text, frame, TEXT_SIZES[size])
             except ValueError as error:
                 problems.append(f"Beat {n + 1}'s {kind}: {error}")
         if beat.captions and (not beat.says or beat.said_by):
@@ -395,7 +396,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
     if lines:
         last["narration"] = [{"id": f"<id for the line of beat {n}>", "clip": where[n - 1][0], "at": where[n - 1][1],
                               **({"captions": story.beats[n - 1].captions} if story.beats[n - 1].captions else {})} for n, _, _ in lines]
-    if texts := [{"text": b.words, "clip": where[i][0], "at": where[i][1], "seconds": b.seconds, **({"place": "top"} if any(beat.captions for beat in story.beats) else {})}   # captions are at the bottom
+    if texts := [{"text": b.words, "clip": where[i][0], "at": where[i][1], "seconds": b.seconds, "size": size, **({"place": "top"} if story.aspect_ratio == "9:16" or any(beat.captions for beat in story.beats) else {})}   # captions and an app's buttons are at the bottom
                  for i, b in enumerate(story.beats) if b.words]:
         last["texts"] = texts
     if story.own_music:
