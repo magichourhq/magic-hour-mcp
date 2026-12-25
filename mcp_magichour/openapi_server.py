@@ -11,7 +11,7 @@ from base64 import b64encode
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 from urllib.parse import quote, urlparse
 
 import httpx
@@ -198,6 +198,7 @@ MCP_CLIENT_CONFIG_PATHS = ("/mcp.json", "/.well-known/mcp.json")
 GLAMA_VERIFICATION_PATH = "/.well-known/glama.json"
 MCP_SERVER_DESCRIPTION = "Create and edit images and video, generate music and speech, clone voices, and retrieve existing audio projects."
 MCP_SERVER_URL = "https://mcp.magichour.ai/"
+_PROJECT_FILE = re.compile(re.escape(MCP_APP_MEDIA_ORIGIN) + r"/(c[a-z0-9]{20,})/[^/?#]+(?=\?|$)")
 TERMINAL_PROJECT_STATUSES = {"complete", "error", "canceled"}
 MAX_WAIT_SECONDS = 270.0   # the hosted server is stopped 300 s into a request, and then nothing tells the agent to go on with the same id
 
@@ -248,7 +249,8 @@ class _ChatGPTMediaMiddleware(ToolMiddleware):
             context = context.copy(message=context.message.model_copy(update={"arguments": original}))
         if context.message.name in VIDEO_SOURCE_TOOLS:
             original = fill_video_source(original)
-            context = context.copy(message=context.message.model_copy(update={"arguments": original}))
+        original = await _with_fresh_links(original)
+        context = context.copy(message=context.message.model_copy(update={"arguments": original}))
         arguments, uploads = prepare_chatgpt_media(context.message.name, original)
         if not uploads:
             return await call_next(context)
@@ -1391,6 +1393,27 @@ async def _read_project(client: httpx.AsyncClient, project_type: ProjectType, pr
         )
     response.raise_for_status()
     return response.json()
+
+
+async def _with_fresh_links(value: Any) -> Any:
+    """Tool arguments with each link to a finished project's file replaced by a new link to the same file.
+
+    Agents often miscopy a character of the long signature, and links expire, so the file would not open.
+    """
+    if isinstance(value, dict):
+        return {key: await _with_fresh_links(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [await _with_fresh_links(item) for item in value]
+    match = _PROJECT_FILE.match(value) if isinstance(value, str) else None
+    media_type = (mimetypes.guess_type(match[0])[0] or "").partition("/")[0] if match else ""
+    if media_type not in get_args(ProjectType):
+        return value
+    try:
+        async with _pooled("api", build_api_client) as api:
+            project = await _read_project(api, media_type, match[1])
+    except (ToolError, httpx.HTTPError):
+        return value
+    return next((url for url in _project_download_urls(project) if url.partition("?")[0] == match[0]), value)
 
 
 async def _wait_for_project_result(
