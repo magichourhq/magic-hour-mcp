@@ -9,7 +9,7 @@ import re
 import tempfile
 from base64 import b64encode
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from contextlib import asynccontextmanager, nullcontext
+from contextlib import asynccontextmanager, nullcontext, suppress
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import quote, urlparse
@@ -456,6 +456,31 @@ def register_custom_tools(mcp: FastMCP) -> None:
     async def get_first_frame(id: VideoProjectId = None, video: AttachedVideo = None) -> dict[str, str]:
         _one_video(id, video)
         return await _frame_file_path(id or await _attachment(video, "video"), media_tools.first_frame)
+
+    @mcp.tool(
+        name="import_video",
+        title="Import video",
+        description=(
+            "Turns a video file the user already has into a completed video project on the connected account, and "
+            "returns its id for the tools that take one: trim_video, reframe_video, join_videos, add_text_to_video, "
+            "add_sound_to_video, get_first_frame and the like. Upload the file first with get_upload_urls (or "
+            "upload_chatgpt_media for a ChatGPT attachment) and pass the returned file_path. Import a file once and "
+            "reuse the id. Not needed for tools that take a video_file_path themselves. Does not generate media or "
+            "spend credits."
+        ),
+        app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
+        annotations=ToolAnnotations(
+            title="Import video", readOnlyHint=False,
+            destructiveHint=False, idempotentHint=False, openWorldHint=False,
+        ),
+    )
+    async def import_video(
+        video_file_path: Annotated[str, Field(min_length=1, description=(
+            "The file_path of a finished upload on the connected account, up to 200 MiB. Not a URL or a local path."
+        ))],
+        name: Annotated[str, Field(min_length=1, max_length=100, description="The project's name in the user's library.")] = "Imported video",
+    ) -> dict[str, Any]:
+        return await _import_video(video_file_path, name)
 
     @mcp.tool(
         name="trim_video",
@@ -1268,14 +1293,15 @@ class FilmLine(BaseModel, extra="forbid"):
         "line captions, and run add_subtitles_to_video once on the whole finished film."))
 
 
-VideoProjectId = Annotated[str | None, Field(description="ID of a completed video project on the connected account. Use this or video.")]
+VideoProjectId = Annotated[str | None, Field(description="ID of a completed video project on the connected account; import_video gives one for an uploaded file. Use this or video.")]
 # Not `| None`: the schema stays the file object itself, as on upload_chatgpt_media.
 AttachedVideo = Annotated[ChatGPTFile, Field(description="Native ChatGPT video attachment containing download_url and file_id. Use this or id.")]
 
 
 def _one_video(project_id: Any, attached: ChatGPTFile | None) -> None:
     if bool(project_id) == bool(attached):
-        raise ToolError("Give either id, for a Magic Hour video project, or video, for a ChatGPT attachment.")
+        raise ToolError("Give either id, for a Magic Hour video project, or video, for a ChatGPT attachment. "
+                        "For any other video file, call import_video first and use the id it returns.")
 
 
 async def _attachment(file: ChatGPTFile | None, media_type: ProjectType) -> bytes | None:
@@ -1333,6 +1359,33 @@ async def _edit_video(project_id: str | list[str | bytes] | None, attached: Chat
             return await save(api, files, await _from_project_video(api, files, project_id, make, also))
     except ValueError as error:   # a start and end that select nothing
         raise ToolError(str(error)) from None
+
+
+async def _import_video(path: str, name: str) -> dict[str, Any]:
+    async with _pooled("api", build_api_client) as api, _pooled("files", build_files_client) as files:
+        async def save(extension: str, poster: bytes, seconds: float) -> dict[str, Any]:
+            assets = {"video_file_path": path, "image_file_path": await _upload_file(api, files, "image", extension, poster)}
+            saved = await api.post("/v1/video-import", json={"name": name, "end_seconds": seconds, "assets": assets})
+            if saved.status_code >= 400:
+                raise ToolError(f"Magic Hour did not import the video (HTTP {saved.status_code}): {saved.text[:300]}")
+            return saved.json()
+
+        def read(video: Path, folder: Path) -> tuple[bytes, float]:
+            try:
+                return media_tools.first_frame(video, folder / "poster.jpg").read_bytes(), media_tools.length(video)
+            except RuntimeError:
+                raise ToolError("Could not read the uploaded video. Upload an MP4, MOV or WebM file, then retry.") from None
+
+        # An upload can be read back only through a project: a draft gives the length and poster the real one is saved with.
+        draft = (await save("png", LOGO_PATH.read_bytes(), 1))["id"]
+        try:
+            await _wait_for_project("video", draft, 0.5, 30)
+            poster, seconds = await _from_project_video(api, files, draft, read)
+            imported = await save("jpg", poster, seconds)
+        finally:
+            with suppress(httpx.HTTPError):
+                await api.delete(f"/v1/video-projects/{draft}")
+    return {**imported, "project_type": "video", "status": "queued", "next_step": VIDEO_NEXT_STEP}
 
 
 async def _wait_for_project(
