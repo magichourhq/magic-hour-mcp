@@ -424,7 +424,10 @@ FONT_DIR = Path(__file__).with_name("fonts")   # open licences beside them
 TEXT_FONTS = ("ArchivoBlack-Regular.ttf", "NotoSans-Black.ttf", "NotoSansArmenian-Black.ttf", "NotoSansCJK-Black.ttc")
 # scripts whose letters join, drawn by ffmpeg's subtitle renderer: their letters, the font and its name
 JOINED_FONTS = (("[\u0600-\u06ff\u0750-\u077f\ufb50-\ufdff\ufe70-\ufefc]", "NotoSansArabic-Black.ttf", "Noto Sans Arabic Black"),   # Persian and Urdu too
-                ("[\u0900-\u097f]", "NotoSansDevanagari-Black.ttf", "Noto Sans Devanagari Black"),   # Hindi, Marathi and Nepali
+                ("[\u0900-\u0963\u0966-\u097f]", "NotoSansDevanagari-Black.ttf", "Noto Sans Devanagari Black"),   # Hindi, Marathi and Nepali. Not the full stops । ॥, which the next ones use too
+                ("[\u0980-\u09ff]", "NotoSansBengali-Black.ttf", "Noto Sans Bengali Black"),
+                ("[\u0a80-\u0aff]", "NotoSansGujarati-Black.ttf", "Noto Sans Gujarati Black"),
+                ("[\u0b80-\u0bff]", "NotoSansTamil-Black.ttf", "Noto Sans Tamil Black"),
                 ("[\u0c80-\u0cff]", "NotoSansKannada-Black.ttf", "Noto Sans Kannada Black"))
 ABOVE, BELOW = 1.9, 1.0   # the room these get around the baseline, in letter sizes: stacked marks go past the fonts' own
 KANA, HANGUL, HAN = "\u3040-\u30ff\uff66-\uff9f", "\uac00-\ud7a3", "\u3005\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff"
@@ -476,7 +479,7 @@ def _missing(font, text: str) -> list[str]:
 
 def _no_letter(missing: list[str]) -> ValueError:
     return ValueError(f"The text font has no letter for: {' '.join(missing)}. One text can have Latin letters, digits and most common signs, "
-                      "with one of: Greek and Cyrillic; Armenian; Arabic, Persian and Urdu; Hindi; Kannada; Chinese, Japanese and Korean.")
+                      "with one of: Greek and Cyrillic; Armenian; Arabic, Persian and Urdu; Hindi; Bengali; Gujarati; Tamil; Kannada; Chinese, Japanese and Korean.")
 
 
 def _text_font(text: str, points: int, others: str):
