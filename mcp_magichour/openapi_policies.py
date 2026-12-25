@@ -122,7 +122,8 @@ API_TOOL_METADATA = {
         "create_spoken_ad_video",
         "Create spoken ad video",
         "Use a prepared image and a written script to generate a spoken ad with synthesized "
-        "dialogue. For a still portrait and an existing speech recording, use create_talking_photo. "
+        "dialogue. With no such image, only an idea or a photo of the product, use plan_film: someone talks about it to camera, "
+        "with cuts to it. For a still portrait and an existing speech recording, use create_talking_photo. "
         "Starts a background job that costs credits; returns a project id for wait_for_video_project.",
     ),
     ("POST", "/v1/ai-video-editor"): (
@@ -201,7 +202,8 @@ API_TOOL_METADATA = {
     ("POST", "/v1/image-to-video"): (
         "create_video_from_image",
         "Create video from image",
-        "Use a still image as the first frame and describe what should move. There is no "
+        "Use a still image as the first frame and describe what should move: one shot. For an ad or a reel about what "
+        "it shows, call plan_film if listed. There is no "
         "aspect_ratio setting; the video's shape comes from the image. If the user wants a shape "
         "for where the video will be used (9:16 for TikTok, Reels, Shorts or Stories) and the "
         "image is a different shape, say so and offer to reframe it first with edit_image. "
@@ -225,9 +227,9 @@ API_TOOL_METADATA = {
         "Generates a video from a text prompt, with optional supported reference inputs and model "
         "settings. If the user has not specified an aspect ratio, choose it for where the video "
         "will be used, such as 9:16 for TikTok or Reels. To animate a starting image, "
-        "use create_video_from_image. For a story with several scenes, characters talking to each other or to camera, or a film with "
+        "use create_video_from_image. For a finished video to post (an ad, a reel), a story with several scenes, characters talking to each other or to camera, or a film with "
         "narration or music, and no references but photos of its people or products, call plan_film first when it is listed and make each "
-        "clip it lists: one long generation loses the story. Words spoken in the shot stay in the prompt. Starts a "
+        "clip it lists. Words spoken in the shot stay in the prompt. Starts a "
         "background job that costs credits; returns a project id for wait_for_video_project.",
     ),
     ("POST", "/v1/video-to-video"): (
@@ -519,8 +521,9 @@ _FREE_CAP_TAIL = (
     + _FREE_LONGER_REQUEST
 )
 _FREE_VIDEO_CAP = (
-    "Free plans are currently limited to 10 seconds until a qualifying credit pack purchase or "
-    "successful Auto Reload, " + _FREE_CAP_TAIL
+    "Free plans are currently limited to 10 seconds a clip until a qualifying credit pack purchase or "
+    "successful Auto Reload, " + _FREE_CAP_TAIL.removesuffix(_FREE_LONGER_REQUEST) + " For a longer video call plan_film when it is "
+    "listed: it makes up to 100 seconds from several clips, on a Free plan too, so do not ask the user to shorten theirs."
 )
 FREE_DURATION_GUIDANCE = {
     "/v1/text-to-video": _FREE_VIDEO_CAP,

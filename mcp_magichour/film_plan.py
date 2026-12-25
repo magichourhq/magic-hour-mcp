@@ -7,7 +7,7 @@ from typing import Annotated, Any, Literal
 
 from fastmcp import FastMCP
 from mcp.types import ToolAnnotations
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from .media_tools import HAN, HANGUL, KANA, TEXT_SIZES, check_text
 from .openapi_auth import current_authorization_header
@@ -26,6 +26,8 @@ FILM_MODEL = "minimax-h3"  # every clip's: it makes the cuts inside a clip as wr
 # It also speaks the lines of characters who talk. In testing it said them word for word, in the right mouth; given a voice
 # recording to follow, it added made-up words in 7 of 11 clips, so a voice is described in words.
 FREE_CLIP_SECONDS = 10  # a Free account's longest video (FREE_DURATION_GUIDANCE in openapi_policies)
+REAL_LOOK = ("Real footage shot on a phone, handheld with small natural shake, ordinary daylight and room light, deep focus, true skin with "
+             "pores and small flaws, lived-in places with everyday clutter. Not glossy, not cinematic, no slow motion.")
 MUSIC_TAIL_SECONDS = 2  # the interns' margin: a track a little short of what was asked still lasts the film; assembly cuts the rest
 # The checks below are the interns', each from a paid run that went wrong (their evidence is in the messages).
 ENTERS = re.compile(r"\b(enters?|entering|walks? (?:in|up|over|into)|arrives?|comes? (?:in|over|into)|joins?|appears?|steps? in(?:to)?|(?:walk|run|step)(?:s|ing)? (?:in|into)|runs? (?:in|up))\b", re.I)
@@ -44,12 +46,16 @@ def framing(text: str) -> set[str]:
 
 class FilmSubject(BaseModel, extra="forbid"):
     name: str = Field(min_length=1, max_length=40, description="Short name the beats use, such as Marcus.")
-    looks: str = Field(min_length=1, max_length=400, description="How it looks, repeated in every clip that shows it so it stays the same.")
+    looks: str = Field(min_length=1, max_length=400, description=(
+        "How it looks, repeated in every clip that shows it so it stays the same. Only what is true in the whole film: what changes (wet, then dry with "
+        "a bandana on) goes in the text of each beat, or every clip shows all of it. Dress people, also at work, in what is checked, striped, knitted or denim (a flannel shirt, "
+        "a striped apron): a uniform, cap, polo, T-shirt or tote bag came out with a made-up logo, even when called blank. Use one only when the user asks for it or a picture shows it."))
     picture: str | None = Field(None, pattern=r"^(https?://|api-assets/)\S+$", description=(
-        "A photo of it when its exact look matters (the user's face, their product, a logo): a file_path from "
+        "A photo of it when its exact look matters (the user's face, their product, a logo; a house or a room for sale or rent: with no photo of it, ask for photos before you plan, for a made-up house would mislead its buyers): a file_path from "
         "upload_chatgpt_image or get_upload_urls, or the picture's URL. Every clip made from text that shows it takes the "
         "photo as a reference. In the interns' tests a product known only by its name came out wrong; its photo kept it "
-        "right in every shot. Never use generate_image for a real person or product: it invents the look. A made-up one needs "
+        "right in every shot. A name or logo printed on it came out misspelled when the thing moved, never when it stood still: so in the beats it stands still, large, "
+        "its printed side to the camera, while people, water or the camera move; where it is poured, opened or carried, its plain side is to the camera. Never use generate_image for a real person or product: it invents the look. A made-up one needs "
         "none: later clips take a frame of an earlier clip that shows it."))
     sounds_like: str | None = Field(None, max_length=120, description=(
         "For one who talks (said_by): their voice, repeated in every clip so it stays close: age, tone, pace, accent (a man of 50, "
@@ -60,13 +66,16 @@ class FilmBeat(BaseModel, extra="forbid"):
     # The wording of these two comes from the interns' test runs: an umbrella came from nowhere in a close-to-wide clip, a man
     # rose into the air with the plane in a clip of seven actions, a 12 s flight written as one beat with its take-off gave 4 s of flight.
     text: str = Field(min_length=1, max_length=600, description=(
-        "What is seen: one action in one shot, and the framing if it matters (wide, close). Write the action as its start, "
+        "One shot: its framing first (Close: ..., Wide: ..., From above: ...), then where it is and one action, written as its start, "
         "its move and its end: where each person and thing is at the start and at the end (a closed umbrella in her hand, "
-        "then open over both heads). A new framing or camera angle, a fourth action, or an action that does not depend on "
-        "the one before is a new beat. A change the film must show (a pour that fills a glass, a stage of a build) is one "
-        "beat for each stage. A beat that does not continue shares only the film's look and the subjects' looks with the "
-        "one before: say again where it is and how things stand. Keep every detail the user gave, word for word. No "
-        "colour codes: name the colour. No words on screen here: the clips are made without them; they go in words."))
+        "then open over both heads). Start with the action already going (the bottle is open and tipping), so no time goes on getting there. "
+        "Something moves in every shot. "
+        "Next to the shot before it, change the framing and the place or the angle: a detail very close, then the whole place. Show what a real person would film: a specific place "
+        "with its everyday mess, a real reaction, not people smiling at a product. A change the film must show (a pour that fills a "
+        "glass, a stage of a build) is one beat for each stage. After a cut the model has forgotten the story: say again "
+        "where it is and how each person and thing looks by now (dry and brushed, the blue bandana on). For what is empty or gone, write what is there to see instead "
+        "(a pizza box with only crumbs and a grease stain): an empty box came out full. Keep every detail the user "
+        "gave, word for word. No colour codes: name the colour. No shop front, street of shops or shelf of products: their signs come out in made-up letters, so show the place from inside or close. No phone or computer screen that faces the camera, unless a picture of it is a subject: an app came out with a made-up name and made-up words, so show the back of the phone, and the face and hands of the one who uses it. No words on screen here: the clips are made without them; they go in words."))
     seconds: int = Field(ge=1, le=CLIP_MAX_SECONDS, description=(
         "How long it lasts. In a video for social media 2 or 3 s, as popular ones cut; longer for a line said to camera, or for one "
         "motion that has to be seen whole. An action the user gives a length (it flies for 12 seconds) is a beat of that length; its "
@@ -82,19 +91,23 @@ class FilmBeat(BaseModel, extra="forbid"):
     says: str | None = Field(None, max_length=400, description=(
         "The line spoken in this beat, if any: by the narrator, or by the character in said_by. Only the words that are heard: how a "
         "character says them (whispering, laughing) goes in text. It starts when this beat starts and "
-        f"must end before the next line: about {VOICE_WORDS_PER_SECOND} words a second (10 words in 4 s), or 5 characters of Chinese, Japanese or Korean. Fill that time; a line that is short leaves silence."))
+        f"must end before the next line, and may run on over the beats after it: about {VOICE_WORDS_PER_SECOND} words a second (10 words in 4 s), or 5 characters of Chinese, Japanese or Korean. "
+        "The last line ends in the film's last second: no silent seconds after it. The first line starts in beat 1 and is the hook: what is odd, at stake or wrong, in under 10 words. Write as people talk: short, "
+        "one detail instead of praise. For a product or a business, in says and in words, say only what the user told you or their photo shows: no feature, ingredient, price, "
+        "hours, result, happy customer or way it is made of your own (ads said a bottle does not leak, and that a soap healed cracked hands: a seller cannot post that). With one fact, show it at work in someone's day instead of adding a second. No \"meet\", \"imagine\", \"say goodbye to\", \"isn't just\", no question the viewer would answer no to."))
     said_by: str | None = Field(None, description=(
         "The name of the subject who says this beat's line in the scene, lips moving: characters who talk to each other, or a presenter talking to camera. Omit for the "
-        "narrator. One beat is one line by one character; the answer is the next beat, which continues, also in a closer or new framing: "
-        "a beat that does not continue draws the room and the faces again. List everyone in the shot in subjects, frame them so the "
-        "speaker's face is seen, and leave the talking out of text: it is what they do as they say it."))
+        "narrator. One beat is one line by one character; the answer is the next beat, which continues, also in a closer or new framing. List everyone in the shot in subjects, frame them so the "
+        "speaker's face is seen, and leave the talking out of text: it is what they do as they say it. "
+        "A presenter is not on screen all the time: between their lines, beats of 2 or 3 s with no line show the thing itself, very close, doing what they just said (the ice sliding out of the bottle)."))
     captions: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default=[], max_length=40, description=(
-        "Only when the user wants captions or subtitles: says, word for word, cut where a speaker would take a breath into phrases of "
+        "For a video for social media in which anyone speaks, unless the user wants none (many watch with the sound off), and whenever the user wants captions or subtitles: says, word for word, cut where a speaker would take a breath into phrases of "
         "2 to 5 words (up to 28 letters, or 12 Chinese or Japanese characters). Assembly shows each while it is said. For subtitles "
         "in another language, the translation of says, cut the same way. Every beat with says gets them, "
         "a character's lines too."))
     words: str | None = Field(None, max_length=200, description=(
-        "Words on screen for this beat (a title, a price, a call to action), drawn over the film at assembly, spelled as given; "
+        "Words on screen for this beat (a title, a price, a call to action), drawn over the film at assembly, spelled as given. In a video for "
+        "social media beat 1 has the hook, 3 to 7 words that make sense with the sound off, not the brand's name. A new line for each part (the name, the date, the place), no dots or bars between them; no sentence that is said at that moment; "
         "a video model misspells them. Arabic, Persian or Urdu as typed, not reversed."))
     footage: str | None = Field(None, description=(
         "The user's own video, shown in this beat as it is instead of a generated clip: the id of a completed video project, "
@@ -103,15 +116,29 @@ class FilmBeat(BaseModel, extra="forbid"):
         "text says what it shows, for a next beat that continues from its last frame."))
     footage_start: float = Field(0, ge=0, description="Where in the user's video this beat's part starts, in seconds.")
 
+    @model_validator(mode="after")
+    def once(self) -> "FilmBeat":
+        """No line on screen that says what the beat's caption says: three of five words the same. A name of one or two words may be both."""
+        letters = lambda words: "".join(filter(str.isalnum, words.lower()))
+        if self.words and self.says and self.captions:
+            heard = {letters(word) for word in self.says.split()}
+            new = lambda line: [word for word in line.split() if letters(word) not in heard]
+            same = lambda line: letters(line) in letters(self.says) or len(new(line)) <= 0.4 * len(line.split()) and not re.search(r"\d", "".join(new(line)))   # $12, heard as twelve dollars, stays
+            self.words = "\n".join(line for line in self.words.split("\n") if len(line.split()) < 3 or not same(line)) or None
+        return self
+
 
 class FilmStory(BaseModel, extra="forbid"):
     aspect_ratio: Literal["16:9", "9:16", "1:1"] = Field(description="The user's choice; else 9:16 for TikTok, Reels or Shorts, 16:9 for YouTube or web, 1:1 for a feed.")
     look: str = Field(min_length=1, max_length=400, description=(
-        "Style, light and setting shared by the whole film. It is copied into every clip, so it must be true of every "
-        "clip: no actions, no people, no words on screen, no model names."))
-    subjects: list[FilmSubject] = Field(default=[], max_length=6)
+        "How the whole film is shot: camera, light, style. It is copied into every clip, so it must be true of every "
+        "shot: no actions, no people, no places, no words on screen, no model names. Unless the user asks for a style (animation, a film look), make it look "
+        f"filmed and not generated: \"{REAL_LOOK}\" Where a phone would not be (under water, in the air), name the camera a real crew has there."))
+    subjects: list[FilmSubject] = Field(default=[], max_length=6, description=(
+        "Every person, animal and thing seen in more than one shot, such as the product, the pan or the car: what is not listed looks different in the next clip."))
     beats: list[FilmBeat] = Field(min_length=1, max_length=40, description=(
-        "The shots, in order. They are made together in clips of up to 15 s (10 s on a Free account), cuts included; the film has at most 10 clips."))
+        "The shots, in order. They are made together in clips of up to 15 s (10 s on a Free account), cuts included; the film has at most 10 clips. "
+        "A 15 s video for social media is 5 to 7 beats."))
     free: bool = Field(False, description=(
         f"True when get_account_info's tier is Free: its videos are at most {FREE_CLIP_SECONDS} s, so the film is made in shorter clips."))
     voice: str | None = Field(None, description="The narrator: the id of a voice from voices_list, not its name. Omit to choose one when the plan comes back.")
@@ -247,7 +274,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
             *(["After the last line nobody speaks." if any(beat.said_by for beat in beats) else "Nobody speaks."]),
             f"Each action happens once, in this order.{' Each cut is a hard cut.' if several else ''} No repeated shots, no title cards, no captions, no other scenes.",
             # in testing a shirt, a mug and a bottle came with made-up letters
-            f"Clothes, cups, screens and packages are plain, with no writing or logos{' but what the reference pictures show' if pictured else ''}.",
+            f"Clothes, cups, screens, packages and signs are plain, with no writing or logos{' but what the reference pictures show' if pictured else ''}.",
             # the interns' sentence; music is one track for the whole film, added at assembly
             f"Sound: only {'the voices and ' if any(beat.said_by for beat in beats) else ''}the sounds of the scene itself. No music.",
         ])
@@ -302,6 +329,10 @@ def plan(story: FilmStory) -> dict[str, Any]:
                 warnings.append(
                     f"The shot that starts with beat {start + 1} holds about {count} actions. After three, the model merges or drops actions (in testing, "
                     "seven in 12 s: a man rose into the air with the plane; three: he stayed on the sand). Give some of its beats a new framing, so the film cuts to them.")
+    for shot, after in zip(sorted(cut), [*sorted(cut)[1:], len(story.beats)]):
+        if story.aspect_ratio == "9:16" and not story.beats[shot].footage and (lasts := sum(beat.seconds for beat in story.beats[shot:after])) > 6:
+            warnings.append(f"The shot that starts with beat {shot + 1} lasts {lasts} s with no cut; popular videos for a phone cut every 2 or 3 s. Unless the user wants "
+                            "one long shot, put a beat between its beats that shows the thing they are about, very close, or give some of them a new framing.")
     total, sound, starts = sum(clip["seconds"] for clip in clips), [], [sum(b.seconds for b in story.beats[:n]) for n in range(len(story.beats))]
     spoken = [(n + 1, starts[n], beat.says) for n, beat in enumerate(story.beats) if beat.says]   # each line starts with its beat
     lines = [line for line in spoken if not story.beats[line[0] - 1].said_by]   # the narrator's; a character's are in their clip
@@ -318,6 +349,10 @@ def plan(story: FilmStory) -> dict[str, Any]:
         if words > (until - at) * VOICE_WORDS_PER_SECOND:   # in testing, 12 words in a 4 s beat ran past the film's end
             problems.append(f"Beat {n}'s line is about {words:.0f} words: {words / VOICE_WORDS_PER_SECOND:.1f} s at "
                             f"{VOICE_WORDS_PER_SECOND} words a second, and {until - at} s before the next line or the end. Cut words or make the beats longer.")
+    for (n, at, says), (m, until, _) in zip(lines, lines[1:]):   # in testing, pauses of 2 s between an explainer's lines
+        quiet = until - at - spoken_words(says) / 3   # as fast as the narrator speaks
+        if quiet > 1.5 and not any(beat.said_by for beat in story.beats[n - 1:m - 1]):
+            warnings.append(f"The narrator is silent for about {quiet:.0f} s between the lines of beats {n} and {m}. Unless the picture needs the pause, shorten the beats or say more.")
     frame = {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080)}[story.aspect_ratio]
     size = "large" if story.aspect_ratio == "9:16" else "normal"   # read on a phone
     for n, beat in enumerate(story.beats):   # what assemble_film would refuse, after every clip is made
@@ -358,7 +393,8 @@ def plan(story: FilmStory) -> dict[str, Any]:
             ("Make the footage clips first: trim_video keeps only what the video has, so if one comes out shorter than its beat, "
              "plan again with that length before anything is generated. " if any(b.footage for b in story.beats) else "") +
             "Make the clips: run each clip's steps, then wait_for_video_project, and keep its id. A clip whose steps take a frame "
-            "of another clip needs that clip finished; the others can be made at the same time. "
+            "of another clip needs that clip finished; the others can be made at the same time. Look at that clip first: where someone's clothes, hair or "
+            "things came out unlike the prompt's words, change those words in the later clips' prompts to what it shows. "
             f"The clips name {FILM_MODEL}, which makes the cuts inside them; on a paid plan its default is 720p. A model the user chose "
             "replaces it if create_video_from_text says it takes the clips' length and as many image references, at a "
             "resolution that model offers on the account's plan; "
@@ -390,7 +426,7 @@ def quote(step: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
     return None
 
 
-async def price(film: dict[str, Any], api: Callable[[], Any]) -> None:
+async def price(film: dict[str, Any], api: Callable[[], Any], free: bool = False) -> None:
     """Adds the film's price and the account's balance to its plan, and what to do when the balance is short. The plan
     stays without a price when any part of it cannot be read: a total with a clip missing would mislead."""
     quotes = [(part, found) for part, steps in [*((clip, clip["steps"]) for clip in film["clips"]), *((sound, [sound]) for sound in film["sound"])]
@@ -422,13 +458,15 @@ async def price(film: dict[str, Any], api: Callable[[], Any]) -> None:
         if redo:
             film["cost"]["redo_scene"] = redo
             told += f"Making one scene again costs up to {redo}. "
-        told += "Tell the user these numbers before making anything, then carry on. "
+        told += "Tell the user these numbers in a line, then make the film in the same turn: they asked for it and it fits, so do not wait for a yes unless they asked to approve it. "
     elif account["auto_reload"]["status"] in ("active", "auto_reload_pending"):
         told += "Auto Reload is on: it adds credits as they run low, charged to the saved card. Tell the user this and both numbers before making anything, then carry on. "
     elif (fits := film["seconds"] * balance // credits) < CLIP_MIN_SECONDS or any(clip["steps"][0]["tool"] == "trim_video" for clip in film["clips"]):
         # footage costs nothing, so a shorter film with it is not cheaper by its length
         told += "Make nothing: tell the user both, and offer the film once they have the credits. "
     else:
+        if free and FREE_CLIP_SECONDS < fits < FREE_CLIP_SECONDS + CLIP_MIN_SECONDS:
+            fits = FREE_CLIP_SECONDS   # one clip, not two: half the wait, and nothing to match up
         film["cost"]["fits_seconds"] = fits
         told += (f"Make nothing of this plan: the film would stop part way. The balance covers about {fits} s. If the story is yours and the user named no "
                  f"length, do not stop to ask: plan it again at {fits} s, with its hook and its close, make that, and tell them what the longer one costs. "
@@ -442,13 +480,16 @@ def register_film_plan(mcp: FastMCP, api: Callable[[], Any]) -> None:
         title="Plan a film",
         description=(
             "Turns a story into the tool calls that make it as one film: the clips, each with its prompt and how it "
-            "starts, the narration and music, and the final assemble_film call. Use for a video with more than one "
+            "starts, the narration and music, and the final assemble_film call. Use for a finished video to post or share (an ad, a reel, a "
+            "TikTok, an explainer, a story), for any longer than one generation makes (10 s on Free: the film is longer, its clips are not), with more than one "
             "shot, with narration or music, or with characters who talk to each other (says with said_by), and when the user asks for a plan or storyboard of such a video before anything is made: "
             "it is free, and the plan it returns is the one the tools can make. Any other single shot goes straight to create_video_from_text. "
             "Photos of its people or products go in as the subjects' pictures, the user's own videos as beats' footage and music "
             "they attached as own_music; other reference files are not for this tool. "
-            "Call get_account_info first: on the Free tier set free, or the longer clips are refused. Write the story "
-            "as beats first. With no story from the user, write one: a hook first, then the body, then the close; "
+            "Call get_account_info first: on the Free tier set free, or the longer clips are refused, and plan 10 s unless the user names a length: that is one clip, "
+            "and Free credits seldom cover more. Write the story "
+            "as beats first. With no story from the user, write one: a hook first, in the first 2 seconds, then the body, then the close, with no slow "
+            "opening and no logo first; one person, one place in time and one point rather than a list of benefits; end on the payoff; "
             "for an ad, aim the hook and the close at its audience and end on a call to action in the narrator's line, with "
             "no made-up price, date or web address; for an explainer or a list, one point per beat. Fill the length: no stretching, no pauses. "
             "The plan comes back with its price and the account's balance. "
@@ -459,5 +500,5 @@ def register_film_plan(mcp: FastMCP, api: Callable[[], Any]) -> None:
     async def plan_film(story: FilmStory) -> dict[str, Any]:
         film = plan(story)
         if film["ok"]:
-            await price(film, api)
+            await price(film, api, story.free)
         return film

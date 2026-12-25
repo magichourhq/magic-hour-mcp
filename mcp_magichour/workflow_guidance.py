@@ -164,6 +164,8 @@ WORKFLOWS = {
         "api_docs_url": f"{SITE}/openapi.json",
         "creation_tool": "create_spoken_ad_video",
         "steps": [
+            "With no image of the presenter, only an idea or a photo of the product, call plan_film instead of making one: the product is a subject with its photo as picture, "
+            "the presenter a subject, said_by on the lines said to camera, and shots of the product in use between them.",
             "Reuse an approved prepared image directly. Use Image Editor only for a requested visual change or a source problem that prevents the shot; wait for that image result before creating the video.",
             "Call create_spoken_ad_video with the approved script and end_seconds. Pass a ChatGPT attachment in image "
             "or an existing upload in assets.image_file_path.",
