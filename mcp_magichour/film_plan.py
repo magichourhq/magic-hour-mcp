@@ -95,7 +95,8 @@ class FilmBeat(BaseModel, extra="forbid"):
         f"must end before the next line, and may run on over the beats after it: the narrator says 8 or 9 words in 3 s, a character 7, less when they are long, and each full stop inside "
         "the line takes half a second; or 5 characters of Chinese, Japanese or Korean a second. "
         "The last line ends in the film's last second: no silent seconds after it. The first line starts in beat 1 and is the hook: what is odd, at stake or wrong, in under 10 words. Write as people talk: short, "
-        "one real detail (a number, a place, a thing that went wrong) instead of praise. No \"meet\", \"imagine\", \"say goodbye to\", \"isn't just\", no question the viewer would answer no to."))
+        "one detail instead of praise. For a product or a business, in says and in words, say only what the user told you or their photo shows: no feature, ingredient, price, "
+        "hours, result, happy customer or way it is made of your own (ads said a bottle does not leak, and that a soap healed cracked hands: a seller cannot post that). With one fact, show it at work in someone's day instead of adding a second. No \"meet\", \"imagine\", \"say goodbye to\", \"isn't just\", no question the viewer would answer no to."))
     said_by: str | None = Field(None, description=(
         "The name of the subject who says this beat's line in the scene, lips moving: characters who talk to each other, or a presenter talking to camera. Omit for the "
         "narrator. One beat is one line by one character; the answer is the next beat, which continues, also in a closer or new framing. List everyone in the shot in subjects, frame them so the "

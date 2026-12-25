@@ -109,6 +109,8 @@ def last_frame(video: Path, out: Path) -> Path:
 def first_frame(video: Path, out: Path, at: float = 0.0) -> Path:
     """The end frame of a clip made to fit before this one; or the frame at a later second."""
     _ffmpeg(["-ss", str(at), "-i", str(video), "-vf", SHOWN, "-frames:v", "1", "-q:v", "2", str(out)])
+    if not out.exists():   # `at` is past the last frame
+        raise RuntimeError("ffmpeg found no video frame")
     return out
 
 
