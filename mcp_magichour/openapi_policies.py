@@ -400,6 +400,14 @@ RESTYLE_STYLE_GUIDANCE = (
     "or a style not listed and has no picture, use edit_video and describe the style in its prompt."
 )
 
+VIDEO_RESOLUTION_GUIDANCE = (
+    "Defaults to 480p on every plan. On Free, use 480p and do not ask about it: 720p and higher need a paid plan, a "
+    "qualifying credit pack purchase or a successful Auto Reload. On a paid plan only, if the user has not named a "
+    "resolution or told you to go ahead, ask once before making it whether they want 480p or 1080p, because a sharper "
+    "version later is a new paid job. Higher resolutions cost more per started second, and the source video limits the "
+    "output size."
+)
+
 # Reviewer-facing parameter copy describes selection without ranking models.
 GENERATION_PARAMETER_DESCRIPTIONS = {
     "/v1/video-import": {("assets",): "The uploaded video and its poster image."},
@@ -455,6 +463,7 @@ GENERATION_PARAMETER_DESCRIPTIONS = {
         ("style",): "Text to speak in the supplied voice, with language and speech-speed options.",
     },
     "/v1/lip-sync": {
+        ("resolution",): VIDEO_RESOLUTION_GUIDANCE,
         ("style", "generation_mode"): "Select the lip-sync mode. Each started second is billed at the "
         "selected resolution; `pro` costs twice the `standard` rate. Both `standard` and `pro` require "
         "visible mouth movement in the opening seconds of the input video. `pro` requires a paid "
@@ -462,6 +471,7 @@ GENERATION_PARAMETER_DESCRIPTIONS = {
         "`create_talking_photo` with the original image and audio.",
     },
     "/v1/face-swap": {
+        ("resolution",): VIDEO_RESOLUTION_GUIDANCE,
         ("style", "version"): "Select face-swap version `v1` or `v2`. `default` uses the server-selected "
         "version, which may change over time. Preserve an explicitly requested version. If a completed "
         "v1 swap has duplicated or distorted mouths, offer a v2 comparison on the same short segment. "
