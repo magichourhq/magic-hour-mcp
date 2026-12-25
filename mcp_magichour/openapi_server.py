@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import math
 import mimetypes
@@ -775,13 +776,13 @@ def register_custom_tools(mcp: FastMCP) -> None:
             under_buttons = {"place": "caption", "size": "large"} if shape["height"] > shape["width"] else {"place": "bottom", "size": "normal"}
             if captions_high:
                 under_buttons["place"] = "caption_high"
-            captions: list[tuple[float, float, str]] = []   # from, to, words
+            captions: list[tuple[float, float, str, list[float]]] = []   # from, to, words, when each word starts
             for line in spoken:
                 if line.at >= (lasts := lengths[line.clip - 1]):
                     raise ValueError(f"A spoken line starts {line.at} s into clip {line.clip}, which came out {lasts:.1f} s long. Start it earlier.")
                 voice = media_tools.voice_in_clip(clips[line.clip - 1], out.with_name("voice.wav"), line.at, line.seconds)
                 at = sum(lengths[:line.clip - 1]) + line.at
-                captions += [(at + start, at + end, words) for words, (start, end) in zip(line.captions, media_tools.caption_times(voice, line.captions))]
+                captions += [(at + times[0], at + times[-1], words, [at + t for t in times[:-1]]) for words, times in media_tools.word_times(voice, line.captions)]
             if sounds or clips_talk:   # one sound track for the film: each line at its time, the music and the clips' sound under them
                 total = media_tools.probe(film)["seconds"]
                 lines = [(file, sum(lengths[:line.clip - 1]) + line.at) for file, line in zip(sounds, narration)]
@@ -794,17 +795,20 @@ def register_custom_tools(mcp: FastMCP) -> None:
                         "with a higher speed (at most 1.3). Then call this again with the same clips. If the user fixed both the words and the "
                         "length, ask which to change.")
                 film = media_tools.film_sound(film, lines, sounds[-1] if under else None, out.with_name("sound.mp4"), music_volume, bool(clips_talk))
-                captions += [(at + start, at + end, words) for (file, at), line in zip(lines, narration) if line.captions
-                             for words, (start, end) in zip(line.captions, media_tools.caption_times(file, line.captions))]
+                captions += [(at + times[0], at + times[-1], words, [at + t for t in times[:-1]]) for (file, at), line in zip(lines, narration)
+                             if line.captions for words, times in media_tools.word_times(file, line.captions)]
             captions.sort()
             letters = lambda words: "".join(filter(str.isalnum, words.lower()))
             titles = [(sum(lengths[:t.clip - 1]) + t.at, t.seconds, letters(line)) for t in texts for line in t.text.split("\n")]
-            for n, (start, end, words) in enumerate(captions):   # one at a time, if a line runs into the next
+            for n, (start, end, words, times) in enumerate(captions):   # one at a time, if a line runs into the next
                 start, end = round(start, 2), round(min([end, sum(lengths), *(later[0] for later in captions[n + 1:n + 2])]), 2)
                 # no caption of a name or a price that is on screen at that moment
                 if start < end and not any(at - 0.1 <= start < at + lasts and letters(words) == title for at, lasts, title in titles):
-                    drawn.append({"text": words.rstrip("，、。") or words, **under_buttons,   # as Chinese and Japanese captions are written
-                                  "start_seconds": start, "end_seconds": end})
+                    marks = [start, *(min(max(round(at, 2), start), end) for at in times[1:]), end]
+                    for word, (a, b) in enumerate(itertools.pairwise(marks)):   # each word lights up as it is said
+                        if a < b:
+                            drawn.append({"text": words.rstrip("，、。") or words, **under_buttons,   # as Chinese and Japanese captions are written
+                                          "start_seconds": a, "end_seconds": b, "lit": word if len(times) > 1 else None})
             for t in texts:
                 if t.at >= lengths[t.clip - 1]:
                     raise ValueError(f"A text starts {t.at} s into clip {t.clip}, which came out {lengths[t.clip - 1]:.1f} s long. Start it earlier.")

@@ -547,8 +547,8 @@ def text_lines(text: str, size: tuple[int, int], share: float, others: str = "")
     return font, points, lines
 
 
-def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: float, others: str = "") -> Path:
-    """`text` on a clear picture of `size`: white letters with a black outline, centred, wrapped to the width."""
+def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: float, others: str = "", lit: int | None = None) -> Path:
+    """`text` on a clear picture of `size`: white letters with a black outline, centred, wrapped to the width. lit: the word, from 0, in yellow."""
     from PIL import Image, ImageDraw
 
     width, height = size
@@ -571,8 +571,12 @@ def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: flo
             whole.paste(line, (0, base - baseline))
             image.alpha_composite(whole)
         else:
-            draw.text(((width - draw.textlength(line, font=font)) / 2, base), line, font=font, anchor="ls", fill="white",
-                      stroke_width=max(2, round(points * 0.09)), stroke_fill="black")
+            left, stroke = (width - draw.textlength(line, font=font)) / 2, {"stroke_width": max(2, round(points * 0.09)), "stroke_fill": "black"}
+            draw.text((left, base), line, font=font, anchor="ls", fill="white", **stroke)
+            words, before = line.split(" "), sum(len(line.split(" ")) for line in lines[:i])
+            if lit is not None and before <= lit < before + len(words):
+                left += draw.textlength(" ".join([*words[:lit - before], ""]) if lit > before else "", font=font)
+                draw.text((left, base), words[lit - before], font=font, anchor="ls", fill="#ffe14d", **stroke)
     image.save(out)
     return out
 
@@ -596,7 +600,7 @@ def add_text(video: Path, texts: list[dict], out: Path, short_side: int = 0) -> 
         if any(start < b and a < end for a, b, _ in track):
             raise ValueError(f"Two texts are at the {t['place']} at the same time. Give them different places or times.")
         track.append((start, end, _text_png(t["text"], (info["width"], info["height"]), out.with_name(f"text{i}.png"), TEXT_PLACES[t["place"]],
-                                            TEXT_SIZES[t["size"]], others)))
+                                            TEXT_SIZES[t["size"]], others, t.get("lit"))))
     # one input for each place, its texts one after the other with a clear picture between: an input for each text took 2 GB for 20 at 1080p
     Image.new("RGBA", (info["width"], info["height"]), (0, 0, 0, 0)).save(clear := out.with_name("clear.png"))
     # not started again at a cut where the clips' colour tags differ: ffmpeg 9 then drops the pictures it has already read.
@@ -663,6 +667,14 @@ def caption_times(file: Path, phrases: list[str]) -> list[tuple[float, float]]:
             span = next(k for k in range(len(spoken)) if before < talk[k + 1])
             at.append(spoken[span][0] + before - talk[span])
     return list(zip(at, [*at[1:], spoken[-1][1]]))
+
+
+def word_times(file: Path, phrases: list[str]) -> list[tuple[str, list[float]]]:
+    """Each of `phrases` with when each of its words starts, and when it goes."""
+    words = [phrase.split() for phrase in phrases]
+    times = iter(caption_times(file, [word for phrase in words for word in phrase]))
+    spans = [[next(times) for _ in phrase] for phrase in words]
+    return [(phrase, [*(start for start, _ in span), span[-1][1]]) for phrase, span in zip(phrases, spans)]
 
 
 def card(texts: list[dict], out: Path, seconds: float = 3.0, size: tuple[int, int] = (1920, 1080), color: str = "black",
