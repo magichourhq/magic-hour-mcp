@@ -768,9 +768,9 @@ def register_custom_tools(mcp: FastMCP) -> None:
 
         def edit(sources: list[Path], out: Path) -> Path:
             clips, sounds = sources[:len(ids)], sources[len(ids):]
-            film = media_tools.join(clips, out.with_name("joined.mp4"), up_to=1280, gains=media_tools.speech_gains(clips, talking, bool(under)) if talking else None)
+            lengths: list[float] = []
+            film = media_tools.join(clips, out.with_name("joined.mp4"), up_to=1280, lengths=lengths, gains=media_tools.speech_gains(clips, talking, bool(under)) if talking else None)
             # from the clips as they came out: a clip a little shorter or longer than planned does not move the later lines and words off their pictures
-            lengths = [media_tools.probe(clip)["seconds"] for clip in clips] if sounds or texts or spoken else []
             drawn: list[dict[str, Any]] = []
             shape = media_tools.probe(film)   # upright films play under TikTok's and Instagram's buttons, on a phone
             under_buttons = {"place": "caption", "size": "large"} if shape["height"] > shape["width"] else {"place": "bottom", "size": "normal"}
@@ -804,7 +804,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
             letters = lambda words: "".join(filter(str.isalnum, words.lower()))
             titles = [(sum(lengths[:t.clip - 1]) + t.at, t.seconds, letters(line)) for t in texts for line in t.text.split("\n")]
             for n, (start, end, words, times) in enumerate(captions):   # one at a time, if a line runs into the next
-                start, end = round(start, 2), round(min([end, sum(lengths), *(later[0] for later in captions[n + 1:n + 2])]), 2)
+                start, end = round(start, 2), round(min([end, shape["seconds"], *(later[0] for later in captions[n + 1:n + 2])]), 2)
                 # no caption of a name or a price that is on screen at that moment
                 if start < end and not any(at - 0.1 <= start < at + lasts and letters(words) == title for at, lasts, title in titles):
                     marks = [start, *(min(max(round(at, 2), start), end) for at in times[1:]), end]
