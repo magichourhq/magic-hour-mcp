@@ -400,7 +400,7 @@ def quote(step: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
     return None
 
 
-async def price(film: dict[str, Any], api: Callable[[], Any]) -> None:
+async def price(film: dict[str, Any], api: Callable[[], Any], free: bool = False) -> None:
     """Adds the film's price and the account's balance to its plan, and what to do when the balance is short. The plan
     stays without a price when any part of it cannot be read: a total with a clip missing would mislead."""
     quotes = [(part, found) for part, steps in [*((clip, clip["steps"]) for clip in film["clips"]), *((sound, [sound]) for sound in film["sound"])]
@@ -439,6 +439,8 @@ async def price(film: dict[str, Any], api: Callable[[], Any]) -> None:
         # footage costs nothing, so a shorter film with it is not cheaper by its length
         told += "Make nothing: tell the user both, and offer the film once they have the credits. "
     else:
+        if free and FREE_CLIP_SECONDS < fits < FREE_CLIP_SECONDS + CLIP_MIN_SECONDS:
+            fits = FREE_CLIP_SECONDS   # one clip, not two: half the wait, and nothing to match up
         film["cost"]["fits_seconds"] = fits
         told += (f"Make nothing of this plan: the film would stop part way. The balance covers about {fits} s. If the story is yours and the user named no "
                  f"length, do not stop to ask: plan it again at {fits} s, with its hook and its close, make that, and tell them what the longer one costs. "
@@ -471,5 +473,5 @@ def register_film_plan(mcp: FastMCP, api: Callable[[], Any]) -> None:
     async def plan_film(story: FilmStory) -> dict[str, Any]:
         film = plan(story)
         if film["ok"]:
-            await price(film, api)
+            await price(film, api, story.free)
         return film

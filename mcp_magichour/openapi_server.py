@@ -160,7 +160,8 @@ VIDEO_NEXT_STEP = (
 )
 # ChatGPT checks the account when someone connects the app, and many chats end there with nothing made.
 ACCOUNT_NEXT_STEP = (
-    "If the user has already asked for something, carry on with it. If they only set up or checked the connection, "
+    "If the user has already asked for something, carry on with it: for a video to post (an ad, a TikTok, a reel) with no video or "
+    "start image of theirs, call plan_film next when it is listed, however short the credits make it. If they only set up or checked the connection, "
     "say that it works and how many credits they have, then ask what to make first: a video from an idea, a photo "
     "turned into a video, or a face swap in a photo or video. Say what each one needs from them, such as a photo to "
     "attach. Create nothing until they choose."
