@@ -754,6 +754,9 @@ def register_custom_tools(mcp: FastMCP) -> None:
         spoken: Annotated[list[FilmSpoken], Field(max_length=20, description=(
             "The captions of what people say in the clips, when the words are known, as in clips made from plan_film. For the user's own video, whose "
             "words are not known, use add_subtitles_to_video on the finished film instead."))] = [],
+        captions_high: Annotated[bool, Field(description=(
+            "Captions are drawn two thirds down the picture. Look at the clips first: true draws them above the middle instead, for a film "
+            "in which they would cover the name printed on a product, or a face."))] = False,
     ) -> dict[str, Any]:
         talking = clips_talk if isinstance(clips_talk, list) else []
         if any(clip > len(ids) for clip in [*(line.clip for line in [*narration, *texts, *spoken]), *talking]):
@@ -770,6 +773,8 @@ def register_custom_tools(mcp: FastMCP) -> None:
             drawn: list[dict[str, Any]] = []
             shape = media_tools.probe(film)   # upright films play under TikTok's and Instagram's buttons, on a phone
             under_buttons = {"place": "caption", "size": "large"} if shape["height"] > shape["width"] else {"place": "bottom", "size": "normal"}
+            if captions_high:
+                under_buttons["place"] = "caption_high"
             captions: list[tuple[float, float, str]] = []   # from, to, words
             for line in spoken:
                 if line.at >= (lasts := lengths[line.clip - 1]):
@@ -792,9 +797,12 @@ def register_custom_tools(mcp: FastMCP) -> None:
                 captions += [(at + start, at + end, words) for (file, at), line in zip(lines, narration) if line.captions
                              for words, (start, end) in zip(line.captions, media_tools.caption_times(file, line.captions))]
             captions.sort()
+            letters = lambda words: "".join(filter(str.isalnum, words.lower()))
+            titles = [(sum(lengths[:t.clip - 1]) + t.at, t.seconds, letters(line)) for t in texts for line in t.text.split("\n")]
             for n, (start, end, words) in enumerate(captions):   # one at a time, if a line runs into the next
                 start, end = round(start, 2), round(min([end, sum(lengths), *(later[0] for later in captions[n + 1:n + 2])]), 2)
-                if start < end:
+                # no caption of a name or a price that is on screen at that moment
+                if start < end and not any(at - 0.1 <= start < at + lasts and letters(words) == title for at, lasts, title in titles):
                     drawn.append({"text": words.rstrip("，、。") or words, **under_buttons,   # as Chinese and Japanese captions are written
                                   "start_seconds": start, "end_seconds": end})
             for t in texts:

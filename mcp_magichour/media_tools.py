@@ -372,7 +372,7 @@ def film_sound(film: Path, lines: list[tuple[Path, float]], music: Path | None, 
     return out
 
 
-TEXT_PLACES = {"top": 0.15, "middle": 0.5, "caption": 0.69, "bottom": 0.80}     # where the middle of the text is, as a share of the height
+TEXT_PLACES = {"top": 0.15, "caption_high": 0.29, "middle": 0.5, "caption": 0.69, "bottom": 0.80}     # where the middle of the text is, as a share of the height
 NO_FIT = "A text does not fit in the picture. Use fewer words or a smaller size, or split it into several texts."
 TEXT_SIZES = {"small": 0.032, "normal": 0.052, "large": 0.075}   # letter height, as a share of the short side
 FONT_DIR = Path(__file__).with_name("fonts")   # open licences beside them
