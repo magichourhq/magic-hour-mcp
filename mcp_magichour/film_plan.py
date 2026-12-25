@@ -11,6 +11,7 @@ from fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field, model_validator
 
+from .chatgpt_media import VOICES
 from .media_tools import HAN, HANGUL, KANA, TEXT_SIZES, check_text
 from .openapi_auth import current_authorization_header
 from .openapi_policies import VIDEO_QUOTE_TOOLS
@@ -28,10 +29,6 @@ FILM_MODEL = "minimax-h3"  # every clip's: it makes the cuts inside a clip as wr
 # It also speaks the lines of characters who talk. In testing it said them word for word, in the right mouth; given a voice
 # recording to follow, it added made-up words in 7 of 11 clips, so a voice is described in words.
 MUSIC_LONGER = 1.15, 4  # times the film's length, plus seconds: 28 tracks ended by themselves 0 to 7.5 s early, and assembly puts the ending at the film's
-# voices_list gives names only. A listener who was told nothing rated each of its 20 voices twice on the same everyday lines.
-VOICES = ("These sound like a person talking: cv-0009 and cv-0005 (American women, 20s), cv-0001 and cv-0007 (American women, 30), "
-          "cv-0006 and cv-0008 (American men, 30), cv-0020 (West African man, 30), cv-0012 (Australian man, 40), cv-0018 (Eastern European man, 40), "
-          "cv-0011 (Indian woman, 25), cv-0016 (Indian man, 30). These sound like an announcer, so only when that is wanted: cv-0002, cv-0004, cv-0010, cv-0014, cv-0019.")
 FREE_CLIP_SECONDS = 10  # a Free account's longest video (FREE_DURATION_GUIDANCE in openapi_policies)
 REAL_LOOK = ("Real footage shot on a phone, handheld with small natural shake, ordinary daylight and room light, deep focus, true skin with "
              "pores and small flaws, lived-in places with everyday clutter. Not glossy, not cinematic, no slow motion.")
@@ -149,7 +146,7 @@ class FilmStory(BaseModel, extra="forbid"):
     free: bool = Field(False, description=(
         f"True when get_account_info's tier is Free: its videos are at most {FREE_CLIP_SECONDS} s, so the film is made in shorter clips."))
     voice: str | None = Field(None, description=(
-        "The narrator: the id of a voice from voices_list, not its name. Omit to choose one when the plan comes back. " + VOICES))
+        "The narrator: the id of a voice, not its name. Omit to choose one when the plan comes back. " + VOICES))
     music: str | None = Field(None, max_length=300, description=(
         "The music under the film: genre, tempo, two or three instruments. A reel, an ad or a social post gets music unless the user says "
         "otherwise; omit for none. Choose what people who post about this subject put under it: a funk bass line for a trade, a trap or "
@@ -388,7 +385,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
         return {"ok": False, "problems": problems}
     for n, at, says in lines:
         sound.append({"for": f"the line of beat {n}", "tool": "ai_voice_generator_create_audio", "arguments": {
-            "style": {"prompt": says, "voice_name": story.voice or f"<the id of one voice from voices_list, the same for every line. {VOICES}>"}}})
+            "style": {"prompt": says, "voice_name": story.voice or f"<the id of one voice, the same for every line. {VOICES}>"}}})
     last: dict[str, Any] = {"ids": [f"<id of clip {clip['clip']}>" for clip in clips]}
     if talkers:
         last["clips_talk"] = [n + 1 for n, group in enumerate(groups) if any(story.beats[i].said_by for i in group)]
