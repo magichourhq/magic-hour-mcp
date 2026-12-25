@@ -780,7 +780,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         ),
     )
     async def assemble_film(
-        ids: Annotated[list[Annotated[str, Field(min_length=1)]], Field(min_length=1, max_length=10, description=(
+        ids: Annotated[list[Annotated[str, Field(min_length=1)]], Field(min_length=1, max_length=12, description=(
             "IDs of completed video projects on the connected account, in playing order."
         ))],
         narration: Annotated[list[FilmLine], Field(max_length=20, description="The narrator's lines, each a completed audio project and when it starts.")] = [],
