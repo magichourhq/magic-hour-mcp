@@ -167,6 +167,11 @@ ACCOUNT_NEXT_STEP = (
     "turned into a video, or a face swap in a photo or video. Say what each one needs from them, such as a photo to "
     "attach. Create nothing until they choose."
 )
+# Agents that load only some tools priced one plain clip for "a TikTok showing how to make pancakes" and never saw the planner
+TEXT_TO_VIDEO_ESTIMATE = (
+    "This is the price of one clip as the model makes it: no captions, no narrator, no music of its own. For a video to post or share (a TikTok, an ad, "
+    "a how-to, a story), do not make it: load and call plan_film, which prices the whole video. For a single shot: "
+)
 # About 3 in 10 ChatGPT users who get a video price never go on to make the video.
 VIDEO_ESTIMATE_NEXT_STEP = (
     "If the user asked for this video and the cost fits the credits they have now, make it with these same settings. "
@@ -1701,7 +1706,8 @@ class _ProjectResultCard(ToolMiddleware):
                 account["free_daily_credits"] = FREE_DAILY_CREDITS
             result.structured_content = account
         elif context.message.name == "estimate_video" and project and project.get("estimated_credits"):
-            result.structured_content = {**project, "next_step": VIDEO_ESTIMATE_NEXT_STEP}
+            result.structured_content = {**project, "next_step": (
+                TEXT_TO_VIDEO_ESTIMATE if (context.message.arguments or {}).get("tool") == "text-to-video" else "") + VIDEO_ESTIMATE_NEXT_STEP}
         return result
 
 
