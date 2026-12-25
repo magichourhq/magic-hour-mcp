@@ -6,9 +6,10 @@ import math
 import mimetypes
 import os
 import re
+import subprocess
 import tempfile
 from base64 import b64encode
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager, nullcontext, suppress
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -91,7 +92,7 @@ API_RETRIES = 2
 DEFAULT_MEDIA_FETCH_MAX_BYTES = 8 * 1024 * 1024
 FRAME_SOURCE_MAX_BYTES = 200 * 1024 * 1024
 ATTACHMENT_MAX_MIB = 20
-ATTACHED_VIDEO_MAX_MIB = 200   # a Free account's limit on the website; streamed to storage, never held in memory
+ATTACHED_VIDEO_MAX_MIB = 200   # a Free account's limit on the website; streamed to storage or disk, never held in memory
 # Exact observed accounts verified against the Entra tenant for openai.com.
 CHATGPT_STORAGE_HOSTS = frozenset({
     "oaisdmntpraustraliaeast.blob.core.windows.net",
@@ -435,7 +436,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         title="Get last frame of video",
         description=(
             "Takes the last frame of a completed Magic Hour video project (id) or of a video attached in ChatGPT "
-            "(video, up to 20 MiB) and uploads it as an image to the connected account. Returns file_path, "
+            "(video, up to 200 MiB) and uploads it as an image to the connected account. Returns file_path, "
             "usable as the start image of create_video_from_image to continue the video from where it ends. "
             "Does not generate media or spend credits."
         ),
@@ -454,7 +455,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         title="Get first frame of video",
         description=(
             "Takes the first frame of a completed Magic Hour video project (id) or of a video attached in "
-            "ChatGPT (video, up to 20 MiB) and uploads it as an image to the connected account. Returns "
+            "ChatGPT (video, up to 200 MiB) and uploads it as an image to the connected account. Returns "
             "file_path, usable wherever a tool takes an image: for example to edit the frame and animate the "
             "result, or as the end image of create_video_from_image so a new clip ends where this video "
             "starts. Does not generate media or spend credits."
@@ -536,7 +537,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         description=(
             "Cuts a video down to the part between start_seconds and end_seconds and saves that part as a new "
             "video project on the connected account. The video is a completed Magic Hour video project (id) or "
-            "a video attached in ChatGPT (video, up to 20 MiB). The source is not changed. Does not generate "
+            "a video attached in ChatGPT (video, up to 200 MiB). The source is not changed. Does not generate "
             "media or spend credits."
         ),
         meta={"openai/fileParams": ["video"]},
@@ -560,7 +561,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         description=(
             "Changes a video's shape to 16:9, 9:16 or 1:1 and saves the result as a new video project on the "
             "connected account. The video is a completed Magic Hour video project (id) or a video attached in "
-            "ChatGPT (video, up to 20 MiB). The source is not changed. Does not generate media or spend credits."
+            "ChatGPT (video, up to 200 MiB). The source is not changed. Does not generate media or spend credits."
         ),
         meta={"openai/fileParams": ["video"]},
         app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
@@ -590,7 +591,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         description=(
             "Joins videos end to end, with hard cuts, and saves the result as a new video project on the connected "
             "account. The videos are completed Magic Hour video projects (ids), videos attached in ChatGPT "
-            "(videos, up to 20 MiB each), or both: 2 to 10 in all, the projects first unless videos_first. Every "
+            "(videos, up to 40 MiB each), or both: 2 to 10 in all, the projects first unless videos_first. Every "
             "clip is fitted to the first clip's shape and frame rate. The sources are not changed. Does not "
             "generate media or spend credits."
         ),
@@ -613,7 +614,8 @@ def register_custom_tools(mcp: FastMCP) -> None:
     ) -> dict[str, Any]:
         if not 2 <= len(ids) + len(videos) <= 10:
             raise ToolError("Give 2 to 10 videos in all, as ids, attached videos, or both.")
-        attached = await asyncio.gather(*(_attachment(video, "video") for video in videos))   # together: each has a 60 s limit
+        # together: each has a 60 s limit, and five of 40 MiB fill the 200 MiB for all sources
+        attached = await asyncio.gather(*(_attachment(video, "video", 40) for video in videos))
         return await _edit_video([*attached, *ids] if videos_first else [*ids, *attached], None,
                                  lambda sources, out: media_tools.join(sources, out, not silent), name="Joined video")
 
@@ -655,7 +657,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "Draws exact words on a video, white letters with a black outline, always spelled as given: a title, "
             "a caption, a price, a name. Saves the result as a new video project on the connected account. The "
             "video is a completed Magic Hour video project (id) or a video attached in ChatGPT (video, up to "
-            "20 MiB). The source is not changed. Does not generate media or spend credits."
+            "200 MiB). The source is not changed. Does not generate media or spend credits."
         ),
         meta={"openai/fileParams": ["video"]},
         app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
@@ -678,7 +680,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "Changes only the colors of a video: warmer or cooler, more or less color, black and white, brighter, "
             "more contrast. Nothing is redrawn and the sound is kept. Saves the result as a new video project on "
             "the connected account. The video is a completed Magic Hour video project (id) or a video attached in "
-            "ChatGPT (video, up to 20 MiB). The source is not changed. Does not generate media or spend credits."
+            "ChatGPT (video, up to 200 MiB). The source is not changed. Does not generate media or spend credits."
         ),
         meta={"openai/fileParams": ["video"]},
         app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
@@ -705,7 +707,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         description=(
             "Puts a picture (a logo, a watermark, a sticker) on a video, for the whole video, and saves the result "
             "as a new video project on the connected account. The video is a completed Magic Hour video project "
-            "(id) or a video attached in ChatGPT (video, up to 20 MiB). The picture is a completed Magic "
+            "(id) or a video attached in ChatGPT (video, up to 200 MiB). The picture is a completed Magic "
             "Hour image project (image_id) or a PNG, JPEG or WebP attached in ChatGPT (image, up to 20 MiB). "
             "A clear background stays clear and an animated picture repeats. The sources are not changed. Does not generate media or "
             "spend credits. For words, use add_text_to_video."
@@ -748,7 +750,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "video project on the connected account. For a narrator on Magic Hour videos, with or without music, use assemble_film "
             "instead, also on a single video: in one call it lowers the music while the voice speaks, and can caption it. "
             "The video is a completed Magic Hour video project (id) or "
-            "a video attached in ChatGPT (video, up to 20 MiB). The sound is a completed Magic Hour "
+            "a video attached in ChatGPT (video, up to 200 MiB). The sound is a completed Magic Hour "
             "audio project (audio_id) or an audio file attached in ChatGPT (audio, up to 20 MiB). "
             "An H.264 picture is kept exactly, any other is re-encoded; the sound is cut, or followed by silence, to fit the video's length. "
             "The sources are not changed. Does not generate media or spend credits."
@@ -1130,11 +1132,19 @@ def _register_media_fetch_tool(mcp: FastMCP, media_type: ProjectType) -> None:
         )
 
 
+class AttachedFile:
+    """An attachment on disk. The file goes when nothing holds this."""
+    def __init__(self) -> None:
+        self.file = tempfile.NamedTemporaryFile()
+        self.path = Path(self.file.name)
+
+
 async def _upload_chatgpt_file(
-    file: ChatGPTFile, media_type: ProjectType,
-    use: Callable[[bytes], Awaitable[dict[str, Any]]] | None = None,
-) -> dict[str, Any]:
-    """Uploads the attachment and returns its file_path, or returns what `use(media)` makes of it instead."""
+    file: ChatGPTFile, media_type: ProjectType, *, keep: bool = False, limit: int | None = None,
+) -> Any:
+    """Uploads the attachment and returns its file_path. With `keep`, returns it as an AttachedFile instead."""
+    limit = limit or (ATTACHED_VIDEO_MAX_MIB if media_type == "video" else ATTACHMENT_MAX_MIB)
+
     async def transfer() -> Any:
         if not file.download_url.lower().startswith("https://"):
             raise ToolError(
@@ -1163,7 +1173,6 @@ async def _upload_chatgpt_file(
                         "again through the file picker, then use the new attachment with the original settings."
                     )
                 source.raise_for_status()
-                limit = ATTACHED_VIDEO_MAX_MIB if media_type == "video" and not use else ATTACHMENT_MAX_MIB
                 if _declared_size(source) > limit << 20:
                     raise ToolError(f"The attached {media_type} exceeds the {limit} MiB upload limit.")
 
@@ -1178,7 +1187,7 @@ async def _upload_chatgpt_file(
                 chunks = within_limit()
                 async for chunk in chunks:
                     media.extend(chunk)
-                    if not use and len(media) >= 4096:   # enough to tell the format
+                    if len(media) >= 4096:   # enough to tell the format
                         break
 
                 if media_type == "image" and media.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -1216,18 +1225,21 @@ async def _upload_chatgpt_file(
                         "audio": "Attach MP3, WAV, M4A, FLAC, Ogg or WebM audio matching media_type=audio.",
                     }[media_type])
 
-                if use:   # `use` runs after this, outside the 60 s transfer limit
-                    return bytes(media)
-
                 async def body() -> AsyncIterator[bytes]:
                     yield bytes(media)
                     async for chunk in chunks:
                         yield chunk
 
+                if keep:
+                    kept = AttachedFile()
+                    async for chunk in body():
+                        kept.file.write(chunk)
+                    kept.file.flush()
+                    return kept
                 return {"file_path": await _upload_file(api, files, media_type, extension, body())}
 
     try:
-        done = await asyncio.wait_for(transfer(), timeout=60.0)
+        return await asyncio.wait_for(transfer(), timeout=60.0)
     except httpx.HTTPStatusError as error:
         raise ToolError(
             f"{media_type.title()} transfer failed (HTTP {error.response.status_code}). "
@@ -1235,7 +1247,6 @@ async def _upload_chatgpt_file(
         ) from None
     except (httpx.RequestError, asyncio.TimeoutError):
         raise ToolError(f"{media_type.title()} transfer failed. Reattach the {media_type} and retry the upload.") from None
-    return await use(done) if use else done
 
 
 async def _upload_file(api: httpx.AsyncClient, files: httpx.AsyncClient, media_type: ProjectType, extension: str, data: bytes | AsyncIterator[bytes]) -> str:
@@ -1252,22 +1263,21 @@ async def _upload_file(api: httpx.AsyncClient, files: httpx.AsyncClient, media_t
 
 
 async def _from_project_video(
-    api: httpx.AsyncClient, files: httpx.AsyncClient, project_id: str | list[str | bytes], make: Callable[[Any, Path], Any],
-    also: tuple | list[tuple] | bytes | None = None,
+    api: httpx.AsyncClient, files: httpx.AsyncClient, project_id: str | AttachedFile | list[str | AttachedFile], make: Callable[[Any, Path], Any],
+    also: tuple | list[tuple] | AttachedFile | None = None,
 ) -> Any:
     """Downloads completed video projects and returns what `make(video, folder)` builds from them.
-    `video` is one file for one id, and a list of files, in order, for a list of ids (an id may be the
-    bytes of an attached video instead). The file of
-    project `also` (its type, its id, and optionally which output, from 1), a sound or a picture, is added at the end of the list; so are the bytes of an attachment."""
-    ids = [project_id] if isinstance(project_id, (str, bytes)) else project_id   # bytes: one attached video
+    `video` is one file for one id, and a list of files, in order, for a list of ids (an id may be
+    an attached video instead). The file of
+    project `also` (its type, its id, and optionally which output, from 1), a sound or a picture, is added at the end of the list; so is an attachment."""
+    ids = project_id if isinstance(project_id, list) else [project_id]
     extra = also if isinstance(also, list) else [also] if isinstance(also, tuple) else []   # a list: several such projects
     with tempfile.TemporaryDirectory() as folder:
         videos, size = [], 0   # the size limit is for all the videos together
         for kind, one, *at in [("video", one) for one in ids] + extra:
-            videos.append(Path(folder) / f"video{len(videos)}.mp4")
-            if isinstance(one, bytes):
-                videos[-1].write_bytes(one)
-                size += len(one)
+            videos.append(one.path if isinstance(one, AttachedFile) else Path(folder) / f"video{len(videos)}.mp4")
+            if isinstance(one, AttachedFile):
+                size += one.path.stat().st_size
                 if size > FRAME_SOURCE_MAX_BYTES:
                     raise ToolError("The source videos exceed the 200 MiB limit for this tool, which covers all sources together.")
                 continue
@@ -1288,17 +1298,16 @@ async def _from_project_video(
                         if size > FRAME_SOURCE_MAX_BYTES:
                             raise ToolError("The source video exceeds the 200 MiB limit for this tool, which covers all sources together.")
                         file.write(chunk)
-        if isinstance(also, bytes):
-            videos.append(Path(folder) / "attached")
-            videos[-1].write_bytes(also)
+        if isinstance(also, AttachedFile):
+            videos.append(also.path)
         try:
             return await asyncio.to_thread(make, videos if isinstance(project_id, list) else videos[0], Path(folder))
-        except RuntimeError:
-            names = [*ids, *(one[1] for one in extra), *([also] if isinstance(also, bytes) else [])]
-            raise ToolError(f"Could not read {' or '.join(dict.fromkeys('an attachment' if isinstance(name, bytes) else f'project {name}' for name in names))}.") from None
+        except (RuntimeError, subprocess.CalledProcessError):
+            names = [*ids, *(one[1] for one in extra), *([also] if isinstance(also, AttachedFile) else [])]
+            raise ToolError(f"Could not read {' or '.join(dict.fromkeys('an attachment' if isinstance(name, AttachedFile) else f'project {name}' for name in names))}.") from None
 
 
-async def _frame_file_path(project_id: str | bytes, take: Callable[[Path, Path], Path]) -> dict[str, str]:
+async def _frame_file_path(project_id: str | AttachedFile, take: Callable[[Path, Path], Path]) -> dict[str, str]:
     async with _pooled("api", build_api_client) as api, _pooled("files", build_files_client) as files:
         data = await _from_project_video(api, files, project_id, lambda video, folder: take(video, folder / "frame.jpg").read_bytes())
         try:
@@ -1350,15 +1359,13 @@ def _one_video(project_id: Any, attached: ChatGPTFile | None) -> None:
                         "For any other video file, call import_video first and use the id it returns.")
 
 
-async def _attachment(file: ChatGPTFile | None, media_type: ProjectType) -> bytes | None:
-    """The bytes of a ChatGPT attachment, checked as _upload_chatgpt_file checks them."""
-    async def same(media: bytes) -> bytes:
-        return media
-    return await _upload_chatgpt_file(file, media_type, same) if file else None
+async def _attachment(file: ChatGPTFile | None, media_type: ProjectType, limit: int | None = None) -> AttachedFile | None:
+    """A ChatGPT attachment on disk, checked as _upload_chatgpt_file checks it."""
+    return await _upload_chatgpt_file(file, media_type, keep=True, limit=limit) if file else None
 
 
-async def _edit_video(project_id: str | list[str | bytes] | None, attached: ChatGPTFile | None, edit: Callable[[Any, Path], Any],
-                      also: tuple | list[tuple] | bytes | None = None, *, name: str) -> dict[str, Any]:
+async def _edit_video(project_id: str | list[str | AttachedFile] | None, attached: ChatGPTFile | None, edit: Callable[[Any, Path], Any],
+                      also: tuple | list[tuple] | AttachedFile | None = None, *, name: str) -> dict[str, Any]:
     """Saves what `edit(source, out)` writes, from a video project or an attachment, as a new video project.
     A list of project ids gives `edit` a list of files, with the file of project `also` (its type, its id) last."""
     if project_id != []:   # a title card has no source
@@ -1387,22 +1394,10 @@ async def _edit_video(project_id: str | list[str | bytes] | None, attached: Chat
         # "queued" starts the result card, which polls the id; an import completes within seconds.
         return {**saved.json(), "project_type": "video", "status": "queued", "next_step": VIDEO_NEXT_STEP}
 
-    async def from_attachment(media: bytes) -> dict[str, Any]:
-        with tempfile.TemporaryDirectory() as folder:
-            video = Path(folder) / "video"
-            video.write_bytes(media)
-            try:
-                made = await asyncio.to_thread(make, video, Path(folder))
-            except RuntimeError:
-                raise ToolError("Could not read the attached video.") from None
-        async with _pooled("api", build_api_client) as api, _pooled("files", build_files_client) as files:
-            return await save(api, files, made)
-
+    source = await _attachment(attached, "video") if attached else project_id
     try:
-        if attached:
-            return await _upload_chatgpt_file(attached, "video", from_attachment)
         async with _pooled("api", build_api_client) as api, _pooled("files", build_files_client) as files:
-            return await save(api, files, await _from_project_video(api, files, project_id, make, also))
+            return await save(api, files, await _from_project_video(api, files, source, make, also))
     except ValueError as error:   # a start and end that select nothing
         raise ToolError(str(error)) from None
 
