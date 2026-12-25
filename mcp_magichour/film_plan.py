@@ -1,6 +1,7 @@
 """A film made clip by clip: the plan a chat model follows, with its price. Read-only; no media generation."""
 
 import asyncio
+import math
 import re
 import unicodedata
 from collections.abc import Callable
@@ -349,8 +350,9 @@ def plan(story: FilmStory) -> dict[str, Any]:
     ends = {i: starts[group[-1]] + story.beats[group[-1]].seconds for group in groups for i in group}   # beat -> the second its clip ends
     for (n, at, says), (_, until, _) in zip(spoken, [*spoken[1:], (0, total, "")]):
         if not story.beats[n - 1].said_by:
-            if (lasts := narrator_seconds(says) + 0.3) > until - at:
-                problems.append(f"Beat {n}'s line takes the narrator about {lasts:.1f} s, and there are {until - at} s before the next line or the end. Cut words or make the beats longer.")
+            if (lasts := round(narrator_seconds(says) + 0.3, 1)) > until - at:
+                problems.append(f"Beat {n}'s line takes the narrator about {lasts:.1f} s, and there are {until - at} s before the next line or the end. "
+                                f"Cut {math.ceil((lasts - until + at) / lasts * len(says.split()) + 0.5)} or more words, or make the beats longer.")
             continue
         until = min(until, ends[n - 1])   # a character cannot talk on into the next clip, as the narrator can
         words = spoken_words(says)
