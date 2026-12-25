@@ -122,7 +122,8 @@ API_TOOL_METADATA = {
         "create_spoken_ad_video",
         "Create spoken ad video",
         "Use a prepared image and a written script to generate a spoken ad with synthesized "
-        "dialogue. For a still portrait and an existing speech recording, use create_talking_photo. "
+        "dialogue. With no such image, only an idea or a photo of the product, use plan_film: someone talks about it to camera, "
+        "with cuts to it. For a still portrait and an existing speech recording, use create_talking_photo. "
         "Starts a background job that costs credits; returns a project id for wait_for_video_project.",
     ),
     ("POST", "/v1/ai-video-editor"): (
@@ -152,13 +153,6 @@ API_TOOL_METADATA = {
         "Upscales a supplied video segment to a selected output resolution while preserving its "
         "aspect ratio. Starts a background job that costs credits; returns a project id for "
         "wait_for_video_project.",
-    ),
-    ("POST", "/v1/animation"): (
-        "create_animation",
-        "Create animation",
-        "Creates a stylized animated video with art and camera settings, using a custom prompt or "
-        "an audio-derived prompt mode. Can use an initial image and audio. Credits depend on frame "
-        "rate and duration; returns a project id for wait_for_video_project.",
     ),
     ("POST", "/v1/audio-to-video"): (
         "create_video_from_audio",
@@ -208,7 +202,8 @@ API_TOOL_METADATA = {
     ("POST", "/v1/image-to-video"): (
         "create_video_from_image",
         "Create video from image",
-        "Use a still image as the first frame and describe what should move. There is no "
+        "Use a still image as the first frame and describe what should move: one shot. For an ad or a reel about what "
+        "it shows, call plan_film if listed. There is no "
         "aspect_ratio setting; the video's shape comes from the image. If the user wants a shape "
         "for where the video will be used (9:16 for TikTok, Reels, Shorts or Stories) and the "
         "image is a different shape, say so and offer to reframe it first with edit_image. "
@@ -232,9 +227,9 @@ API_TOOL_METADATA = {
         "Generates a video from a text prompt, with optional supported reference inputs and model "
         "settings. If the user has not specified an aspect ratio, choose it for where the video "
         "will be used, such as 9:16 for TikTok or Reels. To animate a starting image, "
-        "use create_video_from_image. For a story with several scenes, characters talking to each other or to camera, or a film with "
+        "use create_video_from_image. For a finished video to post (an ad, a reel), a story with several scenes, characters talking to each other or to camera, or a film with "
         "narration or music, and no references but photos of its people or products, call plan_film first when it is listed and make each "
-        "clip it lists: one long generation loses the story. Words spoken in the shot stay in the prompt. Starts a "
+        "clip it lists. Words spoken in the shot stay in the prompt. Starts a "
         "background job that costs credits; returns a project id for wait_for_video_project.",
     ),
     ("POST", "/v1/video-to-video"): (
@@ -407,13 +402,21 @@ RESTYLE_STYLE_GUIDANCE = (
     "or a style not listed and has no picture, use edit_video and describe the style in its prompt."
 )
 
+VIDEO_RESOLUTION_GUIDANCE = (
+    "Defaults to 480p on every plan. On Free, use 480p and do not ask about it: 720p and higher need a paid plan, a "
+    "qualifying credit pack purchase or a successful Auto Reload. On a paid plan only, if the user has not named a "
+    "resolution or told you to go ahead, ask once before making it whether they want 480p or 1080p, because a sharper "
+    "version later is a new paid job. Higher resolutions cost more per started second, and the source video limits the "
+    "output size."
+)
+
 # Reviewer-facing parameter copy describes selection without ranking models.
 GENERATION_PARAMETER_DESCRIPTIONS = {
     "/v1/video-import": {("assets",): "The uploaded video and its poster image."},
     "/v1/ai-video-editor": {
         ("style",): "Instructions describing the changes to make to the source video.",
-        ("references", "[]", "name"): "Reference label without @. Use @name in style.prompt to "
-        "refer to this file; labels must be unique ignoring case.",
+        ("references", "[]", "name"): "Reference label without @. Every label must appear as @name in "
+        "style.prompt, or the request is refused; labels must be unique ignoring case.",
     },
     "/v1/image-to-video": {
         ("model",): "The video generation model. With `default`, the API chooses a model using the account plan, "
@@ -462,6 +465,7 @@ GENERATION_PARAMETER_DESCRIPTIONS = {
         ("style",): "Text to speak in the supplied voice, with language and speech-speed options.",
     },
     "/v1/lip-sync": {
+        ("resolution",): VIDEO_RESOLUTION_GUIDANCE,
         ("style", "generation_mode"): "Select the lip-sync mode. Each started second is billed at the "
         "selected resolution; `pro` costs twice the `standard` rate. Both `standard` and `pro` require "
         "visible mouth movement in the opening seconds of the input video. `pro` requires a paid "
@@ -469,6 +473,7 @@ GENERATION_PARAMETER_DESCRIPTIONS = {
         "`create_talking_photo` with the original image and audio.",
     },
     "/v1/face-swap": {
+        ("resolution",): VIDEO_RESOLUTION_GUIDANCE,
         ("style", "version"): "Select face-swap version `v1` or `v2`. `default` uses the server-selected "
         "version, which may change over time. Preserve an explicitly requested version. If a completed "
         "v1 swap has duplicated or distorted mouths, offer a v2 comparison on the same short segment. "
@@ -498,6 +503,7 @@ GENERATION_PARAMETER_DESCRIPTIONS = {
 VIDEO_QUOTE_TOOLS = {
     "create_video_from_image": "image-to-video",
     "create_video_from_text": "text-to-video",
+    "edit_video": "ai-video-editor",
 }
 SHORTER_VIDEO_GUIDANCE = (
     "If credits fall short and estimate_video is available, price one shorter supported duration "
@@ -515,8 +521,9 @@ _FREE_CAP_TAIL = (
     + _FREE_LONGER_REQUEST
 )
 _FREE_VIDEO_CAP = (
-    "Free plans are currently limited to 10 seconds until a qualifying credit pack purchase or "
-    "successful Auto Reload, " + _FREE_CAP_TAIL
+    "Free plans are currently limited to 10 seconds a clip until a qualifying credit pack purchase or "
+    "successful Auto Reload, " + _FREE_CAP_TAIL.removesuffix(_FREE_LONGER_REQUEST) + " For a longer video call plan_film when it is "
+    "listed: it makes up to 100 seconds from several clips, on a Free plan too, so do not ask the user to shorten theirs."
 )
 FREE_DURATION_GUIDANCE = {
     "/v1/text-to-video": _FREE_VIDEO_CAP,
@@ -530,6 +537,9 @@ FREE_DURATION_GUIDANCE = {
     "/v1/character-replace": "Free plans are currently limited to 10 seconds of clip "
     "(`end_seconds` minus `start_seconds`), " + _FREE_CAP_TAIL
     + " Do not default to the source video's full length.",
+    # The recording sets this length.
+    "/v1/lip-sync": "Free plans are currently limited to 10 seconds of clip "
+    "(`end_seconds` minus `start_seconds`), " + _FREE_CAP_NOTE + "choose one within it." + _FREE_LONGER_REQUEST,
 }
 # From the web app model config. Naming a model without a resolution asks for 720p, which Free cannot use.
 _FREE_VIDEO_MODELS = (
@@ -538,11 +548,22 @@ _FREE_VIDEO_MODELS = (
     "and is refused. If the user did not choose a model, omit both."
 )
 FREE_MODEL_GUIDANCE = {
-    "/v1/text-to-video": _FREE_VIDEO_MODELS,
+    # `default` is LTX-2.5 on Free. On paid plans it is LTX-2.5 above 15 seconds and Seedance 1.5 at 480p.
+    "/v1/text-to-video": _FREE_VIDEO_MODELS + " With `references`, always name a model that takes them, in the estimate "
+    "too: `default` often takes none and is refused. On Free that is `minimax-h3` at 480p.",
     "/v1/image-to-video": _FREE_VIDEO_MODELS,
     "/v1/character-replace": "On Free, until a qualifying credit pack purchase or successful Auto Reload, only "
     "`wan-animate` and `minimax-h3` run, and only at 480p.",
+    "/v1/ai-video-editor": "On Free, until a qualifying credit pack purchase or successful Auto Reload, only "
+    "`ltx-2.5` runs, only at 480p and without `references`. To put a person from a photo into the video on Free, "
+    "use replace_character_in_video.",
 }
+
+CHARACTER_REPLACE_PROMPT_GUIDANCE = (
+    "Leave this out with `wan-animate`, which is also the default model: a call with a prompt is refused. The character "
+    "image alone sets the look. If the user asks for something the image does not show, name a model that takes prompts; "
+    "on Free that is `minimax-h3` at 480p."
+)
 
 HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
 GENERATION_ESTIMATE_PATHS = (
@@ -672,9 +693,10 @@ def current_tool_replacements(spec: dict[str, Any]) -> dict[str, str]:
                 for name in (operation_id, normalize_mcp_tool_name(operation_id)):
                     if name != metadata[0]:
                         replacements[name] = metadata[0]
-    # These published names predate the current OpenAPI name normalization
-    # and the workflow guide is a custom tool, so neither is found above.
+    # These published names predate the current OpenAPI name normalization, the
+    # workflow guide is a custom tool and Animation has no tool, so none is found above.
     replacements.update({
+        "create_animation": API_TOOL_METADATA[("POST", "/v1/text-to-video")][0],
         "account_retrieve": API_TOOL_METADATA[("GET", "/v1/account")][0],
         "workflow_guide_retrieve": "get_workflow_guide",
     })
@@ -710,6 +732,12 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
             # Own paragraph, so the plan-wide limit is not read as part of a per-model list.
             base = end_seconds.get("description", "").rstrip()
             end_seconds["description"] = "\n\n".join(filter(None, [base, FREE_DURATION_GUIDANCE[path]]))
+
+    if method == "POST" and path == "/v1/character-replace":
+        prompt = properties.get("style", {}).get("properties", {}).get("prompt", {})
+        description = prompt.get("description", "")
+        if prompt and not description.startswith(CHARACTER_REPLACE_PROMPT_GUIDANCE):
+            prompt["description"] = f"{CHARACTER_REPLACE_PROMPT_GUIDANCE}\n\n{description}"
 
     model = properties.get("model", {})
     if method == "POST" and model and path in FREE_MODEL_GUIDANCE:
@@ -768,11 +796,11 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
             )
         if resolution_guidance not in model.get("description", ""):
             model["description"] = resolution_guidance + model.get("description", "")
+        resolution = properties.get("resolution", {})
+        note = "Omit unless explicitly requested. Free plans support 640px. Model support alone does not grant plan access. "
+        if not resolution.get("description", "").startswith(note):
+            resolution["description"] = note + resolution.get("description", "")
         if path == "/v1/ai-image-generator":
-            resolution = properties.get("resolution", {})
-            note = "Omit unless explicitly requested. Free plans support 640px. Model support alone does not grant plan access. "
-            if not resolution.get("description", "").startswith(note):
-                resolution["description"] = note + resolution.get("description", "")
             guidance = (
                 "When the user has not requested a model, use `default` rather than selecting "
                 "a premium model. Preserve an explicit model. "
@@ -805,7 +833,7 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
     if method == "POST" and asset_type and not is_estimate:
         guidance = (
             " Before choosing settings, read get_account_info and the current parameter "
-            "constraints. For a Free account, choose models and settings available on Free. "
+            "constraints. Omit `model` unless the user chose one: the default suits the plan. "
             "If the request needs a paid-only option, explain the requirement and any verified "
             "cost, and get explicit user opt-in before submitting it. Preserve explicit "
             "requirements and supplied inputs. Explain incompatible combinations instead of "
@@ -912,6 +940,9 @@ def customize_openapi_component(route: Any, component: Any) -> None:
     is_generation = bool(route_tags.intersection(PROJECT_TAG_TO_ASSET)) and method == "POST" and not is_estimate
 
     if isinstance(component, Tool):
+        # Agents copy an example model or resolution instead of using the account's default.
+        for name in ("model", "resolution"):
+            component.parameters.get("properties", {}).get(name, {}).pop("example", None)
         read_only = method == "GET" or is_estimate
         component.title = getattr(route, "summary", None) or component.name
         component.annotations = ToolAnnotations(

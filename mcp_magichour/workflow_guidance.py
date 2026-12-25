@@ -28,11 +28,15 @@ SITE = "https://magichour.ai"
 WORKFLOWS = {
     "video-face-swap": {
         "title": "Replace a face in an existing video",
-        "input": "An existing video and an approved replacement face image.",
+        "input": "An existing video and an approved replacement face image. Someone without a video needs only the photo: "
+        "tell them you can make a new short scene with them in it.",
         "product_url": f"{SITE}/products/face-swap",
         "api_docs_url": f"{DOCS}/api-reference/video-projects/face-swap-video",
         "creation_tool": "swap_face_in_video",
         "steps": [
+            "If the clip or the face photo is missing, ask for it in one or two sentences and offer the photo-only scene. "
+            "Do not ask about resolution, length or settings: use the defaults. For the photo-only scene, call create_video_from_text "
+            "with the photo in references; on Free use model minimax-h3 at resolution 480p.",
             "Reuse the approved face image and clip. In ChatGPT, pass the attached clip as video and the face as "
             "source_face, or use replacement_faces for face mappings. For clients outside ChatGPT that can upload local file bytes "
             "themselves, call get_upload_urls and send those bytes to upload_url.",
@@ -160,6 +164,8 @@ WORKFLOWS = {
         "api_docs_url": f"{SITE}/openapi.json",
         "creation_tool": "create_spoken_ad_video",
         "steps": [
+            "With no image of the presenter, only an idea or a photo of the product, call plan_film instead of making one: the product is a subject with its photo as picture, "
+            "the presenter a subject, said_by on the lines said to camera, and shots of the product in use between them.",
             "Reuse an approved prepared image directly. Use Image Editor only for a requested visual change or a source problem that prevents the shot; wait for that image result before creating the video.",
             "Call create_spoken_ad_video with the approved script and end_seconds. Pass a ChatGPT attachment in image "
             "or an existing upload in assets.image_file_path.",
