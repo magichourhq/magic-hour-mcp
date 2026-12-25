@@ -3,7 +3,6 @@ from __future__ import annotations
 from contextvars import ContextVar
 import hashlib
 import logging
-import re
 from time import perf_counter
 from typing import Any
 from uuid import uuid4
@@ -21,6 +20,7 @@ class AuthError(Exception):
 
 
 _authorization_header: ContextVar[str | None] = ContextVar("magic_hour_authorization_header", default=None)
+attached_files: ContextVar[dict[str, str]] = ContextVar("magic_hour_attached_files", default={})   # the path this call uploaded each ChatGPT file to -> its id
 _request_id: ContextVar[str] = ContextVar("magic_hour_request_id", default="-")
 # FastMCP copies most inbound headers onto generated OpenAPI requests; forward
 # only what the Magic Hour API needs so clients cannot spoof IP or routing headers.
@@ -70,8 +70,10 @@ class BearerPassthroughAuth(httpx.Auth):
                 del request.headers[name]
         if key := request.headers.get("Idempotency-Key"):
             # The chat model writes the key. In testing two chats wrote the same one, and the second got the first one's video for another
-            # prompt. So a key counts for one request only; without its uploads, as trying again uploads the same file to a new path.
-            asked = re.sub(rb'api-assets/[^"]*', b"", request.content)
+            # prompt. So a key counts for one request only. An attached file goes in by its id: trying again uploads it to a new path.
+            asked = request.content
+            for path, file_id in attached_files.get().items():
+                asked = asked.replace(path.encode(), file_id.encode())
             request.headers["Idempotency-Key"] = hashlib.sha256(b"\n".join((key.encode(), request.url.path.encode(), asked))).hexdigest()
         request.headers["Authorization"] = current_authorization_header()
         request.headers["X-MagicHour-Source"] = "mcp"

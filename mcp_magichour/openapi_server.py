@@ -47,7 +47,7 @@ from .chatgpt_media import (
     is_chatgpt_request, is_openai_request, prepare_chatgpt_media, with_curated_voices, without_inline_voice_enum,
 )
 from .helper_schemas import AUDIO_WAIT_OUTPUT_SCHEMA, PROJECT_WAIT_OUTPUT_SCHEMA
-from .openapi_auth import BearerPassthroughAuth, BearerPassthroughMiddleware, current_authorization_header
+from .openapi_auth import BearerPassthroughAuth, BearerPassthroughMiddleware, attached_files, current_authorization_header
 from .mcp_errors import APIErrorRecoveryMiddleware, UnsupportedResolutionMiddleware, install_structured_tool_errors
 from .oauth_compat import MCPToolOAuthMiddleware, create_oauth_compatibility_app, install_oauth_list_tools
 from .openapi_policies import (
@@ -265,6 +265,7 @@ class _ChatGPTMediaMiddleware(ToolMiddleware):
                     )
                     uploaded_paths[identity] = result["file_path"]
                 target[slot] = uploaded_paths[identity]
+            attached_files.set({path: file_id for (_, file_id, _), path in uploaded_paths.items()})
         except asyncio.TimeoutError:
             raise ToolError("Attachment upload timed out. Attach the files again and keep the requested settings.") from None
         return await call_next(context.copy(message=context.message.model_copy(update={"arguments": arguments})))
