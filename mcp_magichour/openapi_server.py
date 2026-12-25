@@ -193,6 +193,15 @@ FILM_CHANGES = (
     "Otherwise, or if the model takes no end image or the clip is the user's own video, run the clip's own steps, then make again the "
     "clips that continue from it, in order, each from the new last frame, and tell the user which."
 )
+# The faults seen in generated clips: a woman drank from a capped bottle, a bottle in a man's hands became a sheet of paper, a face
+# grew younger after a cut
+LOOK_FOR = (
+    "Compare each frame with the others. Right: every person keeps the same face, hair and clothes; every thing keeps its shape, "
+    "and nothing appears, vanishes, turns into something else or passes through something; hands have five fingers and hold what they "
+    "hold; an action is done as in life (nobody drinks from a closed bottle); the action asked for happens; no made-up letters. "
+    "If a moment looks wrong, look closer with start_seconds and end_seconds around it. If you see no picture here, say nothing about "
+    "how the video looks and carry on."
+)
 MCP_SERVER_CARD_PATH = "/.well-known/mcp/server-card.json"
 MCP_CLIENT_CONFIG_PATHS = ("/mcp.json", "/.well-known/mcp.json")
 GLAMA_VERIFICATION_PATH = "/.well-known/glama.json"
@@ -456,6 +465,42 @@ def register_custom_tools(mcp: FastMCP) -> None:
     async def get_first_frame(id: VideoProjectId = None, video: AttachedVideo = None) -> dict[str, str]:
         _one_video(id, video)
         return await _frame_file_path(id or await _attachment(video, "video"), media_tools.first_frame)
+
+    @mcp.tool(
+        name="look_at_video",
+        title="Look at a video",
+        description=(
+            "Shows you a video: 12 to 16 frames of it in one picture, in order, each marked with its second. Use it to check a "
+            "generated clip before it goes into a film, to check a finished film, or to find the seconds to cut or change in the "
+            "user's video. The video is a completed Magic Hour video project (id) or a video attached in ChatGPT (video, up to 20 MiB). "
+            "start_seconds and end_seconds look closer at one part. Pictures only, no sound. Read-only and free."
+        ),
+        meta={"openai/fileParams": ["video"]},
+        annotations=ToolAnnotations(title="Look at a video", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False),
+    )
+    async def look_at_video(
+        id: VideoProjectId = None,
+        video: AttachedVideo = None,
+        start_seconds: Annotated[float, Field(ge=0, description="Where the part to look at starts.")] = 0,
+        end_seconds: Annotated[float | None, Field(gt=0, description="Where it ends. Omit for the end of the video.")] = None,
+    ) -> ToolResult:
+        _one_video(id, video)
+        given = id or await _attachment(video, "video")
+
+        def look(source: Path, folder: Path) -> tuple[bytes, list[float], list[float]]:
+            times = media_tools.contact_sheet(source, folder / "sheet.jpg", start_seconds, end_seconds)
+            return (folder / "sheet.jpg").read_bytes(), times, media_tools.cut_times(source)
+
+        async with _pooled("api", build_api_client) as api, _pooled("files", build_files_client) as files:
+            try:
+                sheet, times, cuts = await _from_project_video(api, files, given, look)
+            except ValueError as error:
+                raise ToolError(str(error)) from None
+        listed = lambda seconds: ", ".join(f"{at:g}" for at in seconds)
+        shots = f"The video cuts to another shot at {listed(cuts)} s. " if cuts else ""
+        return ToolResult(content=[
+            TextContent(type="text", text=f"Frames at {listed(times)} s, left to right, then down. {shots}{LOOK_FOR}"),
+            _media_content("image", sheet, "image/jpeg")])
 
     @mcp.tool(
         name="trim_video",
