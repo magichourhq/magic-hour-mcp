@@ -127,8 +127,8 @@ class FilmStory(BaseModel, extra="forbid"):
         "otherwise; omit for none."))
     own_music: bool = Field(False, description="True when the user attached their own music in ChatGPT: it goes under the film, and music is not made.")
     name_on_product: bool = Field(False, description=(
-        "True when a product with a name or logo printed on it is shown: captions then go above the middle, not over it, close under words. So a beat "
-        "with captions has no words, the first one neither, except a name or a price of one or two words in the last."))
+        "True when a product with a name or logo printed on it is shown: captions then go above the middle, not over it, and in a beat "
+        "with captions only words of one or two, or a number the narrator never says, are shown, so that two texts do not crowd it."))
 
 
 def actions(beat: FilmBeat) -> int:
@@ -405,10 +405,17 @@ def plan(story: FilmStory) -> dict[str, Any]:
     if lines:
         last["narration"] = [{"id": f"<id for the line of beat {n}>", "clip": where[n - 1][0], "at": where[n - 1][1],
                               **({"captions": story.beats[n - 1].captions} if story.beats[n - 1].captions else {})} for n, _, _ in lines]
+    high = story.name_on_product and any(beat.captions for beat in story.beats)
+    if high:
+        heard = " ".join(says for _, _, says in spoken).lower()
+        for beat in story.beats:
+            if beat.words and beat.captions:
+                beat.words = "\n".join(line for line in beat.words.split("\n") if len(line.split()) < 3
+                                       or any(re.search(r"\d", word) and word.strip(".,!?").lower() not in heard for word in line.split())) or None
     if texts := [{"text": b.words, "clip": where[i][0], "at": where[i][1], "seconds": b.seconds, "size": size, **({"place": "top"} if story.aspect_ratio == "9:16" or any(beat.captions for beat in story.beats) else {})}   # captions and an app's buttons are at the bottom
                  for i, b in enumerate(story.beats) if b.words]:
         last["texts"] = texts
-    if story.name_on_product and any(beat.captions for beat in story.beats):
+    if high:
         last["captions_high"] = True
     if story.own_music:
         last["music"] = "<the music the user attached>"
