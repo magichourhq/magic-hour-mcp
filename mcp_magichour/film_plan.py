@@ -445,6 +445,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
                "if a chosen model makes no sound and the clips have audio, tell the user the scene sounds will be missing and drop audio. ") +
             "Run the sound steps and wait_for_audio_project. Then call assemble, if there is one, with the ids filled in and "
             "clips_talk listing every clip in which people speak, such as [1, 3], the user's footage included. "
+            + ("Assemble with these texts only: words of yours that are not among them were left out because the captions are there. " if high else "")
             + (f"The user's music must last the film, {total} s; a shorter track stops early, so tell the user. " if story.own_music else "") +
             "If there are warnings, fix the story and plan again before making anything, or tell the user what may go wrong."
         ),
