@@ -73,7 +73,7 @@ class FilmBeat(BaseModel, extra="forbid"):
         "glass, a stage of a build) is one beat for each stage. After a cut the model has forgotten the story: say again "
         "where it is and how each person and thing looks by now (dry and brushed, the blue bandana on). For what is empty or gone, write what is there to see instead "
         "(a pizza box with only crumbs and a grease stain): an empty box came out full. Keep every detail the user "
-        "gave, word for word. No colour codes: name the colour. No words on screen here: the clips are made without them; they go in words."))
+        "gave, word for word. No colour codes: name the colour. No shop front, street of shops or shelf of products: their signs come out in made-up letters, so show the place from inside or close. No words on screen here: the clips are made without them; they go in words."))
     seconds: int = Field(ge=1, le=CLIP_MAX_SECONDS, description=(
         "How long it lasts. In a video for social media 2 or 3 s, as popular ones cut; longer for a line said to camera, or for one "
         "motion that has to be seen whole. An action the user gives a length (it flies for 12 seconds) is a beat of that length; its "
@@ -268,7 +268,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
             *(["After the last line nobody speaks." if any(beat.said_by for beat in beats) else "Nobody speaks."]),
             f"Each action happens once, in this order.{' Each cut is a hard cut.' if several else ''} No repeated shots, no title cards, no captions, no other scenes.",
             # in testing a shirt, a mug and a bottle came with made-up letters
-            f"Clothes, cups, screens and packages are plain, with no writing or logos{' but what the reference pictures show' if pictured else ''}.",
+            f"Clothes, cups, screens, packages and signs are plain, with no writing or logos{' but what the reference pictures show' if pictured else ''}.",
             # the interns' sentence; music is one track for the whole film, added at assembly
             f"Sound: only {'the voices and ' if any(beat.said_by for beat in beats) else ''}the sounds of the scene itself. No music.",
         ])
