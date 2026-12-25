@@ -27,10 +27,10 @@ SLOW_LETTERS = ((f"[{KANA}{HANGUL}{HAN}]", 2), ("[\u0e00-\u0e7f]", 4))
 FILM_MODEL = "minimax-h3"  # every clip's: it makes the cuts inside a clip as written, takes named references, and runs on every plan
 # It also speaks the lines of characters who talk. In testing it said them word for word, in the right mouth; given a voice
 # recording to follow, it added made-up words in 7 of 11 clips, so a voice is described in words.
+MUSIC_LONGER = 1.15, 4  # times the film's length, plus seconds: 28 tracks ended by themselves 0 to 7.5 s early, and assembly puts the ending at the film's
 FREE_CLIP_SECONDS = 10  # a Free account's longest video (FREE_DURATION_GUIDANCE in openapi_policies)
 REAL_LOOK = ("Real footage shot on a phone, handheld with small natural shake, ordinary daylight and room light, deep focus, true skin with "
              "pores and small flaws, lived-in places with everyday clutter. Not glossy, not cinematic, no slow motion.")
-MUSIC_TAIL_SECONDS = 2  # the interns' margin: a track a little short of what was asked still lasts the film; assembly cuts the rest
 # The checks below are the interns', each from a paid run that went wrong (their evidence is in the messages).
 ENTERS = re.compile(r"\b(enters?|entering|walks? (?:in|up|over|into)|arrives?|comes? (?:in|over|into)|joins?|appears?|steps? in(?:to)?|(?:walk|run|step)(?:s|ing)? (?:in|into)|runs? (?:in|up))\b", re.I)
 FRAMING = re.compile(r"\b(close|medium|wide|two[- ]shot|over[- ]the[- ]shoulder|from behind|aerial|overhead|top[- ]down)\b", re.I)
@@ -394,7 +394,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
         last["music"] = "<the music the user attached>"
     elif story.music:
         sound.append({"for": "music_id", "tool": "generate_music", "arguments": {
-            "duration": min(300, max(15, total + MUSIC_TAIL_SECONDS)), "style": {"prompt": story.music, "instrumental": True}}})
+            "duration": min(300, max(15, round(total * MUSIC_LONGER[0]) + MUSIC_LONGER[1])), "style": {"prompt": story.music, "instrumental": True}}})
         last["music_id"] = "<id from generate_music>"
     return {
         "ok": True, "seconds": total, "clips": clips, "sound": sound, "warnings": warnings,
