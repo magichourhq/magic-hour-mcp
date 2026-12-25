@@ -391,7 +391,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
         for kind, drawn in (("words", [beat.words] if beat.words else []), ("captions", beat.captions)):
             try:
                 for text in drawn:
-                    check_text(text, frame, TEXT_SIZES[size])
+                    check_text(text, frame, TEXT_SIZES["normal"])   # a large one that does not fit is drawn at this size
             except ValueError as error:
                 problems.append(f"Beat {n + 1}'s {kind}: {error}")
         if beat.captions and not beat.says:
