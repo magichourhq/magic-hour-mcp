@@ -808,7 +808,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
                     for word, (a, b) in enumerate(itertools.pairwise(marks)):   # each word lights up as it is said
                         if a < b:
                             drawn.append({"text": words.rstrip("，、。") or words, **under_buttons,   # as Chinese and Japanese captions are written
-                                          "start_seconds": a, "end_seconds": b, "lit": word if len(times) > 1 else None})
+                                          "start_seconds": a, "end_seconds": b, "lit": word})
             for t in texts:
                 if t.at >= lengths[t.clip - 1]:
                     raise ValueError(f"A text starts {t.at} s into clip {t.clip}, which came out {lengths[t.clip - 1]:.1f} s long. Start it earlier.")

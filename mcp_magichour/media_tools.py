@@ -574,7 +574,7 @@ def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: flo
             left, stroke = (width - draw.textlength(line, font=font)) / 2, {"stroke_width": max(2, round(points * 0.09)), "stroke_fill": "black"}
             draw.text((left, base), line, font=font, anchor="ls", fill="white", **stroke)
             words, before = line.split(" "), sum(len(line.split(" ")) for line in lines[:i])
-            if lit is not None and before <= lit < before + len(words):
+            if lit is not None and before <= lit < before + len(words) and not re.search(f"[{NO_SPACES}]", line):   # these have no words to tell apart
                 left += draw.textlength(" ".join([*words[:lit - before], ""]) if lit > before else "", font=font)
                 draw.text((left, base), words[lit - before], font=font, anchor="ls", fill="#ffe14d", **stroke)
     image.save(out)
