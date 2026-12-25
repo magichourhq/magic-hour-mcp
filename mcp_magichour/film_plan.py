@@ -50,7 +50,7 @@ class FilmSubject(BaseModel, extra="forbid"):
         "How it looks, repeated in every clip that shows it so it stays the same. Only what is true in the whole film: what changes (wet, then dry with "
         "a bandana on) goes in the text of each beat, or every clip shows all of it."))
     picture: str | None = Field(None, pattern=r"^(https?://|api-assets/)\S+$", description=(
-        "A photo of it when its exact look matters (the user's face, their product, a logo): a file_path from "
+        "A photo of it when its exact look matters (the user's face, their product, a logo; a house or a room for sale or rent: with no photo of it, ask for photos before you plan, for a made-up house would mislead its buyers): a file_path from "
         "upload_chatgpt_image or get_upload_urls, or the picture's URL. Every clip made from text that shows it takes the "
         "photo as a reference. In the interns' tests a product known only by its name came out wrong; its photo kept it "
         "right in every shot. A name or logo printed on it came out misspelled when the thing moved, never when it stood still: so in the beats it stands still, large, "
@@ -74,7 +74,7 @@ class FilmBeat(BaseModel, extra="forbid"):
         "glass, a stage of a build) is one beat for each stage. After a cut the model has forgotten the story: say again "
         "where it is and how each person and thing looks by now (dry and brushed, the blue bandana on). For what is empty or gone, write what is there to see instead "
         "(a pizza box with only crumbs and a grease stain): an empty box came out full. Keep every detail the user "
-        "gave, word for word. No colour codes: name the colour. No shop front, street of shops or shelf of products: their signs come out in made-up letters, so show the place from inside or close. No words on screen here: the clips are made without them; they go in words."))
+        "gave, word for word. No colour codes: name the colour. No shop front, street of shops or shelf of products: their signs come out in made-up letters, so show the place from inside or close. No phone or computer screen that faces the camera, unless a picture of it is a subject: an app came out with a made-up name and made-up words, so show the back of the phone, and the face and hands of the one who uses it. No words on screen here: the clips are made without them; they go in words."))
     seconds: int = Field(ge=1, le=CLIP_MAX_SECONDS, description=(
         "How long it lasts. In a video for social media 2 or 3 s, as popular ones cut; longer for a line said to camera, or for one "
         "motion that has to be seen whole. An action the user gives a length (it flies for 12 seconds) is a beat of that length; its "
