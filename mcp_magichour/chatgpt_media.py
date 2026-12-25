@@ -21,7 +21,6 @@ IMAGE_ASSET_FIELDS = {
     "detect_faces": {"image": "target_file_path"},
     "create_talking_photo": {"image": "image_file_path"},
     "create_spoken_ad_video": {"image": "image_file_path"},
-    "create_animation": {"image": "image_file_path"},
     "create_video_from_audio": {"image": "image_file_path"},
     "replace_character_in_video": {"character_image": "image_file_path"},
     "swap_face_in_video": {"source_face": "image_file_path"},
@@ -52,7 +51,6 @@ VIDEO_ASSET_FIELDS = {
 }
 AUDIO_ASSET_FIELDS = {
     "create_talking_photo": {"audio": "audio_file_path"},
-    "create_animation": {"audio": "audio_file_path"},
     "create_video_from_audio": {"audio": "audio_file_path"},
     "create_lip_sync_video": {"audio": "audio_file_path"},
     "ai_voice_cloner_create_audio": {"audio": "audio_file_path"},

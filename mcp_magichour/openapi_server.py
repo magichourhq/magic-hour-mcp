@@ -333,6 +333,8 @@ def create_mcp() -> FastMCP:
         route_maps=[
             # Called by the video edit tools; kept out of the tool list for when the spec gains this route.
             RouteMap(pattern=r"^/v1/video-import$", mcp_type=MCPType.EXCLUDE),
+            # Not offered to agents, as on the website: the image and text video tools make better animated clips.
+            RouteMap(pattern=r"^/v1/animation$", mcp_type=MCPType.EXCLUDE),
             # Wrapped by create_credit_checkout with credit-shortfall guidance; avoid exposing a duplicate checkout tool.
             RouteMap(methods=["POST"], pattern=r"^/v1/account/checkout$", mcp_type=MCPType.EXCLUDE),
             *[
