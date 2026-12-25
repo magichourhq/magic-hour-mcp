@@ -261,6 +261,7 @@ def add_sound(video: Path, sound: Path, out: Path, keep_own: bool = True, volume
 # The levels are the interns', set by ear over their test films and measured (ENG-7084, their #241).
 MUSIC_UNDER_SPEECH_DB = 9    # music under the narrator (18, then 12, left too little music)
 MUSIC_RISE_DB = 6            # how much it comes up while the narrator is silent: at one level all through, a pause sounded empty
+MUSIC_EVEN = "acompressor=threshold=0.01:ratio=4:attack=300:release=1500:detection=rms:knee=6"   # one generated track was 25 dB quieter for its first 13 s: nobody heard it under the voice
 MUSIC_SPARE_SECONDS = 20     # a track no more than this longer than the film was made for it, so it ends with it; a whole song plays from its start
 EFFECTS_UNDER_DB = 10        # the clips' own sound under narration or music
 MATCH_DB = 10                # the most the narrator is turned down to the level of people speaking in the clips
@@ -358,7 +359,7 @@ def film_sound(film: Path, lines: list[tuple[Path, float]], music: Path | None, 
         # there stops in the middle of a bar, and one that ended earlier left a film silent for its last seconds
         ends = sound_end(music)
         skip = ends - seconds if 0 < ends - seconds <= MUSIC_SPARE_SECONDS else 0.0
-        _ffmpeg(["-ss", f"{skip:.3f}", "-i", str(music), "-t", f"{seconds:.3f}", "-vn", "-c:a", "pcm_f32le", str(used := work / "music.wav")])
+        _ffmpeg(["-ss", f"{skip:.3f}", "-i", str(music), "-t", f"{seconds:.3f}", "-vn", *(["-af", MUSIC_EVEN] if voice is not None else []), "-c:a", "pcm_f32le", str(used := work / "music.wav")])
         fade = 0.5 if skip and probe(music)["seconds"] - ends > 0.2 else 2.0   # its own ending needs no fade
         track = loudness(used)
         # a steady bed under the voice, however loud either file came out
