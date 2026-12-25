@@ -126,7 +126,9 @@ class FilmStory(BaseModel, extra="forbid"):
         "The music under the film: genre, mood, instruments. A reel, an ad or a social post gets music unless the user says "
         "otherwise; omit for none."))
     own_music: bool = Field(False, description="True when the user attached their own music in ChatGPT: it goes under the film, and music is not made.")
-    name_on_product: bool = Field(False, description="True when a product with a name or logo printed on it is shown: captions then go above the middle, not over it.")
+    name_on_product: bool = Field(False, description=(
+        "True when a product with a name or logo printed on it is shown: captions then go above the middle, not over it, close under words. So a beat "
+        "with captions has no words, the first one neither, except a name or a price of one or two words in the last."))
 
 
 def actions(beat: FilmBeat) -> int:
