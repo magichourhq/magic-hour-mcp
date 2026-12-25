@@ -143,8 +143,8 @@ class FilmStory(BaseModel, extra="forbid"):
         "Every person, animal and thing seen in more than one shot, such as the product, the pan or the car: what is not listed looks different in the next clip."))
     beats: list[FilmBeat] = Field(min_length=1, max_length=40, description=(
         "The shots, in order. They are made together in clips of up to 15 s (10 s on a Free account), cuts included; the film has at most 10 clips. "
-        "A 15 s video for social media is 5 to 7 beats, with a line in most of them: more than 3 s in which nobody speaks sounds empty, so make the film shorter "
-        "before you stretch one fact. A face is seen in at least one beat, not hands only."))
+        "A 15 s video for social media is 5 to 7 beats and five lines: at 2.5 words a second three lines fill 10 s, and stretched over 15 s they leave "
+        "4 to 7 s in which nobody speaks. With less to say, make it 10 s, not slower. A face is seen in at least one beat, not hands only."))
     free: bool = Field(False, description=(
         f"True when get_account_info's tier is Free: its videos are at most {FREE_CLIP_SECONDS} s, so the film is made in shorter clips."))
     voice: str | None = Field(None, description=(
