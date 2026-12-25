@@ -50,7 +50,8 @@ class FilmSubject(BaseModel, extra="forbid"):
     name: str = Field(min_length=1, max_length=40, description="Short name the beats use, such as Marcus.")
     looks: str = Field(min_length=1, max_length=400, description=(
         "How it looks, repeated in every clip that shows it so it stays the same. Only what is true in the whole film: what changes (wet, then dry with "
-        "a bandana on) goes in the text of each beat, or every clip shows all of it."))
+        "a bandana on) goes in the text of each beat, or every clip shows all of it. Dress people, also at work, in what is checked, striped, knitted or denim (a flannel shirt, "
+        "a striped apron): a uniform, cap, polo, T-shirt or tote bag came out with a made-up logo, even when called blank. Use one only when the user asks for it or a picture shows it."))
     picture: str | None = Field(None, pattern=r"^(https?://|api-assets/)\S+$", description=(
         "A photo of it when its exact look matters (the user's face, their product, a logo; a house or a room for sale or rent: with no photo of it, ask for photos before you plan, for a made-up house would mislead its buyers): a file_path from "
         "upload_chatgpt_image or get_upload_urls, or the picture's URL. Every clip made from text that shows it takes the "
