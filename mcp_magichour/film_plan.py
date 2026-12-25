@@ -146,10 +146,17 @@ class FilmStory(BaseModel, extra="forbid"):
         "The music under the film: genre, mood, instruments. A reel, an ad or a social post gets music unless the user says "
         "otherwise; omit for none."))
     own_music: bool = Field(False, description="True when the user attached their own music in ChatGPT: it goes under the film, and music is not made.")
+    name_on_product: bool = Field(False, description=(
+        "True when a product with a name or logo printed on it is shown: captions then go above the middle, not over it, and in a beat "
+        "with captions only words of one or two, or a number the narrator never says, are shown, so that two texts do not crowd it."))
 
 
 def actions(beat: FilmBeat) -> int:
     return 1 + beat.text.count(";")   # not "then": a beat says how its one action ends with it
+
+
+SMALL = " one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ")
+TENS = "  twenty thirty forty fifty sixty seventy eighty ninety".split(" ")
 
 
 def spoken_words(line: str) -> float:
@@ -377,9 +384,20 @@ def plan(story: FilmStory) -> dict[str, Any]:
     if lines:
         last["narration"] = [{"id": f"<id for the line of beat {n}>", "clip": where[n - 1][0], "at": where[n - 1][1],
                               **({"captions": story.beats[n - 1].captions} if story.beats[n - 1].captions else {})} for n, _, _ in lines]
+    high = story.name_on_product and any(beat.captions for beat in story.beats)
+    if high:
+        heard = " ".join([says for _, _, says in spoken] + [phrase for beat in story.beats for phrase in beat.captions]).lower().replace("-", " ")
+        for n in range(99, 0, -1):   # twelve hours is 12 hours
+            heard = re.sub(rf"\b{TENS[n // 10] + ' ' * (n > 20 and n % 10 > 0) + SMALL[n % 10] if n > 19 else SMALL[n]}\b", str(n), heard)
+        for beat in story.beats:
+            if beat.words and beat.captions:
+                beat.words = "\n".join(line for line in beat.words.split("\n") if len(line.split()) < 3
+                                       or any(re.search(r"\d", word) and word.strip(".,!?").lower() not in heard for word in line.split())) or None
     if texts := [{"text": b.words, "clip": where[i][0], "at": where[i][1], "seconds": b.seconds, "size": size, **({"place": "top"} if story.aspect_ratio == "9:16" or any(beat.captions for beat in story.beats) else {})}   # captions and an app's buttons are at the bottom
                  for i, b in enumerate(story.beats) if b.words]:
         last["texts"] = texts
+    if high:
+        last["captions_high"] = True
     if story.own_music:
         last["music"] = "<the music the user attached>"
     elif story.music:
@@ -403,6 +421,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
                "If a chosen model makes no sound, drop audio. ") +
             "Run the sound steps and wait_for_audio_project. Then call assemble, if there is one, with the ids filled in and "
             "clips_talk listing every clip in which people speak, such as [1, 3], the user's footage included. "
+            + ("Assemble with these texts only: words of yours that are not among them were left out because the captions are there. " if high else "")
             + (f"The user's music must last the film, {total} s; a shorter track stops early, so tell the user. " if story.own_music else "") +
             "Before you assemble, look at each clip with look_at_video. If a shot in it is wrong and the story holds without it, cut it out: trim_video "
             "the part before it and the part after it, use both ids in place of the clip's, and move the lines and words after it to their new clip "
