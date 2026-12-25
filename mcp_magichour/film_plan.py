@@ -78,7 +78,7 @@ class FilmBeat(BaseModel, extra="forbid"):
         "glass, a stage of a build) is one beat for each stage. After a cut the model has forgotten the story: say again "
         "where it is and how each person and thing looks by now (dry and brushed, the blue bandana on). For what is empty or gone, write what is there to see instead "
         "(a pizza box with only crumbs and a grease stain): an empty box came out full. Keep every detail the user "
-        "gave, word for word. No colour codes: name the colour. No shop front, street of shops or shelf of products: their signs come out in made-up letters, so show the place from inside or close. No phone or computer screen that faces the camera, unless a picture of it is a subject: an app came out with a made-up name and made-up words, so show the back of the phone, and the face and hands of the one who uses it. Nor a page of writing or sums seen close (a worksheet, a letter, a menu, stickers): from the side, or under a hand. No words on screen here: the clips are made without them; they go in words."))
+        "gave, word for word. No colour codes: name the colour. No shop front, street of shops or shelf of products: their signs come out in made-up letters, so show the place from inside or close. No phone or computer screen that faces the camera, unless a picture of it is a subject: an app came out with a made-up name and made-up words, so show the back of the phone, and the face and hands of the one who uses it. Nor writing seen close (a worksheet, a menu, stickers), or other bottles and packs next to the product: say that nothing else stands there. No words on screen here: the clips are made without them; they go in words."))
     seconds: int = Field(ge=1, le=CLIP_MAX_SECONDS, description=(
         "How long it lasts. In a video for social media 2 or 3 s, as popular ones cut; longer for a line said to camera, or for one "
         "motion that has to be seen whole. An action the user gives a length (it flies for 12 seconds) is a beat of that length; its "
@@ -98,7 +98,7 @@ class FilmBeat(BaseModel, extra="forbid"):
         "the line takes half a second; or 5 characters of Chinese, Japanese or Korean a second. "
         "The last line ends in the film's last second: no silent seconds after it. The first line starts in beat 1 and is the hook: what is odd, at stake or wrong, in under 10 words. Write as people talk: short, "
         "one detail instead of praise. For a product or a business, in says and in words, say only what the user told you or their photo shows: no feature, ingredient, price, "
-        "hours, result, happy customer or way it is made of your own (ads said a bottle does not leak, and that a soap healed cracked hands: a seller cannot post that). With one fact, show it at work in someone's day instead of adding a second. No \"meet\", \"imagine\", \"say goodbye to\", \"isn't just\", no question the viewer would answer no to."))
+        "hours, result, happy customer or way it is made of your own (ads said a bottle does not leak, and that a soap healed cracked hands: a seller cannot post that). The narrator is the seller, not a customer (\"my new favorite\"). With one fact, show it at work in someone's day instead of adding a second. No \"meet\", \"imagine\", \"say goodbye to\", \"isn't just\", no question the viewer would answer no to."))
     said_by: str | None = Field(None, description=(
         "The name of the subject who says this beat's line in the scene, lips moving: characters who talk to each other, or a presenter talking to camera. Omit for the "
         "narrator. One beat is one line by one character; the answer is the next beat, which continues, also in a closer or new framing. List everyone in the shot in subjects, frame them so the "
@@ -112,8 +112,8 @@ class FilmBeat(BaseModel, extra="forbid"):
     words: str | None = Field(None, max_length=200, description=(
         "Words on screen for this beat (a title, a price, a call to action), drawn over the film at assembly, spelled as given. In a video for "
         "social media beat 1 has the hook, 3 to 7 words that make sense with the sound off, not the brand's name. A new line for each part (the name, the date, the place), no dots or bars between them; no sentence that is said at that moment; "
-        "a video model misspells them. The last beat says what to do next, as the viewer can do it from the video: call with the number, order with the address or site; "
-        "when the user gave none, the name and town to look up (Hartley Plumbing, Tulsa), not \"call today\". Arabic, Persian or Urdu as typed, not reversed."))
+        "a video model misspells them. The last beat has the next step, one that can be done from the video: call with the number, order with the site. "
+        "When the user gave neither, the name and the town to look up (Hartley Plumbing, Tulsa), and no \"call us\", here or in says. Arabic, Persian or Urdu as typed, not reversed."))
     footage: str | None = Field(None, description=(
         "The user's own video, shown in this beat as it is instead of a generated clip: the id of a completed video project, "
         "or \"attached\" for a video the user attached in ChatGPT. The part from footage_start for seconds is used, so it must "
