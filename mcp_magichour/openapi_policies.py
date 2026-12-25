@@ -153,13 +153,6 @@ API_TOOL_METADATA = {
         "aspect ratio. Starts a background job that costs credits; returns a project id for "
         "wait_for_video_project.",
     ),
-    ("POST", "/v1/animation"): (
-        "create_animation",
-        "Create animation",
-        "Creates a stylized animated video with art and camera settings, using a custom prompt or "
-        "an audio-derived prompt mode. Can use an initial image and audio. Credits depend on frame "
-        "rate and duration; returns a project id for wait_for_video_project.",
-    ),
     ("POST", "/v1/audio-to-video"): (
         "create_video_from_audio",
         "Create video from audio",
@@ -412,8 +405,8 @@ GENERATION_PARAMETER_DESCRIPTIONS = {
     "/v1/video-import": {("assets",): "The uploaded video and its poster image."},
     "/v1/ai-video-editor": {
         ("style",): "Instructions describing the changes to make to the source video.",
-        ("references", "[]", "name"): "Reference label without @. Use @name in style.prompt to "
-        "refer to this file; labels must be unique ignoring case.",
+        ("references", "[]", "name"): "Reference label without @. Every label must appear as @name in "
+        "style.prompt, or the request is refused; labels must be unique ignoring case.",
     },
     "/v1/image-to-video": {
         ("model",): "The video generation model. With `default`, the API chooses a model using the account plan, "
@@ -498,6 +491,7 @@ GENERATION_PARAMETER_DESCRIPTIONS = {
 VIDEO_QUOTE_TOOLS = {
     "create_video_from_image": "image-to-video",
     "create_video_from_text": "text-to-video",
+    "edit_video": "ai-video-editor",
 }
 SHORTER_VIDEO_GUIDANCE = (
     "If credits fall short and estimate_video is available, price one shorter supported duration "
@@ -542,6 +536,9 @@ FREE_MODEL_GUIDANCE = {
     "/v1/image-to-video": _FREE_VIDEO_MODELS,
     "/v1/character-replace": "On Free, until a qualifying credit pack purchase or successful Auto Reload, only "
     "`wan-animate` and `minimax-h3` run, and only at 480p.",
+    "/v1/ai-video-editor": "On Free, until a qualifying credit pack purchase or successful Auto Reload, only "
+    "`ltx-2.5` runs, only at 480p and without `references`. To put a person from a photo into the video on Free, "
+    "use replace_character_in_video.",
 }
 
 HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
@@ -672,9 +669,10 @@ def current_tool_replacements(spec: dict[str, Any]) -> dict[str, str]:
                 for name in (operation_id, normalize_mcp_tool_name(operation_id)):
                     if name != metadata[0]:
                         replacements[name] = metadata[0]
-    # These published names predate the current OpenAPI name normalization
-    # and the workflow guide is a custom tool, so neither is found above.
+    # These published names predate the current OpenAPI name normalization, the
+    # workflow guide is a custom tool and Animation has no tool, so none is found above.
     replacements.update({
+        "create_animation": API_TOOL_METADATA[("POST", "/v1/text-to-video")][0],
         "account_retrieve": API_TOOL_METADATA[("GET", "/v1/account")][0],
         "workflow_guide_retrieve": "get_workflow_guide",
     })
