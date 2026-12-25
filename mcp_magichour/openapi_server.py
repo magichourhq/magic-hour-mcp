@@ -44,8 +44,8 @@ from starlette.staticfiles import StaticFiles
 from . import media_tools
 from .app_events import app_events
 from .chatgpt_media import (
-    CHATGPT_CHECKOUT_TOOLS, ChatGPTFile, ProjectType, VIDEO_SOURCE_TOOLS, add_chatgpt_media_inputs, fill_video_source,
-    is_chatgpt_request, is_openai_request, prepare_chatgpt_media, with_curated_voices, without_inline_voice_enum,
+    CHATGPT_CHECKOUT_TOOLS, MOVIE_HEADER_BYTES, ChatGPTFile, ProjectType, VIDEO_SOURCE_TOOLS, add_chatgpt_media_inputs, fill_video_source,
+    is_chatgpt_request, is_openai_request, movie_seconds, prepare_chatgpt_media, with_curated_voices, without_inline_voice_enum,
 )
 from .helper_schemas import AUDIO_WAIT_OUTPUT_SCHEMA, PROJECT_WAIT_OUTPUT_SCHEMA
 from .openapi_auth import BearerPassthroughAuth, BearerPassthroughMiddleware, attached_files, current_authorization_header
@@ -274,11 +274,25 @@ class _ChatGPTMediaMiddleware(ToolMiddleware):
                         _upload_chatgpt_file(file, media_type), timeout=deadline - loop.time()
                     )
                     uploaded_paths[identity] = result["file_path"]
+                    _require_end_in_clip(context.message.name, arguments, media_type, result)
                 target[slot] = uploaded_paths[identity]
             attached_files.set({path: file_id for (_, file_id, _), path in uploaded_paths.items()})
         except asyncio.TimeoutError:
             raise ToolError("Attachment upload timed out. Attach the files again and keep the requested settings.") from None
         return await call_next(context.copy(message=context.message.model_copy(update={"arguments": arguments})))
+
+
+def _require_end_in_clip(tool_name: str, arguments: dict[str, Any], media_type: ProjectType, uploaded: dict[str, Any]) -> None:
+    """A face swap that ends after its clip does only fails once it is running, so refuse it here with the real length."""
+    seconds, end = uploaded.get("duration_seconds"), arguments.get("end_seconds")
+    if tool_name != "swap_face_in_video" or media_type != "video" or not seconds or not isinstance(end, (int, float)):
+        return
+    if end > seconds + 0.1:   # the same margin as the face swap itself
+        raise ToolError(
+            f"The attached video is {seconds:g} s long, so end_seconds cannot be {end:g}. No video was started and no credits "
+            f"were used. Call {tool_name} again with end_seconds {seconds:g} or less, and with assets.video_file_path "
+            f"'{uploaded['file_path']}' instead of attaching the video again. Keep the other settings, and tell the user the length used."
+        )
 
 
 def load_openapi_spec(path: str | os.PathLike[str] = DEFAULT_OPENAPI_PATH) -> dict[str, Any]:
@@ -416,7 +430,8 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "For multiple references, call separately and keep "
             "each returned file_path paired with the intended input. Pass the real attachment "
             "through the file parameter; a bare file ID, filename or chat-local path is not the "
-            "raw MCP file object. Does not generate media or spend generation credits."
+            "raw MCP file object. For an MP4 or MOV video it also returns duration_seconds: keep end_seconds within it. "
+            "Does not generate media or spend generation credits."
         ),
         meta={"openai/fileParams": ["file"]},
         app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
@@ -428,7 +443,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
     async def upload_chatgpt_media(
         file: Annotated[ChatGPTFile, Field(description="Native ChatGPT attachment object containing download_url and file_id.")],
         media_type: Annotated[ProjectType, Field(description="Actual input attachment kind: image, video or audio, not the desired output kind.")],
-    ) -> dict[str, str]:
+    ) -> dict[str, str | float]:
         return await _upload_chatgpt_file(file, media_type)
 
     @mcp.tool(
@@ -1225,9 +1240,16 @@ async def _upload_chatgpt_file(
                         "audio": "Attach MP3, WAV, M4A, FLAC, Ogg or WebM audio matching media_type=audio.",
                     }[media_type])
 
+                seconds = movie_seconds(media) if media_type == "video" else None
+
                 async def body() -> AsyncIterator[bytes]:
+                    nonlocal seconds
                     yield bytes(media)
+                    before = bytes(media[-MOVIE_HEADER_BYTES:])
                     async for chunk in chunks:
+                        if media_type == "video" and seconds is None:   # the header is often at the end of the file
+                            seconds = movie_seconds(before + chunk)
+                            before = (before + chunk)[-MOVIE_HEADER_BYTES:]
                         yield chunk
 
                 if keep:
@@ -1236,7 +1258,8 @@ async def _upload_chatgpt_file(
                         kept.file.write(chunk)
                     kept.file.flush()
                     return kept
-                return {"file_path": await _upload_file(api, files, media_type, extension, body())}
+                file_path = await _upload_file(api, files, media_type, extension, body())
+                return {"file_path": file_path, **({"duration_seconds": seconds} if seconds else {})}
 
     try:
         return await asyncio.wait_for(transfer(), timeout=60.0)
