@@ -7,7 +7,7 @@ from typing import Annotated, Any, Literal
 
 from fastmcp import FastMCP
 from mcp.types import ToolAnnotations
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from .media_tools import HAN, HANGUL, KANA, TEXT_SIZES, check_text
 from .openapi_auth import current_authorization_header
@@ -112,6 +112,14 @@ class FilmBeat(BaseModel, extra="forbid"):
         "be that long; a longer video is several footage beats, each with its own footage_start. The beat does not continue. "
         "text says what it shows, for a next beat that continues from its last frame."))
     footage_start: float = Field(0, ge=0, description="Where in the user's video this beat's part starts, in seconds.")
+
+    @model_validator(mode="after")
+    def once(self) -> "FilmBeat":
+        """No words on screen that the beat's caption shows too. A name of one or two words may be both."""
+        letters = lambda words: "".join(filter(str.isalnum, words.lower()))
+        if self.words and self.says and self.captions and len(self.words.split()) > 2 and letters(self.words) in letters(self.says):
+            self.words = None
+        return self
 
 
 class FilmStory(BaseModel, extra="forbid"):
@@ -356,9 +364,8 @@ def plan(story: FilmStory) -> dict[str, Any]:
     if lines:
         last["narration"] = [{"id": f"<id for the line of beat {n}>", "clip": where[n - 1][0], "at": where[n - 1][1],
                               **({"captions": story.beats[n - 1].captions} if story.beats[n - 1].captions else {})} for n, _, _ in lines]
-    letters = lambda words: "".join(filter(str.isalnum, words.lower()))
     if texts := [{"text": b.words, "clip": where[i][0], "at": where[i][1], "seconds": b.seconds, **({"place": "top"} if any(beat.captions for beat in story.beats) else {})}   # captions are at the bottom
-                 for i, b in enumerate(story.beats) if b.words and not (b.captions and len(b.words.split()) > 2 and letters(b.words) in letters(b.says or ""))]:   # its caption shows it already
+                 for i, b in enumerate(story.beats) if b.words]:
         last["texts"] = texts
     if story.own_music:
         last["music"] = "<the music the user attached>"
