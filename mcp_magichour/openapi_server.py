@@ -44,8 +44,7 @@ from . import media_tools
 from .app_events import app_events
 from .chatgpt_media import (
     CHATGPT_CHECKOUT_TOOLS, ChatGPTFile, ProjectType, VIDEO_SOURCE_TOOLS, add_chatgpt_media_inputs, fill_video_source,
-    is_chatgpt_request, is_openai_request, prepare_chatgpt_media, takes_no_attachments, with_curated_voices,
-    without_attachment_fields, without_inline_voice_enum,
+    is_chatgpt_request, is_openai_request, prepare_chatgpt_media, with_curated_voices, without_inline_voice_enum,
 )
 from .helper_schemas import AUDIO_WAIT_OUTPUT_SCHEMA, PROJECT_WAIT_OUTPUT_SCHEMA
 from .openapi_auth import BearerPassthroughAuth, BearerPassthroughMiddleware, current_authorization_header
@@ -221,9 +220,6 @@ class _ChatGPTMediaMiddleware(ToolMiddleware):
         call_next: CallNext[mt.ListToolsRequest, Sequence[Tool]],
     ) -> Sequence[Tool]:
         tools = await call_next(context)
-        if takes_no_attachments():
-            # Files these clients cannot send took up a fifth of the list.
-            tools = [without_attachment_fields(tool) for tool in tools if not tool.name.startswith("upload_chatgpt_")]
         if not is_openai_request(context):
             return [without_inline_voice_enum(tool) for tool in tools]
         hidden = CHATGPT_CHECKOUT_TOOLS | {"get_upload_urls"}
