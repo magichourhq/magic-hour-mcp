@@ -77,6 +77,12 @@ REFERENCE_GROUPS: dict[str, tuple[tuple[str, ...], str, dict[ProjectType, tuple[
     "swap_face_in_photo": (("assets", "face_mappings"), "new_face", {"image": ("replacement_faces", 5)}),
 }
 
+ATTACHMENT_GUIDANCE = (
+    " Use the named attachment fields first for ChatGPT files. Ask which file goes where "
+    "if their roles are unclear. If a file fails, ask the user to attach it again "
+    "and keep the requested settings."
+)
+
 # The API needs start_seconds and video_source here. The rest of the call already says both.
 VIDEO_SOURCE_TOOLS = frozenset({"swap_face_in_video", "create_lip_sync_video", "restyle_video"})
 
@@ -100,6 +106,11 @@ def is_chatgpt_request(context: MiddlewareContext[Any] | CallToolRequestParams) 
 def is_openai_request(context: MiddlewareContext[Any] | CallToolRequestParams) -> bool:
     # The shared OpenAI proxy can omit ChatGPT session metadata during discovery.
     return is_chatgpt_request(context) or bool(re.fullmatch(r"openai-mcp/\S+", get_http_headers().get("user-agent", "")))
+
+
+def takes_no_attachments() -> bool:
+    # Every other client keeps the fields. Codex lists tools under its own name and does send files.
+    return get_http_headers().get("user-agent", "").startswith(("Claude-User", "claude-code/", "Cursor/"))
 
 
 _CURATED_VOICE_TOOLS: dict[int, tuple[weakref.ref[Tool], dict[str, Any], Tool]] = {}
@@ -306,11 +317,35 @@ def add_chatgpt_media_inputs(tool: Tool) -> None:
         if schema.get("required") == []:
             del schema["required"]
         tool.meta = {**(tool.meta or {}), "openai/fileParams": attachment_names}
-        tool.description = (tool.description or "") + (
-            " Use the named attachment fields first for ChatGPT files. Ask which file goes where "
-            "if their roles are unclear. If a file fails, ask the user to attach it again "
-            "and keep the requested settings."
-        )
+        tool.description = (tool.description or "") + ATTACHMENT_GUIDANCE
+
+
+def without_attachment_fields(tool: Tool) -> Tool:
+    names = (tool.meta or {}).get("openai/fileParams")
+    if not names:
+        return tool
+    return tool.model_copy(update={
+        "parameters": _without_fields(tool.parameters, {*names, "image_index", "video_index", "audio_index"}),
+        "description": (tool.description or "").replace(ATTACHMENT_GUIDANCE, ""),
+    })
+
+
+def _without_fields(schema: Any, gone: set[str]) -> Any:
+    if isinstance(schema, list):
+        # A rule such as "an attached file or a saved path" keeps the choices that are left.
+        return [_without_fields(item, gone) for item in schema
+                if not (isinstance(item, dict) and gone.intersection(item.get("required", ())))]
+    if not isinstance(schema, dict):
+        return schema
+    if gone.intersection(schema.get("if", {}).get("required", ())):
+        # "Unless a file is attached, send a saved path" now always applies.
+        schema = {**schema, "if": {"type": "object"}, "then": schema["else"]}
+        del schema["else"]
+    return {
+        key: {name: _without_fields(field, gone) for name, field in value.items() if name not in gone}
+        if key == "properties" else _without_fields(value, gone)
+        for key, value in schema.items()
+    }
 
 
 def fill_video_source(arguments: dict[str, Any]) -> dict[str, Any]:
