@@ -371,9 +371,10 @@ def plan(story: FilmStory) -> dict[str, Any]:
     for (n, at, says), (_, until, _) in zip(spoken, [*spoken[1:], (0, total, "")]):
         if story.beats[n - 1].said_by:   # a character cannot talk on into the next clip, as the narrator can
             until = min(until, ends[n - 1])
-            if captions := story.beats[n - 1].captions:
-                spoken_captions.append({"clip": where[n - 1][0], "at": where[n - 1][1], "seconds": until - at, "captions": captions})
         words = spoken_words(says)
+        if (beat := story.beats[n - 1]).said_by and beat.captions:   # no longer than the line can take: after it, ice in a glass is heard as a voice
+            longest = max(beat.seconds, round(words / VOICE_WORDS_PER_SECOND * 1.25, 1))
+            spoken_captions.append({"clip": where[n - 1][0], "at": where[n - 1][1], "seconds": min(until - at, longest), "captions": beat.captions})
         if words > (until - at) * VOICE_WORDS_PER_SECOND:   # in testing, 12 words in a 4 s beat ran past the film's end
             problems.append(f"Beat {n}'s line is about {words:.0f} words: {words / VOICE_WORDS_PER_SECOND:.1f} s at "
                             f"{VOICE_WORDS_PER_SECOND} words a second, and {until - at} s before the next line or the end. Cut words or make the beats longer.")
