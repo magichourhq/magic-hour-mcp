@@ -118,13 +118,17 @@ def played_seconds(report: str) -> float:
     return sum(float(part) * unit for part, unit in zip(times[-1], (3600, 60, 1))) if times else 0.0
 
 
+def length(file: Path) -> float:
+    # no length in the header, as in a browser recording: play the file through for it
+    return probe(file)["seconds"] or played_seconds(_ffmpeg(["-i", str(file), "-f", "null", "-"], capture=True))
+
+
 def trim(source: Path, out: Path, start: float = 0.0, end: float | None = None) -> Path:
     """The part of a video or sound file from `start` to `end` seconds, cut frame-exact (re-encoded), sound kept."""
-    # no length in the header, as in a browser recording: play the file through for it
-    length = probe(source)["seconds"] or played_seconds(_ffmpeg(["-i", str(source), "-f", "null", "-"], capture=True))
-    end = length if end is None or end > length else end
+    seconds = length(source)
+    end = seconds if end is None or end > seconds else end
     if not 0 <= start < end:
-        raise ValueError(f"start {start} and end {end} do not give a part of the {length:.1f} s file")
+        raise ValueError(f"start {start} and end {end} do not give a part of the {seconds:.1f} s file")
     if out.suffix.lower() in (".m4a", ".mp3", ".wav"):
         codec = {".wav": ["-c:a", "pcm_s16le"], ".mp3": ["-c:a", "libmp3lame", "-q:a", "2"]}.get(out.suffix.lower(), ["-c:a", "aac"])
         _ffmpeg(["-ss", f"{start:.3f}", "-i", str(source), "-t", f"{end - start:.3f}", "-vn", *codec, str(out)])
