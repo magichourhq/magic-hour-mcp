@@ -78,7 +78,7 @@ class FilmBeat(BaseModel, extra="forbid"):
         "glass, a stage of a build) is one beat for each stage. After a cut the model has forgotten the story: say again "
         "where it is and how each person and thing looks by now (dry and brushed, the blue bandana on). For what is empty or gone, write what is there to see instead "
         "(a pizza box with only crumbs and a grease stain): an empty box came out full. Keep every detail the user "
-        "gave, word for word. No colour codes: name the colour. No shop front, street of shops or shelf of products: their signs come out in made-up letters, so show the place from inside or close. No phone or computer screen that faces the camera, unless a picture of it is a subject: an app came out with a made-up name and made-up words, so show the back of the phone, and the face and hands of the one who uses it. No words on screen here: the clips are made without them; they go in words."))
+        "gave, word for word. No colour codes: name the colour. No shop front, street of shops or shelf of products: their signs come out in made-up letters, so show the place from inside or close. No phone or computer screen that faces the camera, unless a picture of it is a subject: an app came out with a made-up name and made-up words, so show the back of the phone, and the face and hands of the one who uses it. Nor a page of writing or sums seen close (a worksheet, a letter, a menu, stickers): from the side, or under a hand. No words on screen here: the clips are made without them; they go in words."))
     seconds: int = Field(ge=1, le=CLIP_MAX_SECONDS, description=(
         "How long it lasts. In a video for social media 2 or 3 s, as popular ones cut; longer for a line said to camera, or for one "
         "motion that has to be seen whole. An action the user gives a length (it flies for 12 seconds) is a beat of that length; its "
@@ -112,7 +112,8 @@ class FilmBeat(BaseModel, extra="forbid"):
     words: str | None = Field(None, max_length=200, description=(
         "Words on screen for this beat (a title, a price, a call to action), drawn over the film at assembly, spelled as given. In a video for "
         "social media beat 1 has the hook, 3 to 7 words that make sense with the sound off, not the brand's name. A new line for each part (the name, the date, the place), no dots or bars between them; no sentence that is said at that moment; "
-        "a video model misspells them. Arabic, Persian or Urdu as typed, not reversed."))
+        "a video model misspells them. The last beat says what to do next, as the viewer can do it from the video: call with the number, order with the address or site; "
+        "when the user gave none, the name and town to look up (Hartley Plumbing, Tulsa), not \"call today\". Arabic, Persian or Urdu as typed, not reversed."))
     footage: str | None = Field(None, description=(
         "The user's own video, shown in this beat as it is instead of a generated clip: the id of a completed video project, "
         "or \"attached\" for a video the user attached in ChatGPT. The part from footage_start for seconds is used, so it must "
@@ -142,7 +143,8 @@ class FilmStory(BaseModel, extra="forbid"):
         "Every person, animal and thing seen in more than one shot, such as the product, the pan or the car: what is not listed looks different in the next clip."))
     beats: list[FilmBeat] = Field(min_length=1, max_length=40, description=(
         "The shots, in order. They are made together in clips of up to 15 s (10 s on a Free account), cuts included; the film has at most 10 clips. "
-        "A 15 s video for social media is 5 to 7 beats."))
+        "For social media, as long as there is something to say, 15 s at most unless the user wants more: about 2.5 words a second, so three lines fill 10 s "
+        "(4 beats) and five fill 15 s (5 to 7 beats). A fact stretched over 15 s leaves 4 to 7 s in which nobody speaks, and costs more."))
     free: bool = Field(False, description=(
         f"True when get_account_info's tier is Free: its videos are at most {FREE_CLIP_SECONDS} s, so the film is made in shorter clips."))
     voice: str | None = Field(None, description=(
