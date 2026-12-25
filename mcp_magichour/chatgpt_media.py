@@ -21,7 +21,6 @@ IMAGE_ASSET_FIELDS = {
     "detect_faces": {"image": "target_file_path"},
     "create_talking_photo": {"image": "image_file_path"},
     "create_spoken_ad_video": {"image": "image_file_path"},
-    "create_animation": {"image": "image_file_path"},
     "create_video_from_audio": {"image": "image_file_path"},
     "replace_character_in_video": {"character_image": "image_file_path"},
     "swap_face_in_video": {"source_face": "image_file_path"},
@@ -52,7 +51,6 @@ VIDEO_ASSET_FIELDS = {
 }
 AUDIO_ASSET_FIELDS = {
     "create_talking_photo": {"audio": "audio_file_path"},
-    "create_animation": {"audio": "audio_file_path"},
     "create_video_from_audio": {"audio": "audio_file_path"},
     "create_lip_sync_video": {"audio": "audio_file_path"},
     "ai_voice_cloner_create_audio": {"audio": "audio_file_path"},
@@ -76,6 +74,12 @@ REFERENCE_GROUPS: dict[str, tuple[tuple[str, ...], str, dict[ProjectType, tuple[
     "swap_face_in_video": (("assets", "face_mappings"), "new_face", {"image": ("replacement_faces", 5)}),
     "swap_face_in_photo": (("assets", "face_mappings"), "new_face", {"image": ("replacement_faces", 5)}),
 }
+
+ATTACHMENT_GUIDANCE = (
+    " Use the named attachment fields first for ChatGPT files. Ask which file goes where "
+    "if their roles are unclear. If a file fails, ask the user to attach it again "
+    "and keep the requested settings."
+)
 
 # The API needs start_seconds and video_source here. The rest of the call already says both.
 VIDEO_SOURCE_TOOLS = frozenset({"swap_face_in_video", "create_lip_sync_video", "restyle_video"})
@@ -109,6 +113,13 @@ VOICES = (
     "cv-0008 (30); Northern English man cv-0096; Australian women cv-0067, cv-0082, Australian men cv-0012, cv-0039; Nigerian man cv-0020, "
     "Nigerian woman cv-0059; Indian woman cv-0011; for Spanish, women cv-0058 (Spain), cv-0078, cv-0046 (Latin America), man cv-0092 (Spain). "
     "Announcers, only for a trailer or a commercial that must sound like one: cv-0002, cv-0014, cv-0031, cv-0038, cv-0090, cv-0098.")
+
+
+def takes_no_attachments() -> bool:
+    # Every other client keeps the fields. Codex lists tools under its own name and does send files.
+    return get_http_headers().get("user-agent", "").startswith(("Claude-User", "claude-code/", "Cursor/"))
+
+
 _CURATED_VOICE_TOOLS: dict[int, tuple[weakref.ref[Tool], dict[str, Any], Tool]] = {}
 
 
@@ -196,12 +207,77 @@ def attachment_fields(tool_name: str) -> list[str]:
         return ["videos"]
     if tool_name == "assemble_film":
         return ["music"]
-    if tool_name in {"trim_video", "reframe_video", "add_text_to_video", "adjust_video_colors", "get_first_frame", "get_last_frame"}:
+    if tool_name in {"trim_video", "reframe_video", "add_text_to_video", "adjust_video_colors", "get_first_frame", "get_last_frame", "look_at_video"}:
         return ["video"]
     names = [name for tools in ASSET_FIELDS.values() for name in tools.get(tool_name, {})]
     if reference := REFERENCE_GROUPS.get(tool_name):
         names.extend(name for name, _ in reference[2].values())
     return names
+
+
+_SAVED_PATH = re.compile(r"(api-assets|user-assets|saved-items)/|https://[a-z]+\.magichour\.ai/")
+
+
+def is_saved_path(value: object) -> bool:
+    return isinstance(value, str) and _SAVED_PATH.match(value) is not None
+
+
+def _is_readable(value: object) -> bool:
+    paths = value if isinstance(value, list) else [value]
+    return any(is_saved_path(path) or isinstance(path, str) and path.startswith(("https://", "http://")) for path in paths)
+
+
+def use_saved_paths(tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """Moves Magic Hour paths sent in attachment fields to the path fields for the same input."""
+    args = deepcopy(arguments)
+    assets = args.get("assets", {})
+    if not isinstance(assets, dict):
+        return arguments
+    for tools in ASSET_FIELDS.values():
+        for name, field in tools.get(tool_name, {}).items():
+            value = args.get(name)
+            if value is None or _is_readable(assets.get(field)):
+                continue
+            if value and all(is_saved_path(item) for item in (value if isinstance(value, list) else [value])):
+                assets[field] = args.pop(name)
+                args["assets"] = assets
+            else:
+                assets.pop(field, None)   # a chat path or file name for the attached file
+
+    if reference := REFERENCE_GROUPS.get(tool_name):
+        group_path, file_field, reference_fields = reference
+        entries = (args if len(group_path) == 1 else assets).get(group_path[-1])
+        if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
+            return args
+        for media_type, (name, _) in reference_fields.items():
+            files, index = args.get(name), f"{media_type}_index"
+            if not isinstance(files, list) or not any(is_saved_path(file) for file in files):
+                continue
+            if {entry[index] for entry in entries if type(entry.get(index)) is int} != set(range(1, len(files) + 1)):
+                continue
+            attached = [i for i, file in enumerate(files, 1) if not is_saved_path(file)]
+            for entry in entries:
+                position = entry.get(index)
+                if position in attached:
+                    entry[index] = attached.index(position) + 1
+                elif position is not None and file_field not in entry:
+                    entry[file_field] = files[entry.pop(index) - 1]
+            args[name] = [files[i - 1] for i in attached]
+            if not attached:
+                del args[name]
+    return args
+
+
+def upload_first(tool_name: str, name: str) -> str | None:
+    """The upload call that takes this attachment, for a tool that accepts the path it returns."""
+    media_types = [media_type for media_type, tools in ASSET_FIELDS.items() if name in tools.get(tool_name, {})]
+    if reference := REFERENCE_GROUPS.get(tool_name):
+        media_types += [media_type for media_type, (field, _) in reference[2].items() if field == name]
+    if not media_types:
+        return None
+    if media_types[0] == "image":
+        return "upload_chatgpt_image(image=<the attachment>)"
+    return f"upload_chatgpt_media(file=<the attachment>, media_type='{media_types[0]}')"
 
 
 def _file_schema(description: str, max_items: int | None = None) -> dict[str, Any]:
@@ -259,6 +335,11 @@ def add_chatgpt_media_inputs(tool: Tool) -> None:
             asset_alternatives.setdefault(field, []).append(name)
 
     for field, names in asset_alternatives.items():
+        asset = asset_properties[field]
+        asset["description"] = (
+            f"For a file attached in ChatGPT, use {' or '.join(f'`{name}`' for name in names)} instead: chat paths such "
+            f"as /mnt/data/... are refused. {asset.get('description', '')}"
+        )
         if field in assets.get("required", []):
             assets["required"].remove(field)
             stored = {"required": ["assets"], "properties": {"assets": {"required": [field]}}}
@@ -313,11 +394,35 @@ def add_chatgpt_media_inputs(tool: Tool) -> None:
         if schema.get("required") == []:
             del schema["required"]
         tool.meta = {**(tool.meta or {}), "openai/fileParams": attachment_names}
-        tool.description = (tool.description or "") + (
-            " Use the named attachment fields first for ChatGPT files. Ask which file goes where "
-            "if their roles are unclear. If a file fails, ask the user to attach it again "
-            "and keep the requested settings."
-        )
+        tool.description = (tool.description or "") + ATTACHMENT_GUIDANCE
+
+
+def without_attachment_fields(tool: Tool) -> Tool:
+    names = (tool.meta or {}).get("openai/fileParams")
+    if not names:
+        return tool
+    return tool.model_copy(update={
+        "parameters": _without_fields(tool.parameters, {*names, "image_index", "video_index", "audio_index"}),
+        "description": (tool.description or "").replace(ATTACHMENT_GUIDANCE, ""),
+    })
+
+
+def _without_fields(schema: Any, gone: set[str]) -> Any:
+    if isinstance(schema, list):
+        # A rule such as "an attached file or a saved path" keeps the choices that are left.
+        return [_without_fields(item, gone) for item in schema
+                if not (isinstance(item, dict) and gone.intersection(item.get("required", ())))]
+    if not isinstance(schema, dict):
+        return schema
+    if gone.intersection(schema.get("if", {}).get("required", ())):
+        # "Unless a file is attached, send a saved path" now always applies.
+        schema = {**schema, "if": {"type": "object"}, "then": schema["else"]}
+        del schema["else"]
+    return {
+        key: {name: _without_fields(field, gone) for name, field in value.items() if name not in gone}
+        if key == "properties" else _without_fields(value, gone)
+        for key, value in schema.items()
+    }
 
 
 def fill_video_source(arguments: dict[str, Any]) -> dict[str, Any]:
