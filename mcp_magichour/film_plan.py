@@ -126,6 +126,7 @@ class FilmStory(BaseModel, extra="forbid"):
         "The music under the film: genre, mood, instruments. A reel, an ad or a social post gets music unless the user says "
         "otherwise; omit for none."))
     own_music: bool = Field(False, description="True when the user attached their own music in ChatGPT: it goes under the film, and music is not made.")
+    name_on_product: bool = Field(False, description="True when a product with a name or logo printed on it is shown: captions then go above the middle, not over it.")
 
 
 def actions(beat: FilmBeat) -> int:
@@ -405,6 +406,8 @@ def plan(story: FilmStory) -> dict[str, Any]:
     if texts := [{"text": b.words, "clip": where[i][0], "at": where[i][1], "seconds": b.seconds, "size": size, **({"place": "top"} if story.aspect_ratio == "9:16" or any(beat.captions for beat in story.beats) else {})}   # captions and an app's buttons are at the bottom
                  for i, b in enumerate(story.beats) if b.words]:
         last["texts"] = texts
+    if story.name_on_product and any(beat.captions for beat in story.beats):
+        last["captions_high"] = True
     if story.own_music:
         last["music"] = "<the music the user attached>"
     elif story.music:
