@@ -261,7 +261,7 @@ def add_sound(video: Path, sound: Path, out: Path, keep_own: bool = True, volume
 # The levels are the interns', set by ear over their test films and measured (ENG-7084, their #241).
 MUSIC_UNDER_SPEECH_DB = 9    # music under the narrator (18, then 12, left too little music)
 MUSIC_RISE_DB = 6            # how much it comes up while the narrator is silent: at one level all through, a pause sounded empty
-MUSIC_SPARE_SECONDS = 15     # a track no more than this longer than the film was made for it, so it ends with it; a whole song plays from its start
+MUSIC_SPARE_SECONDS = 20     # a track no more than this longer than the film was made for it, so it ends with it; a whole song plays from its start
 EFFECTS_UNDER_DB = 10        # the clips' own sound under narration or music
 MATCH_DB = 10                # the most the narrator is turned down to the level of people speaking in the clips
 TARGET_LUFS = -16.0          # the whole film: social video
