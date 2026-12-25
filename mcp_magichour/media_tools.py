@@ -681,9 +681,14 @@ def caption_times(file: Path, phrases: list[str]) -> list[tuple[float, float]]:
     return list(zip(at, [*at[1:], spoken[-1][1]]))
 
 
+def words_light(phrase: str) -> bool:
+    """False for scripts written without spaces, and for those ffmpeg draws, whose words are not placed one by one."""
+    return not re.search("|".join([f"[{NO_SPACES}]", *(letters for letters, _, _ in JOINED_FONTS)]), phrase)
+
+
 def word_times(file: Path, phrases: list[str]) -> list[tuple[str, list[float]]]:
     """Each of `phrases` with when each of its words starts, and when it goes."""
-    words = [phrase.split() for phrase in phrases]
+    words = [phrase.split() for phrase in (phrases := [phrase for phrase in phrases if phrase.strip()])]
     times = iter(caption_times(file, [word for phrase in words for word in phrase]))
     spans = [[next(times) for _ in phrase] for phrase in words]
     return [(phrase, [*(start for start, _ in span), span[-1][1]]) for phrase, span in zip(phrases, spans)]

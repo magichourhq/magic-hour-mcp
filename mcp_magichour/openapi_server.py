@@ -807,7 +807,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
                 start, end = round(start, 2), round(min([end, shape["seconds"], *(later[0] for later in captions[n + 1:n + 2])]), 2)
                 # no caption of a name or a price that is on screen at that moment
                 if start < end and not any(at - 0.1 <= start < at + lasts and letters(words) == title for at, lasts, title in titles):
-                    marks = [start, *(min(max(round(at, 2), start), end) for at in times[1:]), end]
+                    marks = [start, *(min(max(round(at, 2), start), end) for at in times[1:] if media_tools.words_light(words)), end]
                     for word, (a, b) in enumerate(itertools.pairwise(marks)):   # each word lights up as it is said
                         if a < b:
                             drawn.append({"text": words.rstrip("，、。") or words, **under_buttons,   # as Chinese and Japanese captions are written
