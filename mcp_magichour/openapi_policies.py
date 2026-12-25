@@ -541,7 +541,9 @@ _FREE_VIDEO_MODELS = (
     "and is refused. If the user did not choose a model, omit both."
 )
 FREE_MODEL_GUIDANCE = {
-    "/v1/text-to-video": _FREE_VIDEO_MODELS,
+    # `default` is LTX-2.5 on Free. On paid plans it is LTX-2.5 above 15 seconds and Seedance 1.5 at 480p.
+    "/v1/text-to-video": _FREE_VIDEO_MODELS + " With `references`, always name a model that takes them, in the estimate "
+    "too: `default` often takes none and is refused. On Free that is `minimax-h3` at 480p.",
     "/v1/image-to-video": _FREE_VIDEO_MODELS,
     "/v1/character-replace": "On Free, until a qualifying credit pack purchase or successful Auto Reload, only "
     "`wan-animate` and `minimax-h3` run, and only at 480p.",
