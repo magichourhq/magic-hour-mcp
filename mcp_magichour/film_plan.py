@@ -104,7 +104,7 @@ class FilmBeat(BaseModel, extra="forbid"):
         "also talk in the clips, give no beat captions, the narrator's neither, and run add_subtitles_to_video once on the whole finished film."))
     words: str | None = Field(None, max_length=200, description=(
         "Words on screen for this beat (a title, a price, a call to action), drawn over the film at assembly, spelled as given. In a video for "
-        "social media beat 1 has the hook, 3 to 7 words that make sense with the sound off, not the brand's name. A new line for each part (the name, the date, the place), no dots or bars between them; no words that the narrator says at that moment; "
+        "social media beat 1 has the hook, 3 to 7 words that make sense with the sound off, not the brand's name. A new line for each part (the name, the date, the place), no dots or bars between them; no sentence that is said at that moment; "
         "a video model misspells them. Arabic, Persian or Urdu as typed, not reversed."))
     footage: str | None = Field(None, description=(
         "The user's own video, shown in this beat as it is instead of a generated clip: the id of a completed video project, "
@@ -356,8 +356,9 @@ def plan(story: FilmStory) -> dict[str, Any]:
     if lines:
         last["narration"] = [{"id": f"<id for the line of beat {n}>", "clip": where[n - 1][0], "at": where[n - 1][1],
                               **({"captions": story.beats[n - 1].captions} if story.beats[n - 1].captions else {})} for n, _, _ in lines]
+    letters = lambda words: "".join(filter(str.isalnum, words.lower()))
     if texts := [{"text": b.words, "clip": where[i][0], "at": where[i][1], "seconds": b.seconds, **({"place": "top"} if any(beat.captions for beat in story.beats) else {})}   # captions are at the bottom
-                 for i, b in enumerate(story.beats) if b.words]:
+                 for i, b in enumerate(story.beats) if b.words and not (b.captions and len(b.words.split()) > 2 and letters(b.words) in letters(b.says or ""))]:   # its caption shows it already
         last["texts"] = texts
     if story.own_music:
         last["music"] = "<the music the user attached>"
@@ -372,7 +373,8 @@ def plan(story: FilmStory) -> dict[str, Any]:
             ("Make the footage clips first: trim_video keeps only what the video has, so if one comes out shorter than its beat, "
              "plan again with that length before anything is generated. " if any(b.footage for b in story.beats) else "") +
             "Make the clips: run each clip's steps, then wait_for_video_project, and keep its id. A clip whose steps take a frame "
-            "of another clip needs that clip finished; the others can be made at the same time. "
+            "of another clip needs that clip finished; the others can be made at the same time. Look at that clip first: where someone's clothes, hair or "
+            "things came out unlike the prompt's words, change those words in the later clips' prompts to what it shows. "
             f"The clips name {FILM_MODEL}, which makes the cuts inside them; on a paid plan its default is 720p. A model the user chose "
             "replaces it if create_video_from_text says it takes the clips' length and as many image references, at a "
             "resolution that model offers on the account's plan; "
@@ -432,7 +434,7 @@ async def price(film: dict[str, Any], api: Callable[[], Any], free: bool = False
         if redo:
             film["cost"]["redo_scene"] = redo
             told += f"Making one scene again costs up to {redo}. "
-        told += "Tell the user these numbers before making anything, then carry on. "
+        told += "Tell the user these numbers in a line, then make the film in the same turn: they asked for it and it fits, so do not wait for a yes unless they asked to approve it. "
     elif account["auto_reload"]["status"] in ("active", "auto_reload_pending"):
         told += "Auto Reload is on: it adds credits as they run low, charged to the saved card. Tell the user this and both numbers before making anything, then carry on. "
     elif (fits := film["seconds"] * balance // credits) < CLIP_MIN_SECONDS or any(clip["steps"][0]["tool"] == "trim_video" for clip in film["clips"]):
