@@ -397,6 +397,10 @@ def plan(story: FilmStory) -> dict[str, Any]:
             "Run the sound steps and wait_for_audio_project. Then call assemble, if there is one, with the ids filled in and "
             "clips_talk listing every clip in which people speak, such as [1, 3], the user's footage included. "
             + (f"The user's music must last the film, {total} s; a shorter track stops early, so tell the user. " if story.own_music else "") +
+            "Before you assemble, look at each clip with look_at_video. If a shot in it is wrong and the story holds without it, cut it out: trim_video "
+            "the part before it and the part after it, use both ids in place of the clip's, and move the lines and words after it to their new clip "
+            "and second. If the story needs it, keep it. Do not make a clip again on your own: with the finished film, tell the user the second that is wrong and what "
+            "making that clip again costs. "
             "If there are warnings, fix the story and plan again before making anything, or tell the user what may go wrong."
         ),
     }

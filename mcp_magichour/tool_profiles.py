@@ -7,7 +7,7 @@ from fastmcp.server.dependencies import get_http_request
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools.base import Tool
 
-from .chatgpt_media import is_openai_request
+from .chatgpt_media import is_openai_request, takes_no_attachments, without_attachment_fields
 
 # Compact core tool catalog for context-constrained non-OpenAI coding and workflow agents
 # connecting with ?profile=core (e.g. https://mcp.magichour.ai/?profile=core).
@@ -47,7 +47,7 @@ def requested_tool_profile() -> str | None:
 
 
 class ToolProfileMiddleware(Middleware):
-    """Filter tools/list when a non-OpenAI HTTP client requests ?profile=core."""
+    """Keep tools/list to what the client can use, and to the core tools when it requests ?profile=core."""
 
     async def on_list_tools(
         self,
@@ -55,6 +55,9 @@ class ToolProfileMiddleware(Middleware):
         call_next: CallNext[Any, Sequence[Tool]],
     ) -> Sequence[Tool]:
         tools = await call_next(context)
+        if takes_no_attachments():
+            # The fields for files attached in ChatGPT took up a fifth of the list.
+            tools = [without_attachment_fields(tool) for tool in tools if not tool.name.startswith("upload_chatgpt_")]
         if is_openai_request(context) or requested_tool_profile() != "core":
             return tools
         return [tool for tool in tools if tool.name in CORE_PROFILE_TOOLS]
