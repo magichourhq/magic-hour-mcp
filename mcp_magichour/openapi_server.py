@@ -479,7 +479,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         description=(
             "Shows you a video: 12 to 16 frames of it in one picture, in order, each marked with its second. Use it to check a "
             "generated clip before it goes into a film, to check a finished film, or to find the seconds to cut or change in the "
-            "user's video. The video is a completed Magic Hour video project (id) or a video attached in ChatGPT (video, up to 20 MiB). "
+            "user's video. The video is a completed Magic Hour video project (id) or a video attached in ChatGPT (video, up to 200 MiB). "
             "start_seconds and end_seconds look closer at one part. Pictures only, no sound. Read-only and free."
         ),
         meta={"openai/fileParams": ["video"]},
