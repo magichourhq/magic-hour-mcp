@@ -49,9 +49,8 @@ class FilmSubject(BaseModel, extra="forbid"):
         "A photo of it when its exact look matters (the user's face, their product, a logo): a file_path from "
         "upload_chatgpt_image or get_upload_urls, or the picture's URL. Every clip made from text that shows it takes the "
         "photo as a reference. In the interns' tests a product known only by its name came out wrong; its photo kept it "
-        "right in every shot. Never use generate_image for a real person or product: it invents the look. For a made-up "
-        "character in more than one clip, make one picture with generate_image and use its download URL, so every clip "
-        "shows the same character."))
+        "right in every shot. Never use generate_image for a real person or product: it invents the look. A made-up one needs "
+        "none: later clips take a frame of an earlier clip that shows it."))
     sounds_like: str | None = Field(None, max_length=120, description=(
         "For one who talks (said_by): their voice, repeated in every clip so it stays close: age, tone, pace, accent (a man of 50, "
         "warm and low, slow, Texan accent)."))
@@ -182,8 +181,8 @@ def plan(story: FilmStory) -> dict[str, Any]:
     problems += [f"Beat {n + 1} has footage, so leave said_by out: the user's video has its own sound." for n, beat in enumerate(story.beats) if beat.said_by and beat.footage]
     talkers = {beat.said_by for beat in story.beats if beat.said_by}
     cut = cuts(story.beats)
+    scenes = [sum(not beat.continues for beat in story.beats[:i + 1]) for i in range(len(story.beats))]   # beat -> its scene's number
     groups, clips, warnings = split(story.beats, cut, story.free), [], []
-    drawn: dict[str, list[int]] = {}   # a subject with no picture -> the clips made from text that show it
     pictures = {s.name: s.picture for s in story.subjects if s.picture}
     tags: dict[str, str] = {}   # a pictured subject's reference name, as the API takes it: a letter first, unique ignoring case
     for name in pictures:
@@ -223,9 +222,21 @@ def plan(story: FilmStory) -> dict[str, Any]:
             guides = " and ".join(f"@{tags[name]}" for name in pictured)
             shown.append(f"Use {guides} as {'likeness guides' if len(pictured) > 1 else 'a likeness guide'}, not "
                          f"{'pasted photos' if len(pictured) > 1 else 'a pasted photo'}. Build the scene around {'them' if len(pictured) > 1 else 'it'}.")
-        for name in names if not carried and not beats[0].footage else []:
-            if name not in tags:
-                drawn.setdefault(name, []).append(n + 1)
+        # Frames of the film so far, for the people and things that have no picture and the place of a scene that goes on: in testing
+        # the same man, cat, clothes and home came back in new scenes. Always the earliest one: copies of copies went dark and hazy.
+        # With as little else in it as can be: a red bike in the frame turned the clip's blue one red.
+        frames: list[tuple[int, float, set[Any]]] = []   # clip, second in it, who and which scene (a number) it shows
+        if not carried and not footage:
+            shows = lambda i: set(story.beats[i].subjects) - set(tags) | {scenes[i]}
+            seen = [(c + 1, sum(story.beats[k].seconds for k in g if k < i) + story.beats[i].seconds / 2, shows(i), "medium" in framing(story.beats[i].text))
+                    for c, g in enumerate(groups[:n]) for i in g]   # a medium shot has the face and the clothes
+            while missing := (set().union(*map(shows, group)) & set().union(*(who for _, _, who, _ in seen))).difference(*(who for _, _, who in frames)):
+                frames.append(max(seen, key=lambda shot: (len(missing & shot[2]), -len(shot[2] - set().union(*map(shows, group))), shot[3]))[:3])
+        earlier = [f"Before{k + 1}" for k in range(len(frames))]
+        for tag, (_, _, who) in zip(earlier, frames):
+            same = [*(name for name in names if name in who), *(["place"] if who & {scenes[i] for i in group} else [])]
+            shown.append(f"@{tag} is a frame from earlier in this same video: the same {', '.join(same)}, clothes, light and camera. Take nothing else from it, and do not repeat its framing."
+                         + ("" if "place" in same else " The place is another one, the one written in the shots."))
         held = n + 1 < len(groups) and groups[n + 1][0] not in cut
         # The sentences are the interns' tested wording: without "first frame" a carried clip redrew the people.
         prompt = " ".join([
@@ -255,9 +266,12 @@ def plan(story: FilmStory) -> dict[str, Any]:
                     "end_seconds": seconds, "style": {"prompt": prompt}, **chosen, "assets": {"image_file_path": "<file_path from get_last_frame>"}}},
             ]
         else:
-            steps = [{"tool": "create_video_from_text", "arguments": {
+            references = [{"name": tags[name], "file_path": pictures[name]} for name in pictured] + [
+                {"name": tag, "file_path": f"<file_path of the frame for {tag}>"} for tag in earlier]
+            steps = [*({"tool": "get_first_frame", "arguments": {"id": f"<id of clip {c}>", "at_seconds": second}, "for": tag}
+                       for tag, (c, second, _) in zip(earlier, frames)), {"tool": "create_video_from_text", "arguments": {
                 "end_seconds": seconds, "aspect_ratio": story.aspect_ratio, "style": {"prompt": prompt}, **chosen,
-                **({"references": [{"name": tags[name], "file_path": pictures[name]} for name in pictured]} if pictured else {})}}]
+                **({"references": references} if references else {})}}]
         clips.append({"clip": n + 1, "beats": [i + 1 for i in group], "seconds": seconds, "steps": steps})
         if story.free and seconds > FREE_CLIP_SECONDS and not footage:   # one beat longer than a clip
             problems.append(f"Clip {n + 1} (from beat {group[0] + 1}) is {seconds} s; a Free account makes {FREE_CLIP_SECONDS} s at most. Split the beat into beats that continue.")
@@ -288,12 +302,6 @@ def plan(story: FilmStory) -> dict[str, Any]:
                 warnings.append(
                     f"The shot that starts with beat {start + 1} holds about {count} actions. After three, the model merges or drops actions (in testing, "
                     "seven in 12 s: a man rose into the air with the plane; three: he stayed on the sand). Give some of its beats a new framing, so the film cuts to them.")
-    for name, numbers in drawn.items():
-        if len(numbers) > 1:
-            warnings.append(   # in testing, a boy's face, glasses and shoes changed in each clip; with one picture they stayed
-                f"{name} is in clips {', '.join(map(str, numbers[:-1]))} and {numbers[-1]} with no picture, so each clip draws {name} again from the words "
-                f"and the look changes. If {name} is made up, run generate_image once for a full-body picture of {name} on a plain background, in the "
-                f"film's look, check it matches the words, set it as the subject's picture and plan again. If {name} is real, ask the user for a photo.")
     total, sound, starts = sum(clip["seconds"] for clip in clips), [], [sum(b.seconds for b in story.beats[:n]) for n in range(len(story.beats))]
     spoken = [(n + 1, starts[n], beat.says) for n, beat in enumerate(story.beats) if beat.says]   # each line starts with its beat
     lines = [line for line in spoken if not story.beats[line[0] - 1].said_by]   # the narrator's; a character's are in their clip
@@ -349,8 +357,8 @@ def plan(story: FilmStory) -> dict[str, Any]:
         "how": (
             ("Make the footage clips first: trim_video keeps only what the video has, so if one comes out shorter than its beat, "
              "plan again with that length before anything is generated. " if any(b.footage for b in story.beats) else "") +
-            "Make the clips in order: run each clip's steps, then wait_for_video_project, and keep its id. A clip that starts "
-            "from a last frame needs the clip before it finished. "
+            "Make the clips: run each clip's steps, then wait_for_video_project, and keep its id. A clip whose steps take a frame "
+            "of another clip needs that clip finished; the others can be made at the same time. "
             f"The clips name {FILM_MODEL}, which makes the cuts inside them; on a paid plan its default is 720p. A model the user chose "
             "replaces it if create_video_from_text says it takes the clips' length and as many image references, at a "
             "resolution that model offers on the account's plan; "
@@ -409,7 +417,7 @@ async def price(film: dict[str, Any], api: Callable[[], Any]) -> None:
         for clip in reversed(film["clips"]):   # redoing a clip means redoing those that start from its last frame
             chain += clip.get("credits", 0)   # the user's footage costs nothing
             redo = max(redo, chain)
-            if clip["steps"][0]["tool"] != "get_last_frame":
+            if clip["steps"][-1]["tool"] != "create_video_from_image":
                 chain = 0
         if redo:
             film["cost"]["redo_scene"] = redo
