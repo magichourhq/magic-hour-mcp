@@ -11,7 +11,7 @@ from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools.base import Tool, ToolResult
 from jsonschema.exceptions import best_match
 from jsonschema.protocols import Validator
-from jsonschema.validators import validator_for
+from jsonschema.validators import extend, validator_for
 from mcp.shared.exceptions import McpError
 
 from .chatgpt_media import (
@@ -289,13 +289,19 @@ def _has_local_asset_path(value: object) -> bool:
     return False
 
 
+def _multiple_of(validator: Validator, step: float, value: object, schema: dict[str, object]):
+    # jsonschema's own check has no room for rounding: 0.3 / 0.05 is just under 6, so it refuses 0.3
+    if validator.is_type(value, "number") and abs((value / step + 0.5) % 1 - 0.5) > 1e-9:
+        yield jsonschema.ValidationError(f"{value!r} is not a multiple of {step}")
+
+
 def _compile_validator(parameters: dict[str, object]) -> Validator:
     # OpenAPI-generated schemas omit additionalProperties; an unknown arg on a
     # parameterless GET would otherwise be sent upstream as a request body.
     schema = {"additionalProperties": False, **parameters}
     validator_cls = validator_for(schema)
     validator_cls.check_schema(schema)
-    return validator_cls(schema)
+    return extend(validator_cls, {"multipleOf": _multiple_of})(schema)
 
 
 _COMPLEX_SCHEMA_KEYS = ("$ref", "oneOf", "allOf", "anyOf")
@@ -516,6 +522,8 @@ def _validation_detail(error: jsonschema.ValidationError) -> tuple[str, dict[str
         ]
         if also:
             allowed_text = f" Also required: {', '.join(also)}."
+        elif choices := fields.get(missing[0], {}).get("enum"):
+            allowed_text = f" Allowed: {', '.join(map(str, choices[:25]))}."
     elif constraint == "additionalProperties":
         expected["allowed_fields"] = list(error.schema.get("properties", {}))
         detail = "An argument was unexpected"
