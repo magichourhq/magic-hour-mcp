@@ -814,7 +814,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "fades out at the end; the clips' own sound is lowered under both unless clips_talk says people speak in it, "
             "and the film is set to one loudness. The clips are fitted to the first clip's shape and frame rate, "
             "and the film is saved at 1080p, ready to post (720p if longer than a minute). "
-            "Words on screen are drawn last, spelled as given; so are captions of the narrator's lines, in time with the voice. "
+            "Words on screen are drawn last, spelled as given; so are captions of the narrator's lines and of what people say in the clips, in time with the voices. "
             "Returns the new project id for wait_for_video_project. Does not generate media or spend credits."
         ),
         meta={"openai/fileParams": ["music"]},
@@ -828,7 +828,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         ids: Annotated[list[Annotated[str, Field(min_length=1)]], Field(min_length=1, max_length=12, description=(
             "IDs of completed video projects on the connected account, in playing order."
         ))],
-        narration: Annotated[list[FilmLine], Field(max_length=20, description="The narrator's lines, each a completed audio project and when it starts.")] = [],
+        narration: Annotated[list[FilmLine], Field(max_length=40, description="The narrator's lines, each a completed audio project and when it starts.")] = [],
         music_id: Annotated[str | None, Field(description="ID of a completed audio project: the music under the whole film. Use this or music.")] = None,
         music: Annotated[ChatGPTFile, Field(description="The user's own music, a native ChatGPT audio attachment (up to 20 MiB). Use this or music_id.")] = None,
         music_volume: Annotated[float, Field(gt=0, le=4, description=(
@@ -840,23 +840,36 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "the music goes under them, and they are lowered only while a narrator line plays. Every other clip's sound goes under the music and the narrator. "
             "True if it is not known which: the clips then keep their own levels."
         ))] = False,
-        texts: Annotated[list[FilmText], Field(max_length=20, description="Words on screen, each from a time in a clip.")] = [],
+        texts: Annotated[list[FilmText], Field(max_length=40, description="Words on screen, each from a time in a clip.")] = [],
+        spoken: Annotated[list[FilmSpoken], Field(max_length=40, description=(
+            "The captions of what people say in the clips, when the words are known, as in clips made from plan_film. For the user's own video, whose "
+            "words are not known, use add_subtitles_to_video on the finished film instead."))] = [],
     ) -> dict[str, Any]:
         talking = clips_talk if isinstance(clips_talk, list) else []
-        if any(clip > len(ids) for clip in [*(line.clip for line in [*narration, *texts]), *talking]):
-            raise ToolError(f"A narration line, a text or clips_talk names a clip after the last one; there are {len(ids)}.")
+        if any(clip > len(ids) for clip in [*(line.clip for line in [*narration, *texts, *spoken]), *talking]):
+            raise ToolError(f"A narration line, a text, a spoken line or clips_talk names a clip after the last one; there are {len(ids)}.")
         if music_id and music:
             raise ToolError("Give either music_id, for a Magic Hour audio project, or music, for a ChatGPT attachment.")
         under = music_id or await _attachment(music, "audio")   # the attachment's bytes stand in for a project's file
 
         def edit(sources: list[Path], out: Path) -> Path:
             clips, sounds = sources[:len(ids)], sources[len(ids):]
-            film = media_tools.join(clips, out.with_name("joined.mp4"), up_to=1280, gains=media_tools.speech_gains(clips, talking, bool(under)) if talking else None)
+            lengths: list[float] = []
+            film = media_tools.join(clips, out.with_name("joined.mp4"), up_to=1280, lengths=lengths, gains=media_tools.speech_gains(clips, talking, bool(under)) if talking else None)
             # from the clips as they came out: a clip a little shorter or longer than planned does not move the later lines and words off their pictures
-            lengths = [media_tools.probe(clip)["seconds"] for clip in clips] if sounds or texts else []
             drawn: list[dict[str, Any]] = []
             shape = media_tools.probe(film)   # upright films play under TikTok's and Instagram's buttons, on a phone
             under_buttons = {"place": "caption", "size": "large"} if shape["height"] > shape["width"] else {"place": "bottom", "size": "normal"}
+            captions: list[tuple[float, float, str]] = []   # from, to, words
+            for line in spoken:
+                if line.at >= (lasts := lengths[line.clip - 1]):
+                    raise ValueError(f"A spoken line starts {line.at} s into clip {line.clip}, which came out {lasts:.1f} s long. Start it earlier.")
+                at = sum(lengths[:line.clip - 1]) + line.at
+                try:
+                    voice = media_tools.voice_in_clip(clips[line.clip - 1], out.with_name("voice.wav"), line.at, line.seconds)
+                    captions += [(at + start, at + end, words) for words, (start, end) in zip(line.captions, media_tools.caption_times(voice, line.captions))]
+                except (ValueError, RuntimeError):   # the clip came out with nobody saying it, or with no sound
+                    raise ValueError(f"No voice is heard in clip {line.clip} from {line.at:g} s on. Leave that line out of spoken, and tell the user it is not said there.") from None
             if sounds or clips_talk:   # one sound track for the film: each line at its time, the music and the clips' sound under them
                 total = media_tools.probe(film)["seconds"]
                 lines = [(file, sum(lengths[:line.clip - 1]) + line.at) for file, line in zip(sounds, narration)]
@@ -869,13 +882,14 @@ def register_custom_tools(mcp: FastMCP) -> None:
                         "with a higher speed (at most 1.3). Then call this again with the same clips. If the user fixed both the words and the "
                         "length, ask which to change.")
                 film = media_tools.film_sound(film, lines, sounds[-1] if under else None, out.with_name("sound.mp4"), music_volume, bool(clips_talk))
-                captions = sorted((at + start, at + end, words) for (file, at), line in zip(lines, narration) if line.captions
-                                  for words, (start, end) in zip(line.captions, media_tools.caption_times(file, line.captions)))
-                for n, (start, end, words) in enumerate(captions):   # one at a time, if a line runs into the next
-                    start, end = round(start, 2), round(min([end, total, *(later[0] for later in captions[n + 1:n + 2])]), 2)
-                    if start < end:
-                        drawn.append({"text": words.rstrip("，、。") or words, **under_buttons,   # as Chinese and Japanese captions are written
-                                      "start_seconds": start, "end_seconds": end})
+                captions += [(at + start, at + end, words) for (file, at), line in zip(lines, narration) if line.captions
+                             for words, (start, end) in zip(line.captions, media_tools.caption_times(file, line.captions))]
+            captions.sort()
+            for n, (start, end, words) in enumerate(captions):   # one at a time, if a line runs into the next
+                start, end = round(start, 2), round(min([end, shape["seconds"], *(later[0] for later in captions[n + 1:n + 2])]), 2)
+                if start < end:
+                    drawn.append({"text": words.rstrip("，、。") or words, **under_buttons,   # as Chinese and Japanese captions are written
+                                  "start_seconds": start, "end_seconds": end})
             for t in texts:
                 if t.at >= lengths[t.clip - 1]:
                     raise ValueError(f"A text starts {t.at} s into clip {t.clip}, which came out {lengths[t.clip - 1]:.1f} s long. Start it earlier.")
@@ -1368,8 +1382,15 @@ class FilmLine(BaseModel, extra="forbid"):
     captions: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default=[], max_length=40, description=(
         "Only when the user wants captions or subtitles: all the words of this line, as said and in order, cut where a speaker would "
         "take a breath into phrases of 2 to 5 words (up to 28 letters, or 12 Chinese or Japanese characters). Each is at the bottom of the picture while it "
-        "is said. For subtitles in another language, the line's translation, cut the same way. If people also talk in the clips, give no "
-        "line captions, and run add_subtitles_to_video once on the whole finished film."))
+        "is said. For subtitles in another language, the line's translation, cut the same way."))
+
+
+class FilmSpoken(BaseModel, extra="forbid"):
+    clip: int = Field(1, ge=1, description="The clip in which it is said, counted from 1.")
+    at: float = Field(0, ge=0, description="Seconds after that clip starts when the line may start.")
+    seconds: float = Field(gt=0, description="How long until the next line or the end of the clip.")
+    captions: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(min_length=1, max_length=40, description=(
+        "All the words of the line, as said and in order, cut as a narration line's captions are."))
 
 
 VideoProjectId = Annotated[str | None, Field(description="ID of a completed video project on the connected account; import_video gives one for an uploaded file. Use this or video.")]

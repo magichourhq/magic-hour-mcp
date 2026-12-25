@@ -210,12 +210,13 @@ def frame_filter(width: int, height: int, target_w: int, target_h: int, how: str
 
 
 def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int] | None = None, gains: list[float] | None = None,
-         up_to: int = 0) -> Path:
+         up_to: int = 0, lengths: list[float] | None = None) -> Path:
     """Hard cuts, in the order given. Every clip is fitted to `size` (default: the first clip's size) and to the first clip's frame rate, and gets a sound track.
     A clip of another shape is cropped to fill the frame, or filled with a blur when a crop loses too much (frame_filter).
     up_to: without `size`, a later clip larger than the first raises the frame, keeping the first clip's shape, to that
     clip's long side, stopping at a long side of up_to and a short side of 9/16 of it (1280: 720p).
-    audio=False: every clip is made silent. gains: dB for each clip's sound."""
+    audio=False: every clip is made silent. gains: dB for each clip's sound. lengths: gets the seconds each clip lasts in the film: a generated
+    clip's file is up to 0.13 s longer than its picture, which put the later lines and words of a film half a second late."""
     infos = [probe(f) for f in files]
     if any(not i["width"] for i in infos):
         raise ValueError("Some files have no picture.")
@@ -239,6 +240,8 @@ def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int]
             _ffmpeg([*sound, *length, "-vf", f"scale=iw*sar:ih,setsar=1,{graph},fps={infos[0]['fps'] or 24:.3f},format=yuv420p",
                      *H264, "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", str(part)])
             parts.append(part)
+            if lengths is not None:
+                lengths.append(probe(part)["seconds"])
         listing = Path(folder) / "parts.txt"
         listing.write_text("".join(f"file '{p}'\n" for p in parts))
         # the sound is encoded once, here: copying each part's AAC added some 30 ms of delay at every cut, and lips fell behind
@@ -673,6 +676,12 @@ def add_text(video: Path, texts: list[dict], out: Path, short_side: int = 0) -> 
     return out
 
 
+def voice_in_clip(clip: Path, out: Path, start: float, seconds: float) -> Path:
+    """The sound of a part of a clip with its noise taken down, so caption_times hears the voice and not a lid or pouring water."""
+    _ffmpeg(["-ss", str(start), "-t", str(seconds), "-i", str(clip), "-vn", "-af", "afftdn=nr=30:nf=-30,highpass=f=250,lowpass=f=3000", str(out)])
+    return out
+
+
 def caption_times(file: Path, phrases: list[str]) -> list[tuple[float, float]]:
     """When each of `phrases`, the words said in `file`, in order, is on screen: from when it is said to when the next one is.
     A voice comes with no word times. The letters of a phrase say how long it takes. Of all ways to lay the phrases over the
@@ -682,7 +691,7 @@ def caption_times(file: Path, phrases: list[str]) -> list[tuple[float, float]]:
     starts, ends = ([max(0.0, float(at)) for at in re.findall(rf"silence_{edge}: (-?[\d.]+)", report)] for edge in ("start", "end"))
     spoken = [(a, b) for a, b in zip([0.0, *ends], [*starts, probe(file)["seconds"]]) if b - a > 0.05]
     if not spoken:
-        raise ValueError("A narration line has captions and no voice in it.")
+        raise ValueError("A line has captions and no voice in it.")
 
     def said(words: str) -> int:   # about as long as so many Latin letters
         return sum(4 if c.isdigit() or re.match(f"[{HAN}]", c) else 2 if re.match(f"[{KANA}{HANGUL}]", c) else 1 for c in words if c.isalnum())
