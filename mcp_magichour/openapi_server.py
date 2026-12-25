@@ -738,7 +738,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         ids: Annotated[list[Annotated[str, Field(min_length=1)]], Field(min_length=1, max_length=10, description=(
             "IDs of completed video projects on the connected account, in playing order."
         ))],
-        narration: Annotated[list[FilmLine], Field(max_length=20, description="The narrator's lines, each a completed audio project and when it starts.")] = [],
+        narration: Annotated[list[FilmLine], Field(max_length=40, description="The narrator's lines, each a completed audio project and when it starts.")] = [],
         music_id: Annotated[str | None, Field(description="ID of a completed audio project: the music under the whole film. Use this or music.")] = None,
         music: Annotated[ChatGPTFile, Field(description="The user's own music, a native ChatGPT audio attachment (up to 20 MiB). Use this or music_id.")] = None,
         music_volume: Annotated[float, Field(gt=0, le=4, description=(
@@ -750,8 +750,8 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "the music goes under them, and they are lowered only while a narrator line plays. Every other clip's sound goes under the music and the narrator. "
             "True if it is not known which: the clips then keep their own levels."
         ))] = False,
-        texts: Annotated[list[FilmText], Field(max_length=20, description="Words on screen, each from a time in a clip.")] = [],
-        spoken: Annotated[list[FilmSpoken], Field(max_length=20, description=(
+        texts: Annotated[list[FilmText], Field(max_length=40, description="Words on screen, each from a time in a clip.")] = [],
+        spoken: Annotated[list[FilmSpoken], Field(max_length=40, description=(
             "The captions of what people say in the clips, when the words are known, as in clips made from plan_film. For the user's own video, whose "
             "words are not known, use add_subtitles_to_video on the finished film instead."))] = [],
     ) -> dict[str, Any]:
@@ -774,9 +774,12 @@ def register_custom_tools(mcp: FastMCP) -> None:
             for line in spoken:
                 if line.at >= (lasts := lengths[line.clip - 1]):
                     raise ValueError(f"A spoken line starts {line.at} s into clip {line.clip}, which came out {lasts:.1f} s long. Start it earlier.")
-                voice = media_tools.voice_in_clip(clips[line.clip - 1], out.with_name("voice.wav"), line.at, line.seconds)
                 at = sum(lengths[:line.clip - 1]) + line.at
-                captions += [(at + start, at + end, words) for words, (start, end) in zip(line.captions, media_tools.caption_times(voice, line.captions))]
+                try:
+                    voice = media_tools.voice_in_clip(clips[line.clip - 1], out.with_name("voice.wav"), line.at, line.seconds)
+                    captions += [(at + start, at + end, words) for words, (start, end) in zip(line.captions, media_tools.caption_times(voice, line.captions))]
+                except (ValueError, RuntimeError):   # the clip came out with nobody saying it, or with no sound
+                    raise ValueError(f"No voice is heard in clip {line.clip} from {line.at:g} s on. Leave that line out of spoken, and tell the user it is not said there.") from None
             if sounds or clips_talk:   # one sound track for the film: each line at its time, the music and the clips' sound under them
                 total = media_tools.probe(film)["seconds"]
                 lines = [(file, sum(lengths[:line.clip - 1]) + line.at) for file, line in zip(sounds, narration)]
