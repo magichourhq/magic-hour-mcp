@@ -531,6 +531,18 @@ FREE_DURATION_GUIDANCE = {
     "(`end_seconds` minus `start_seconds`), " + _FREE_CAP_TAIL
     + " Do not default to the source video's full length.",
 }
+# From the web app model config. Naming a model without a resolution asks for 720p, which Free cannot use.
+_FREE_VIDEO_MODELS = (
+    "On Free, until a qualifying credit pack purchase or successful Auto Reload, only `ltx-2.5`, `minimax-h3` and "
+    "`wan-2.2` run, and only at 480p. When you name one, send resolution 480p too: leaving it out asks for 720p "
+    "and is refused. If the user did not choose a model, omit both."
+)
+FREE_MODEL_GUIDANCE = {
+    "/v1/text-to-video": _FREE_VIDEO_MODELS,
+    "/v1/image-to-video": _FREE_VIDEO_MODELS,
+    "/v1/character-replace": "On Free, until a qualifying credit pack purchase or successful Auto Reload, only "
+    "`wan-animate` and `minimax-h3` run, and only at 480p.",
+}
 
 HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
 GENERATION_ESTIMATE_PATHS = (
@@ -698,6 +710,12 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
             # Own paragraph, so the plan-wide limit is not read as part of a per-model list.
             base = end_seconds.get("description", "").rstrip()
             end_seconds["description"] = "\n\n".join(filter(None, [base, FREE_DURATION_GUIDANCE[path]]))
+
+    model = properties.get("model", {})
+    if method == "POST" and model and path in FREE_MODEL_GUIDANCE:
+        description = model.get("description", "")
+        if not description.startswith(FREE_MODEL_GUIDANCE[path]):
+            model["description"] = f"{FREE_MODEL_GUIDANCE[path]}\n\n{description}"
 
     audio = properties.get("audio")
     if method == "POST" and path in {"/v1/image-to-video", "/v1/text-to-video"} and isinstance(audio, dict):
