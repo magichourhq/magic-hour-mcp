@@ -85,6 +85,19 @@ ATTACHMENT_GUIDANCE = (
 VIDEO_SOURCE_TOOLS = frozenset({"swap_face_in_video", "create_lip_sync_video", "restyle_video"})
 
 
+# Version 0 of an MP4 or MOV movie header has 4-byte dates and length, version 1 has 8-byte ones.
+_MOVIE_HEADER = re.compile(rb"moov.{4}mvhd(?:\x00.{11}(.{4})(.{4})|\x01.{19}(.{4})(.{8}))", re.DOTALL)
+MOVIE_HEADER_BYTES = 44
+
+
+def movie_seconds(data: bytes) -> float | None:
+    """The length an MP4 or MOV states, if `data` holds its movie header. Rounded down, so it is safe as an end time."""
+    if not (header := _MOVIE_HEADER.search(data)):
+        return None
+    scale, length = (int.from_bytes(part, "big") for part in header.groups() if part is not None)
+    return length * 100 // scale / 100 if scale and length else None
+
+
 class ChatGPTFile(BaseModel):
     download_url: str = Field(min_length=1, description="Exact HTTPS download URL supplied for the native ChatGPT attachment, including its signed query.")
     file_id: str = Field(min_length=1, description="Native ChatGPT file identifier paired with download_url; not a local filesystem path.")

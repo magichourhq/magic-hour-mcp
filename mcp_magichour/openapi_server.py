@@ -44,8 +44,8 @@ from starlette.staticfiles import StaticFiles
 from . import media_tools
 from .app_events import app_events
 from .chatgpt_media import (
-    CHATGPT_CHECKOUT_TOOLS, ChatGPTFile, ProjectType, VIDEO_SOURCE_TOOLS, add_chatgpt_media_inputs, fill_video_source,
-    is_chatgpt_request, is_openai_request, prepare_chatgpt_media, with_curated_voices, without_inline_voice_enum,
+    CHATGPT_CHECKOUT_TOOLS, MOVIE_HEADER_BYTES, ChatGPTFile, ProjectType, VIDEO_SOURCE_TOOLS, add_chatgpt_media_inputs, fill_video_source,
+    is_chatgpt_request, is_openai_request, movie_seconds, prepare_chatgpt_media, with_curated_voices, without_inline_voice_enum,
 )
 from .helper_schemas import AUDIO_WAIT_OUTPUT_SCHEMA, PROJECT_WAIT_OUTPUT_SCHEMA
 from .openapi_auth import BearerPassthroughAuth, BearerPassthroughMiddleware, attached_files, current_authorization_header
@@ -281,11 +281,25 @@ class _ChatGPTMediaMiddleware(ToolMiddleware):
                         _upload_chatgpt_file(file, media_type), timeout=deadline - loop.time()
                     )
                     uploaded_paths[identity] = result["file_path"]
+                    _require_end_in_clip(context.message.name, arguments, media_type, result)
                 target[slot] = uploaded_paths[identity]
             attached_files.set({path: file_id for (_, file_id, _), path in uploaded_paths.items()})
         except asyncio.TimeoutError:
             raise ToolError("Attachment upload timed out. Attach the files again and keep the requested settings.") from None
         return await call_next(context.copy(message=context.message.model_copy(update={"arguments": arguments})))
+
+
+def _require_end_in_clip(tool_name: str, arguments: dict[str, Any], media_type: ProjectType, uploaded: dict[str, Any]) -> None:
+    """A face swap that ends after its clip does only fails once it is running, so refuse it here with the real length."""
+    seconds, end = uploaded.get("duration_seconds"), arguments.get("end_seconds")
+    if tool_name != "swap_face_in_video" or media_type != "video" or not seconds or not isinstance(end, (int, float)):
+        return
+    if end > seconds + 0.1:   # the same margin as the face swap itself
+        raise ToolError(
+            f"The attached video is {seconds:g} s long, so end_seconds cannot be {end:g}. No video was started and no credits "
+            f"were used. Call {tool_name} again with end_seconds {seconds:g} or less, and with assets.video_file_path "
+            f"'{uploaded['file_path']}' instead of attaching the video again. Keep the other settings, and tell the user the length used."
+        )
 
 
 def load_openapi_spec(path: str | os.PathLike[str] = DEFAULT_OPENAPI_PATH) -> dict[str, Any]:
@@ -423,7 +437,8 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "For multiple references, call separately and keep "
             "each returned file_path paired with the intended input. Pass the real attachment "
             "through the file parameter; a bare file ID, filename or chat-local path is not the "
-            "raw MCP file object. Does not generate media or spend generation credits."
+            "raw MCP file object. For an MP4 or MOV video it also returns duration_seconds: keep end_seconds within it. "
+            "Does not generate media or spend generation credits."
         ),
         meta={"openai/fileParams": ["file"]},
         app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
@@ -435,7 +450,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
     async def upload_chatgpt_media(
         file: Annotated[ChatGPTFile, Field(description="Native ChatGPT attachment object containing download_url and file_id.")],
         media_type: Annotated[ProjectType, Field(description="Actual input attachment kind: image, video or audio, not the desired output kind.")],
-    ) -> dict[str, str]:
+    ) -> dict[str, str | float]:
         return await _upload_chatgpt_file(file, media_type)
 
     @mcp.tool(
@@ -807,9 +822,9 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "film as a new video project on the connected account. The last step of a film made clip by clip. "
             "Each narration line starts at its own time; the music starts with the film, sits under the narrator and "
             "fades out at the end; the clips' own sound is lowered under both unless clips_talk says people speak in it, "
-            "and the film is set to one loudness. The clips are fitted to the first clip's shape and frame rate; a larger later clip "
-            "raises the size, to at most 720p. "
-            "Words on screen are drawn last, spelled as given; so are captions of the narrator's lines, in time with the voice. "
+            "and the film is set to one loudness. The clips are fitted to the first clip's shape and frame rate, "
+            "and the film is saved at 1080p, ready to post (720p if longer than a minute). "
+            "Words on screen are drawn last, spelled as given; so are captions of the narrator's lines and of what people say in the clips, in time with the voices. "
             "Returns the new project id for wait_for_video_project. Does not generate media or spend credits."
         ),
         meta={"openai/fileParams": ["music"]},
@@ -823,7 +838,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         ids: Annotated[list[Annotated[str, Field(min_length=1)]], Field(min_length=1, max_length=12, description=(
             "IDs of completed video projects on the connected account, in playing order."
         ))],
-        narration: Annotated[list[FilmLine], Field(max_length=20, description="The narrator's lines, each a completed audio project and when it starts.")] = [],
+        narration: Annotated[list[FilmLine], Field(max_length=40, description="The narrator's lines, each a completed audio project and when it starts.")] = [],
         music_id: Annotated[str | None, Field(description="ID of a completed audio project: the music under the whole film. Use this or music.")] = None,
         music: Annotated[ChatGPTFile, Field(description="The user's own music, a native ChatGPT audio attachment (up to 20 MiB). Use this or music_id.")] = None,
         music_volume: Annotated[float, Field(gt=0, le=4, description=(
@@ -835,21 +850,41 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "the music goes under them, and they are lowered only while a narrator line plays. Every other clip's sound goes under the music and the narrator. "
             "True if it is not known which: the clips then keep their own levels."
         ))] = False,
-        texts: Annotated[list[FilmText], Field(max_length=20, description="Words on screen, each from a time in a clip.")] = [],
+        texts: Annotated[list[FilmText], Field(max_length=40, description="Words on screen, each from a time in a clip.")] = [],
+        spoken: Annotated[list[FilmSpoken], Field(max_length=40, description=(
+            "The captions of what people say in the clips, when the words are known, as in clips made from plan_film. For the user's own video, whose "
+            "words are not known, use add_subtitles_to_video on the finished film instead."))] = [],
+        captions_high: Annotated[bool, Field(description=(
+            "Captions are drawn two thirds down the picture. Look at the clips first: true draws them above the middle instead, for a film "
+            "in which they would cover the name printed on a product, or a face."))] = False,
     ) -> dict[str, Any]:
         talking = clips_talk if isinstance(clips_talk, list) else []
-        if any(clip > len(ids) for clip in [*(line.clip for line in [*narration, *texts]), *talking]):
-            raise ToolError(f"A narration line, a text or clips_talk names a clip after the last one; there are {len(ids)}.")
+        if any(clip > len(ids) for clip in [*(line.clip for line in [*narration, *texts, *spoken]), *talking]):
+            raise ToolError(f"A narration line, a text, a spoken line or clips_talk names a clip after the last one; there are {len(ids)}.")
         if music_id and music:
             raise ToolError("Give either music_id, for a Magic Hour audio project, or music, for a ChatGPT attachment.")
         under = music_id or await _attachment(music, "audio")   # the attachment's bytes stand in for a project's file
 
         def edit(sources: list[Path], out: Path) -> Path:
             clips, sounds = sources[:len(ids)], sources[len(ids):]
-            film = media_tools.join(clips, out.with_name("joined.mp4"), up_to=1280, gains=media_tools.speech_gains(clips, talking, bool(under)) if talking else None)
+            lengths: list[float] = []
+            film = media_tools.join(clips, out.with_name("joined.mp4"), up_to=1280, lengths=lengths, gains=media_tools.speech_gains(clips, talking, bool(under)) if talking else None)
             # from the clips as they came out: a clip a little shorter or longer than planned does not move the later lines and words off their pictures
-            lengths = [media_tools.probe(clip)["seconds"] for clip in clips] if sounds or texts else []
             drawn: list[dict[str, Any]] = []
+            shape = media_tools.probe(film)   # upright films play under TikTok's and Instagram's buttons, on a phone
+            under_buttons = {"place": "caption", "size": "large"} if shape["height"] > shape["width"] else {"place": "bottom", "size": "normal"}
+            if captions_high:
+                under_buttons["place"] = "caption_high"
+            captions: list[tuple[float, float, str]] = []   # from, to, words
+            for line in spoken:
+                if line.at >= (lasts := lengths[line.clip - 1]):
+                    raise ValueError(f"A spoken line starts {line.at} s into clip {line.clip}, which came out {lasts:.1f} s long. Start it earlier.")
+                at = sum(lengths[:line.clip - 1]) + line.at
+                try:
+                    voice = media_tools.voice_in_clip(clips[line.clip - 1], out.with_name("voice.wav"), line.at, line.seconds)
+                    captions += [(at + start, at + end, words) for words, (start, end) in zip(line.captions, media_tools.caption_times(voice, line.captions))]
+                except (ValueError, RuntimeError):   # the clip came out with nobody saying it, or with no sound
+                    raise ValueError(f"No voice is heard in clip {line.clip} from {line.at:g} s on. Leave that line out of spoken, and tell the user it is not said there.") from None
             if sounds or clips_talk:   # one sound track for the film: each line at its time, the music and the clips' sound under them
                 total = media_tools.probe(film)["seconds"]
                 lines = [(file, sum(lengths[:line.clip - 1]) + line.at) for file, line in zip(sounds, narration)]
@@ -862,24 +897,27 @@ def register_custom_tools(mcp: FastMCP) -> None:
                         "with a higher speed (at most 1.3). Then call this again with the same clips. If the user fixed both the words and the "
                         "length, ask which to change.")
                 film = media_tools.film_sound(film, lines, sounds[-1] if under else None, out.with_name("sound.mp4"), music_volume, bool(clips_talk))
-                captions = sorted((at + start, at + end, words) for (file, at), line in zip(lines, narration) if line.captions
-                                  for words, (start, end) in zip(line.captions, media_tools.caption_times(file, line.captions)))
-                for n, (start, end, words) in enumerate(captions):   # one at a time, if a line runs into the next
-                    start, end = round(start, 2), round(min([end, total, *(later[0] for later in captions[n + 1:n + 2])]), 2)
-                    if start < end:
-                        drawn.append({"text": words.rstrip("，、。") or words, "place": "bottom", "size": "normal",   # as Chinese and Japanese captions are written
-                                      "start_seconds": start, "end_seconds": end})
-            if texts or drawn:
-                for t in texts:
-                    if t.at >= lengths[t.clip - 1]:
-                        raise ValueError(f"A text starts {t.at} s into clip {t.clip}, which came out {lengths[t.clip - 1]:.1f} s long. Start it earlier.")
-                    # no later than its clip's end, so a clip that came out short does not overlap the next one's words; rounded as
-                    # the overlay times are, so words that end as the next start do not overlap by a float error
-                    at = sum(lengths[:t.clip - 1]) + t.at
-                    drawn.append({"text": t.text, "place": t.place, "size": t.size, "start_seconds": round(at, 2),
-                                  "end_seconds": round(min(at + t.seconds, sum(lengths[:t.clip])), 2)})
-                film = media_tools.add_text(film, drawn, out.with_name("words.mp4"))
-            return film.replace(out)
+                captions += [(at + start, at + end, words) for (file, at), line in zip(lines, narration) if line.captions
+                             for words, (start, end) in zip(line.captions, media_tools.caption_times(file, line.captions))]
+            captions.sort()
+            letters = lambda words: "".join(filter(str.isalnum, words.lower()))
+            titles = [(sum(lengths[:t.clip - 1]) + t.at, t.seconds, letters(line)) for t in texts for line in t.text.split("\n")]
+            for n, (start, end, words) in enumerate(captions):   # one at a time, if a line runs into the next
+                start, end = round(start, 2), round(min([end, shape["seconds"], *(later[0] for later in captions[n + 1:n + 2])]), 2)
+                # no caption of a name or a price that is on screen at that moment
+                if start < end and not any(at - 0.1 <= start < at + lasts and letters(words) == title for at, lasts, title in titles):
+                    drawn.append({"text": words.rstrip("，、。") or words, **under_buttons,   # as Chinese and Japanese captions are written
+                                  "start_seconds": start, "end_seconds": end})
+            for t in texts:
+                if t.at >= lengths[t.clip - 1]:
+                    raise ValueError(f"A text starts {t.at} s into clip {t.clip}, which came out {lengths[t.clip - 1]:.1f} s long. Start it earlier.")
+                # no later than its clip's end, so a clip that came out short does not overlap the next one's words; rounded as
+                # the overlay times are, so words that end as the next start do not overlap by a float error
+                at = sum(lengths[:t.clip - 1]) + t.at
+                drawn.append({"text": t.text, "place": t.place, "size": t.size, "start_seconds": round(at, 2),
+                              "end_seconds": round(min(at + t.seconds, sum(lengths[:t.clip])), 2)})
+            # 1080p, whatever the clips: TikTok takes no ad under 540 px wide, and most clips are 480p. A long film at 1080p nears the hosted server's time limit
+            return media_tools.add_text(film, drawn, out, short_side=1080 if shape["seconds"] <= 65 else 720)
         sounds = [*(line.id for line in narration), *([under] if under else [])]
         return {**await _edit_video(ids, None, edit, [("audio", one) for one in sounds], name="Film"), "to_change": FILM_CHANGES}
 
@@ -1235,9 +1273,16 @@ async def _upload_chatgpt_file(
                         "audio": "Attach MP3, WAV, M4A, FLAC, Ogg or WebM audio matching media_type=audio.",
                     }[media_type])
 
+                seconds = movie_seconds(media) if media_type == "video" else None
+
                 async def body() -> AsyncIterator[bytes]:
+                    nonlocal seconds
                     yield bytes(media)
+                    before = bytes(media[-MOVIE_HEADER_BYTES:])
                     async for chunk in chunks:
+                        if media_type == "video" and seconds is None:   # the header is often at the end of the file
+                            seconds = movie_seconds(before + chunk)
+                            before = (before + chunk)[-MOVIE_HEADER_BYTES:]
                         yield chunk
 
                 if keep:
@@ -1246,7 +1291,8 @@ async def _upload_chatgpt_file(
                         kept.file.write(chunk)
                     kept.file.flush()
                     return kept
-                return {"file_path": await _upload_file(api, files, media_type, extension, body())}
+                file_path = await _upload_file(api, files, media_type, extension, body())
+                return {"file_path": file_path, **({"duration_seconds": seconds} if seconds else {})}
 
     try:
         return await asyncio.wait_for(transfer(), timeout=60.0)
@@ -1354,8 +1400,15 @@ class FilmLine(BaseModel, extra="forbid"):
     captions: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default=[], max_length=40, description=(
         "Only when the user wants captions or subtitles: all the words of this line, as said and in order, cut where a speaker would "
         "take a breath into phrases of 2 to 5 words (up to 28 letters, or 12 Chinese or Japanese characters). Each is at the bottom of the picture while it "
-        "is said. For subtitles in another language, the line's translation, cut the same way. If people also talk in the clips, give no "
-        "line captions, and run add_subtitles_to_video once on the whole finished film."))
+        "is said. For subtitles in another language, the line's translation, cut the same way."))
+
+
+class FilmSpoken(BaseModel, extra="forbid"):
+    clip: int = Field(1, ge=1, description="The clip in which it is said, counted from 1.")
+    at: float = Field(0, ge=0, description="Seconds after that clip starts when the line may start.")
+    seconds: float = Field(gt=0, description="How long until the next line or the end of the clip.")
+    captions: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(min_length=1, max_length=40, description=(
+        "All the words of the line, as said and in order, cut as a narration line's captions are."))
 
 
 VideoProjectId = Annotated[str | None, Field(description="ID of a completed video project on the connected account; import_video gives one for an uploaded file. Use this or video.")]
