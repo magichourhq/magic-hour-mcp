@@ -26,6 +26,8 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; background: transparent; color: var(--text); }
+/** The host grows the frame a moment after the card grows. A scrollbar in between would narrow the card, so it stays hidden. */
+html { scrollbar-width: none; }
 body { padding: 1px; }
 button, a { font: inherit; }
 .card {

@@ -271,6 +271,7 @@ export default function App() {
   const activeRead = useRef<ResultState["pendingRead"]>(null);
   const [trackingRevision, setTrackingRevision] = useState(0);
   const handledRevision = useRef(0);
+  const failedChecks = useRef(0);
   const [canFullscreen, setCanFullscreen] = useState(false);
   const [openingDraft, setOpeningDraft] = useState(false);
   const [draftFeedback, setDraftFeedback] = useState<string | null>(null);
@@ -436,6 +437,7 @@ export default function App() {
         || (refreshing && !(candidate.status === "complete" && refreshedPaths.length > 0 && !refreshedPaths.includes(null)
           && new Set(originalPaths).size === originalPaths.length
           && originalPaths.every((path) => refreshedPaths.filter((candidate) => candidate === path).length === 1)))) throw new Error("Result identity mismatch");
+      failedChecks.current = 0;
       setResult((current) => {
         const latest = record(current.toolOutput);
         if (current.pendingRead !== request || current.contextRevision !== request.contextRevision || latest.id !== id || latest.project_type !== projectType) return current;
@@ -454,7 +456,11 @@ export default function App() {
         if (!refreshedUrl || !await download(refreshedUrl)) throw new Error("Download unavailable");
       }
     } catch {
-      if (activeRead.current === request) setResult((current) => current.pendingRead === request
+      if (activeRead.current !== request) return true;
+      // One failed check says nothing about the result, so the card asks for help only after three in a row.
+      if (action === "status" && waitingForResult && ++failedChecks.current < 3) return true;
+      failedChecks.current = 0;
+      setResult((current) => current.pendingRead === request
         ? { ...current, feedback: { message: failureMessage, action } } : current);
     } finally {
       if (activeRead.current === request) {

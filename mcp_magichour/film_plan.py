@@ -103,8 +103,8 @@ class FilmBeat(BaseModel, extra="forbid"):
     captions: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default=[], max_length=40, description=(
         "For a video for social media in which anyone speaks, unless the user wants none (many watch with the sound off), and whenever the user wants captions or subtitles: says, word for word, cut where a speaker would take a breath into phrases of "
         "2 to 5 words (up to 28 letters, or 12 Chinese or Japanese characters). Assembly shows each while it is said. For subtitles "
-        "in another language, the translation of says, cut the same way. Every beat with says gets them. If people "
-        "also talk in the clips, give no beat captions, the narrator's neither, and run add_subtitles_to_video once on the whole finished film."))
+        "in another language, the translation of says, cut the same way. Every beat with says gets them, "
+        "a character's lines too."))
     words: str | None = Field(None, max_length=200, description=(
         "Words on screen for this beat (a title, a price, a call to action), drawn over the film at assembly, spelled as given. In a video for "
         "social media beat 1 has the hook, 3 to 7 words that make sense with the sound off, not the brand's name. A new line for each part (the name, the date, the place), no dots or bars between them; no sentence that is said at that moment; "
@@ -337,10 +337,15 @@ def plan(story: FilmStory) -> dict[str, Any]:
     spoken = [(n + 1, starts[n], beat.says) for n, beat in enumerate(story.beats) if beat.says]   # each line starts with its beat
     lines = [line for line in spoken if not story.beats[line[0] - 1].said_by]   # the narrator's; a character's are in their clip
     ends = {i: starts[group[-1]] + story.beats[group[-1]].seconds for group in groups for i in group}   # beat -> the second its clip ends
+    where = {i: (c + 1, starts[i] - starts[group[0]]) for c, group in enumerate(groups) for i in group}   # beat -> its clip, seconds into it
+    spoken_captions: list[dict[str, Any]] = []
     for (n, at, says), (_, until, _) in zip(spoken, [*spoken[1:], (0, total, "")]):
         if story.beats[n - 1].said_by:   # a character cannot talk on into the next clip, as the narrator can
             until = min(until, ends[n - 1])
         words = spoken_words(says)
+        if (beat := story.beats[n - 1]).said_by and beat.captions:   # no longer than the line can take: after it, ice in a glass is heard as a voice
+            longest = max(beat.seconds, round(words / VOICE_WORDS_PER_SECOND * 1.25, 1))
+            spoken_captions.append({"clip": where[n - 1][0], "at": where[n - 1][1], "seconds": min(until - at, longest), "captions": beat.captions})
         if words > (until - at) * VOICE_WORDS_PER_SECOND:   # in testing, 12 words in a 4 s beat ran past the film's end
             problems.append(f"Beat {n}'s line is about {words:.0f} words: {words / VOICE_WORDS_PER_SECOND:.1f} s at "
                             f"{VOICE_WORDS_PER_SECOND} words a second, and {until - at} s before the next line or the end. Cut words or make the beats longer.")
@@ -349,16 +354,16 @@ def plan(story: FilmStory) -> dict[str, Any]:
         if quiet > 1.5 and not any(beat.said_by for beat in story.beats[n - 1:m - 1]):
             warnings.append(f"The narrator is silent for about {quiet:.0f} s between the lines of beats {n} and {m}. Unless the picture needs the pause, shorten the beats or say more.")
     frame = {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080)}[story.aspect_ratio]
+    size = "large" if story.aspect_ratio == "9:16" else "normal"   # read on a phone
     for n, beat in enumerate(story.beats):   # what assemble_film would refuse, after every clip is made
         for kind, drawn in (("words", [beat.words] if beat.words else []), ("captions", beat.captions)):
             try:
                 for text in drawn:
-                    check_text(text, frame, TEXT_SIZES["normal"])
+                    check_text(text, frame, TEXT_SIZES["normal"])   # a large one that does not fit is drawn at this size
             except ValueError as error:
                 problems.append(f"Beat {n + 1}'s {kind}: {error}")
-        if beat.captions and (not beat.says or beat.said_by):
-            problems.append(f"Beat {n + 1} has captions and no narrator's line in says. Text of its own goes in words; for what people say in the clips, use add_subtitles_to_video on the finished film.")
-    where = {i: (c + 1, starts[i] - starts[group[0]]) for c, group in enumerate(groups) for i in group}   # beat -> its clip, seconds into it
+        if beat.captions and not beat.says:
+            problems.append(f"Beat {n + 1} has captions and no line in says. Text of its own goes in words.")
     if problems:
         return {"ok": False, "problems": problems}
     for n, at, says in lines:
@@ -367,10 +372,12 @@ def plan(story: FilmStory) -> dict[str, Any]:
     last: dict[str, Any] = {"ids": [f"<id of clip {clip['clip']}>" for clip in clips]}
     if talkers:
         last["clips_talk"] = [n + 1 for n, group in enumerate(groups) if any(story.beats[i].said_by for i in group)]
+    if spoken_captions:
+        last["spoken"] = spoken_captions
     if lines:
         last["narration"] = [{"id": f"<id for the line of beat {n}>", "clip": where[n - 1][0], "at": where[n - 1][1],
                               **({"captions": story.beats[n - 1].captions} if story.beats[n - 1].captions else {})} for n, _, _ in lines]
-    if texts := [{"text": b.words, "clip": where[i][0], "at": where[i][1], "seconds": b.seconds, **({"place": "top"} if any(beat.captions for beat in story.beats) else {})}   # captions are at the bottom
+    if texts := [{"text": b.words, "clip": where[i][0], "at": where[i][1], "seconds": b.seconds, "size": size, **({"place": "top"} if story.aspect_ratio == "9:16" or any(beat.captions for beat in story.beats) else {})}   # captions and an app's buttons are at the bottom
                  for i, b in enumerate(story.beats) if b.words]:
         last["texts"] = texts
     if story.own_music:
