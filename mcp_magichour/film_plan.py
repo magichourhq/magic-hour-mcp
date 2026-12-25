@@ -96,8 +96,8 @@ class FilmBeat(BaseModel, extra="forbid"):
     captions: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default=[], max_length=40, description=(
         "Only when the user wants captions or subtitles: says, word for word, cut where a speaker would take a breath into phrases of "
         "2 to 5 words (up to 28 letters, or 12 Chinese or Japanese characters). Assembly shows each while it is said. For subtitles "
-        "in another language, the translation of says, cut the same way. Every beat with says gets them. If people "
-        "also talk in the clips, give no beat captions, the narrator's neither, and run add_subtitles_to_video once on the whole finished film."))
+        "in another language, the translation of says, cut the same way. Every beat with says gets them, "
+        "a character's lines too."))
     words: str | None = Field(None, max_length=200, description=(
         "Words on screen for this beat (a title, a price, a call to action), drawn over the film at assembly, spelled as given; "
         "a video model misspells them. Arabic, Persian or Urdu as typed, not reversed."))
@@ -366,9 +366,13 @@ def plan(story: FilmStory) -> dict[str, Any]:
     spoken = [(n + 1, starts[n], beat.says) for n, beat in enumerate(story.beats) if beat.says]   # each line starts with its beat
     lines = [line for line in spoken if not story.beats[line[0] - 1].said_by]   # the narrator's; a character's are in their clip
     ends = {i: starts[group[-1]] + story.beats[group[-1]].seconds for group in groups for i in group}   # beat -> the second its clip ends
+    where = {i: (c + 1, starts[i] - starts[group[0]]) for c, group in enumerate(groups) for i in group}   # beat -> its clip, seconds into it
+    spoken_captions: list[dict[str, Any]] = []
     for (n, at, says), (_, until, _) in zip(spoken, [*spoken[1:], (0, total, "")]):
         if story.beats[n - 1].said_by:   # a character cannot talk on into the next clip, as the narrator can
             until = min(until, ends[n - 1])
+            if captions := story.beats[n - 1].captions:
+                spoken_captions.append({"clip": where[n - 1][0], "at": where[n - 1][1], "seconds": until - at, "captions": captions})
         words = spoken_words(says)
         if words > (until - at) * VOICE_WORDS_PER_SECOND:   # in testing, 12 words in a 4 s beat ran past the film's end
             problems.append(f"Beat {n}'s line is about {words:.0f} words: {words / VOICE_WORDS_PER_SECOND:.1f} s at "
@@ -382,9 +386,8 @@ def plan(story: FilmStory) -> dict[str, Any]:
                     check_text(text, frame, TEXT_SIZES[size])
             except ValueError as error:
                 problems.append(f"Beat {n + 1}'s {kind}: {error}")
-        if beat.captions and (not beat.says or beat.said_by):
-            problems.append(f"Beat {n + 1} has captions and no narrator's line in says. Text of its own goes in words; for what people say in the clips, use add_subtitles_to_video on the finished film.")
-    where = {i: (c + 1, starts[i] - starts[group[0]]) for c, group in enumerate(groups) for i in group}   # beat -> its clip, seconds into it
+        if beat.captions and not beat.says:
+            problems.append(f"Beat {n + 1} has captions and no line in says. Text of its own goes in words.")
     if problems:
         return {"ok": False, "problems": problems}
     for n, at, says in lines:
@@ -393,6 +396,8 @@ def plan(story: FilmStory) -> dict[str, Any]:
     last: dict[str, Any] = {"ids": [f"<id of clip {clip['clip']}>" for clip in clips]}
     if talkers:
         last["clips_talk"] = [n + 1 for n, group in enumerate(groups) if any(story.beats[i].said_by for i in group)]
+    if spoken_captions:
+        last["spoken"] = spoken_captions
     if lines:
         last["narration"] = [{"id": f"<id for the line of beat {n}>", "clip": where[n - 1][0], "at": where[n - 1][1],
                               **({"captions": story.beats[n - 1].captions} if story.beats[n - 1].captions else {})} for n, _, _ in lines]

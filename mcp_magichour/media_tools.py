@@ -618,6 +618,12 @@ def add_text(video: Path, texts: list[dict], out: Path, short_side: int = 0) -> 
     return out
 
 
+def voice_in_clip(clip: Path, out: Path, start: float, seconds: float) -> Path:
+    """The sound of a part of a clip with its noise taken down, so caption_times hears the voice and not a lid or pouring water."""
+    _ffmpeg(["-ss", str(start), "-t", str(seconds), "-i", str(clip), "-vn", "-af", "afftdn=nr=30:nf=-30,highpass=f=250,lowpass=f=3000", str(out)])
+    return out
+
+
 def caption_times(file: Path, phrases: list[str]) -> list[tuple[float, float]]:
     """When each of `phrases`, the words said in `file`, in order, is on screen: from when it is said to when the next one is.
     A voice comes with no word times. The letters of a phrase say how long it takes. Of all ways to lay the phrases over the
@@ -627,7 +633,7 @@ def caption_times(file: Path, phrases: list[str]) -> list[tuple[float, float]]:
     starts, ends = ([max(0.0, float(at)) for at in re.findall(rf"silence_{edge}: (-?[\d.]+)", report)] for edge in ("start", "end"))
     spoken = [(a, b) for a, b in zip([0.0, *ends], [*starts, probe(file)["seconds"]]) if b - a > 0.05]
     if not spoken:
-        raise ValueError("A narration line has captions and no voice in it.")
+        raise ValueError("A line has captions and no voice in it.")
 
     def said(words: str) -> int:   # about as long as so many Latin letters
         return sum(4 if c.isdigit() or re.match(f"[{HAN}]", c) else 2 if re.match(f"[{KANA}{HANGUL}]", c) else 1 for c in words if c.isalnum())
