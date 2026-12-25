@@ -8,7 +8,7 @@ from typing import Any
 from fastmcp.tools.base import Tool
 from mcp.types import ToolAnnotations
 
-from .chatgpt_media import attachment_fields
+from .chatgpt_media import VOICES, attachment_fields
 
 
 PROJECT_TAG_TO_ASSET = {
@@ -357,6 +357,12 @@ API_TOOL_METADATA = {
         "Colorize photo",
         "Colorizes a black-and-white or faded photo. Costs 10 credits; returns a project id for "
         "wait_for_image_project.",
+    ),
+    ("GET", "/v1/voices"): (
+        "voices_list",
+        "List voices",
+        "Lists the voices for speech, 20 at a time: pass limit (up to 100), and next_cursor as cursor for more. A voice's id goes in style.voice_name "
+        "of ai_voice_generator_create_audio, and in voice of plan_film. " + VOICES,
     ),
     ("GET", "/v1/audio-projects/{id}"): (
         "get_audio_project",

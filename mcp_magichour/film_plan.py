@@ -11,6 +11,7 @@ from fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field, model_validator
 
+from .chatgpt_media import VOICES
 from .media_tools import HAN, HANGUL, KANA, TEXT_SIZES, check_text
 from .openapi_auth import current_authorization_header
 from .openapi_policies import VIDEO_QUOTE_TOOLS
@@ -144,10 +145,14 @@ class FilmStory(BaseModel, extra="forbid"):
         "A 15 s video for social media is 5 to 7 beats."))
     free: bool = Field(False, description=(
         f"True when get_account_info's tier is Free: its videos are at most {FREE_CLIP_SECONDS} s, so the film is made in shorter clips."))
-    voice: str | None = Field(None, description="The narrator: the id of a voice from voices_list, not its name. Omit to choose one when the plan comes back.")
+    voice: str | None = Field(None, description=(
+        "The narrator: the id of a voice, not its name. Omit to choose one when the plan comes back. " + VOICES))
     music: str | None = Field(None, max_length=300, description=(
-        "The music under the film: genre, mood, instruments. A reel, an ad or a social post gets music unless the user says "
-        "otherwise; omit for none."))
+        "The music under the film: genre, tempo, two or three instruments; under a narrator also \"sparse, no lead melody, the beat in from the first second\", or it fights the voice or starts too late. A reel, an ad or a social post gets music unless the user says "
+        "otherwise; omit for none. Choose what people who post about this subject put under it: a light, upbeat funk bass line for a trade, a trap or "
+        "drum-and-bass beat for sport, a house groove or synth-pop for fashion, beauty or an app, a soul or bossa nova groove for food or travel, a slow "
+        "lo-fi beat for something cosy, one sparse piano or synth for a story or an explainer; or what fits better. Unless the user asks, not the "
+        "music of stock ads, which gives an ad away: upbeat acoustic guitar, ukulele, claps, finger snaps, whistling, corporate pop."))
     own_music: bool = Field(False, description="True when the user attached their own music in ChatGPT: it goes under the film, and music is not made.")
     name_on_product: bool = Field(False, description=(
         "True when a product with a name or logo printed on it is shown: captions then go above the middle, not over it, and in a beat "
@@ -393,7 +398,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
         return {"ok": False, "problems": problems}
     for n, at, says in lines:
         sound.append({"for": f"the line of beat {n}", "tool": "ai_voice_generator_create_audio", "arguments": {
-            "style": {"prompt": says, "voice_name": story.voice or "<the id of one voice from voices_list, the same for every line>"}}})
+            "style": {"prompt": says, "voice_name": story.voice or f"<the id of one voice, the same for every line. {VOICES}>"}}})
     last: dict[str, Any] = {"ids": [f"<id of clip {clip['clip']}>" for clip in clips]}
     if talkers:
         last["clips_talk"] = [n + 1 for n, group in enumerate(groups) if any(story.beats[i].said_by for i in group)]

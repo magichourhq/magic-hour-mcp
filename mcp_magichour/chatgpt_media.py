@@ -119,6 +119,15 @@ def is_openai_request(context: MiddlewareContext[Any] | CallToolRequestParams) -
     return is_chatgpt_request(context) or bool(re.fullmatch(r"openai-mcp/\S+", get_http_headers().get("user-agent", "")))
 
 
+# voices_list gives names only, 20 at a time, so a small shop's film was read by the voice of a commercial. Of the first 96 voices, a
+# listener who knew nothing about them heard these twice as a person talking and the ones in the last sentence twice as an announcer.
+VOICES = (
+    "Voices that sound like a person talking: American women cv-0076, cv-0028, cv-0042, cv-0084 (20s), cv-0063 (30); American men cv-0077, cv-0006, "
+    "cv-0008 (30); Northern English man cv-0096; Australian women cv-0067, cv-0082, Australian men cv-0012, cv-0039; Nigerian man cv-0020, "
+    "Nigerian woman cv-0059; Indian woman cv-0011; for Spanish, women cv-0058 (Spain), cv-0078, cv-0046 (Latin America), man cv-0092 (Spain). "
+    "Announcers, only for a trailer or a commercial that must sound like one: cv-0002, cv-0014, cv-0031, cv-0038, cv-0090, cv-0098.")
+
+
 def takes_no_attachments() -> bool:
     # Every other client keeps the fields. Codex lists tools under its own name and does send files.
     return get_http_headers().get("user-agent", "").startswith(("Claude-User", "claude-code/", "Cursor/"))
@@ -151,7 +160,7 @@ def without_inline_voice_enum(tool: Tool) -> Tool:
     # Hosts mostly took the first voice listed for every speaker.
     voice["description"] = (
         "Voice ID for speech synthesis. Call voices_list to discover available voice IDs and previews. Pick the voice that best "
-        "matches the person or character who speaks. Do not take the first voice listed as a default.")
+        "matches the person or character who speaks. Do not take the first voice listed as a default. " + VOICES)
     compact = tool.model_copy(update={"parameters": parameters})
     try:
         ref = weakref.ref(tool, lambda r, key=tool_id: _evict_compact_voice_tool(r, key))
@@ -181,7 +190,7 @@ def with_curated_voices(tool: Tool, context: MiddlewareContext[Any] | CallToolRe
     voice["enum"] = [name for name in voice["enum"] if name.startswith("cv-")]
     voice["description"] = (
         "Choose a curated voice ID from the listed cv- presets: the one that best matches who speaks "
-        "(voices_list gives each voice's name and a preview). Do not take the first voice listed as a default.")
+        "(voices_list gives each voice's name and a preview). Do not take the first voice listed as a default. " + VOICES)
     if voice["enum"]:
         voice["example"] = voice["enum"][0]
         if "example" in style:
