@@ -195,6 +195,71 @@ def attachment_fields(tool_name: str) -> list[str]:
     return names
 
 
+_SAVED_PATH = re.compile(r"(api-assets|user-assets|saved-items)/|https://[a-z]+\.magichour\.ai/")
+
+
+def is_saved_path(value: object) -> bool:
+    return isinstance(value, str) and _SAVED_PATH.match(value) is not None
+
+
+def _is_readable(value: object) -> bool:
+    paths = value if isinstance(value, list) else [value]
+    return any(is_saved_path(path) or isinstance(path, str) and path.startswith(("https://", "http://")) for path in paths)
+
+
+def use_saved_paths(tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """Moves Magic Hour paths sent in attachment fields to the path fields for the same input."""
+    args = deepcopy(arguments)
+    assets = args.get("assets", {})
+    if not isinstance(assets, dict):
+        return arguments
+    for tools in ASSET_FIELDS.values():
+        for name, field in tools.get(tool_name, {}).items():
+            value = args.get(name)
+            if value is None or _is_readable(assets.get(field)):
+                continue
+            if value and all(is_saved_path(item) for item in (value if isinstance(value, list) else [value])):
+                assets[field] = args.pop(name)
+                args["assets"] = assets
+            else:
+                assets.pop(field, None)   # a chat path or file name for the attached file
+
+    if reference := REFERENCE_GROUPS.get(tool_name):
+        group_path, file_field, reference_fields = reference
+        entries = (args if len(group_path) == 1 else assets).get(group_path[-1])
+        if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
+            return args
+        for media_type, (name, _) in reference_fields.items():
+            files, index = args.get(name), f"{media_type}_index"
+            if not isinstance(files, list) or not any(is_saved_path(file) for file in files):
+                continue
+            if {entry[index] for entry in entries if type(entry.get(index)) is int} != set(range(1, len(files) + 1)):
+                continue
+            attached = [i for i, file in enumerate(files, 1) if not is_saved_path(file)]
+            for entry in entries:
+                position = entry.get(index)
+                if position in attached:
+                    entry[index] = attached.index(position) + 1
+                elif position is not None and file_field not in entry:
+                    entry[file_field] = files[entry.pop(index) - 1]
+            args[name] = [files[i - 1] for i in attached]
+            if not attached:
+                del args[name]
+    return args
+
+
+def upload_first(tool_name: str, name: str) -> str | None:
+    """The upload call that takes this attachment, for a tool that accepts the path it returns."""
+    media_types = [media_type for media_type, tools in ASSET_FIELDS.items() if name in tools.get(tool_name, {})]
+    if reference := REFERENCE_GROUPS.get(tool_name):
+        media_types += [media_type for media_type, (field, _) in reference[2].items() if field == name]
+    if not media_types:
+        return None
+    if media_types[0] == "image":
+        return "upload_chatgpt_image(image=<the attachment>)"
+    return f"upload_chatgpt_media(file=<the attachment>, media_type='{media_types[0]}')"
+
+
 def _file_schema(description: str, max_items: int | None = None) -> dict[str, Any]:
     file = {**ChatGPTFile.model_json_schema(), "additionalProperties": False}
     if max_items is None:
@@ -250,6 +315,11 @@ def add_chatgpt_media_inputs(tool: Tool) -> None:
             asset_alternatives.setdefault(field, []).append(name)
 
     for field, names in asset_alternatives.items():
+        asset = asset_properties[field]
+        asset["description"] = (
+            f"For a file attached in ChatGPT, use {' or '.join(f'`{name}`' for name in names)} instead: chat paths such "
+            f"as /mnt/data/... are refused. {asset.get('description', '')}"
+        )
         if field in assets.get("required", []):
             assets["required"].remove(field)
             stored = {"required": ["assets"], "properties": {"assets": {"required": [field]}}}

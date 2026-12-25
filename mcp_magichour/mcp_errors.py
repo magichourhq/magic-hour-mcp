@@ -15,7 +15,8 @@ from jsonschema.validators import validator_for
 from mcp.shared.exceptions import McpError
 
 from .chatgpt_media import (
-    ASSET_FIELDS, attachment_fields, is_chatgpt_request, is_openai_request, with_curated_voices,
+    ASSET_FIELDS, attachment_fields, is_chatgpt_request, is_openai_request, is_saved_path, upload_first,
+    use_saved_paths, with_curated_voices,
 )
 from .openapi_policies import (
     IMAGE_DEFAULT_MODELS,
@@ -351,8 +352,8 @@ def install_structured_tool_errors(
             arguments = request.params.arguments
             if strip_posthog_args:
                 arguments = _strip_posthog_complex_schema_arguments(arguments, validator.schema)
-            request.params.arguments = _parse_stringified_attachments(
-                request.params.name, arguments
+            request.params.arguments = use_saved_paths(
+                request.params.name, _parse_stringified_attachments(request.params.name, arguments)
             )
         # Match jsonschema.validate() error selection (best_match descends into anyOf/oneOf)
         # without re-running check_schema() or rebuilding the validator on every call.
@@ -407,6 +408,18 @@ def install_structured_tool_errors(
                     "Choose the file again using the ChatGPT attachment picker, "
                     "or use an existing Magic Hour file path. Keep the requested settings."
                 )
+                upload = (
+                    upload_first(request.params.name, str(error.absolute_path[0]))
+                    if error.validator == "type" and isinstance(error.instance, str)
+                    and not is_saved_path(error.instance) and is_openai_request(request.params)
+                    else None
+                )
+                if upload:
+                    next_action = (
+                        "Only the file's name arrived here, not the file. Do not ask the user yet. "
+                        f"Call {upload}, then call {request.params.name} again with the returned file_path in this same field. "
+                        "Keep the requested settings. Ask the user to attach the file again only if that upload fails."
+                    )
                 data["next_action"] = next_action
                 detail = f"{detail} {next_action}"
             raise _invalid_params(
