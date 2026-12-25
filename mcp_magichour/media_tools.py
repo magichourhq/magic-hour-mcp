@@ -514,6 +514,15 @@ def check_text(text: str, size: tuple[int, int], share: float) -> None:
         text_lines(text, size, share)
 
 
+def text_share(text: str, size: tuple[int, int], name: str) -> float:
+    """The letter height for `name` of TEXT_SIZES; normal for a large text that does not fit, such as a site's address, which cannot be split."""
+    try:
+        check_text(text, size, TEXT_SIZES[name])
+    except ValueError:
+        name = "normal" if name == "large" else name
+    return TEXT_SIZES[name]
+
+
 def text_lines(text: str, size: tuple[int, int], share: float, others: str = "") -> tuple[object, int, list[str]]:
     """The font, its size and the lines `text` wraps to in a picture of `size`. ValueError if the font has no letter for
     a character, or the text does not fit."""
@@ -596,7 +605,7 @@ def add_text(video: Path, texts: list[dict], out: Path, short_side: int = 0) -> 
         if any(start < b and a < end for a, b, _ in track):
             raise ValueError(f"Two texts are at the {t['place']} at the same time. Give them different places or times.")
         track.append((start, end, _text_png(t["text"], (info["width"], info["height"]), out.with_name(f"text{i}.png"), TEXT_PLACES[t["place"]],
-                                            TEXT_SIZES[t["size"]], others)))
+                                            text_share(t["text"], (info["width"], info["height"]), t["size"]), others)))
     # one input for each place, its texts one after the other with a clear picture between: an input for each text took 2 GB for 20 at 1080p
     Image.new("RGBA", (info["width"], info["height"]), (0, 0, 0, 0)).save(clear := out.with_name("clear.png"))
     # not started again at a cut where the clips' colour tags differ: ffmpeg 9 then drops the pictures it has already read.
