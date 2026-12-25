@@ -135,6 +135,10 @@ def actions(beat: FilmBeat) -> int:
     return 1 + beat.text.count(";")   # not "then": a beat says how its one action ends with it
 
 
+SMALL = " one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ")
+TENS = "  twenty thirty forty fifty sixty seventy eighty ninety".split(" ")
+
+
 def spoken_words(line: str) -> float:
     """How many words of VOICE_WORDS_PER_SECOND the line takes to say."""
     words = sum(map(str.isdigit, line))   # a digit is said as a word or more
@@ -407,7 +411,9 @@ def plan(story: FilmStory) -> dict[str, Any]:
                               **({"captions": story.beats[n - 1].captions} if story.beats[n - 1].captions else {})} for n, _, _ in lines]
     high = story.name_on_product and any(beat.captions for beat in story.beats)
     if high:
-        heard = " ".join(says for _, _, says in spoken).lower()
+        heard = " ".join([says for _, _, says in spoken] + [phrase for beat in story.beats for phrase in beat.captions]).lower().replace("-", " ")
+        for n in range(99, 0, -1):   # twelve hours is 12 hours
+            heard = re.sub(rf"\b{TENS[n // 10] + ' ' * (n > 20 and n % 10 > 0) + SMALL[n % 10] if n > 19 else SMALL[n]}\b", str(n), heard)
         for beat in story.beats:
             if beat.words and beat.captions:
                 beat.words = "\n".join(line for line in beat.words.split("\n") if len(line.split()) < 3
