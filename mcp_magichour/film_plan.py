@@ -53,7 +53,8 @@ class FilmSubject(BaseModel, extra="forbid"):
         "A photo of it when its exact look matters (the user's face, their product, a logo): a file_path from "
         "upload_chatgpt_image or get_upload_urls, or the picture's URL. Every clip made from text that shows it takes the "
         "photo as a reference. In the interns' tests a product known only by its name came out wrong; its photo kept it "
-        "right in every shot. Never use generate_image for a real person or product: it invents the look. A made-up one needs "
+        "right in every shot. A name or logo printed on it came out misspelled when the thing moved, never when it stood still: so in the beats it stands still, large, "
+        "its printed side to the camera, while people, water or the camera move; where it is poured, opened or carried, its plain side is to the camera. Never use generate_image for a real person or product: it invents the look. A made-up one needs "
         "none: later clips take a frame of an earlier clip that shows it."))
     sounds_like: str | None = Field(None, max_length=120, description=(
         "For one who talks (said_by): their voice, repeated in every clip so it stays close: age, tone, pace, accent (a man of 50, "
@@ -90,7 +91,7 @@ class FilmBeat(BaseModel, extra="forbid"):
         "The line spoken in this beat, if any: by the narrator, or by the character in said_by. Only the words that are heard: how a "
         "character says them (whispering, laughing) goes in text. It starts when this beat starts and "
         f"must end before the next line, and may run on over the beats after it: about {VOICE_WORDS_PER_SECOND} words a second (10 words in 4 s), or 5 characters of Chinese, Japanese or Korean. "
-        "The first line starts in beat 1 and is the hook: what is odd, at stake or wrong, in under 10 words. Write as people talk: short, "
+        "The last line ends in the film's last second: no silent seconds after it. The first line starts in beat 1 and is the hook: what is odd, at stake or wrong, in under 10 words. Write as people talk: short, "
         "one real detail (a number, a place, a thing that went wrong) instead of praise. No \"meet\", \"imagine\", \"say goodbye to\", \"isn't just\", no question the viewer would answer no to."))
     said_by: str | None = Field(None, description=(
         "The name of the subject who says this beat's line in the scene, lips moving: characters who talk to each other, or a presenter talking to camera. Omit for the "
