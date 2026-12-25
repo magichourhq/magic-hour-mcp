@@ -153,13 +153,6 @@ API_TOOL_METADATA = {
         "aspect ratio. Starts a background job that costs credits; returns a project id for "
         "wait_for_video_project.",
     ),
-    ("POST", "/v1/animation"): (
-        "create_animation",
-        "Create animation",
-        "Creates a stylized animated video with art and camera settings, using a custom prompt or "
-        "an audio-derived prompt mode. Can use an initial image and audio. Credits depend on frame "
-        "rate and duration; returns a project id for wait_for_video_project.",
-    ),
     ("POST", "/v1/audio-to-video"): (
         "create_video_from_audio",
         "Create video from audio",
@@ -672,9 +665,10 @@ def current_tool_replacements(spec: dict[str, Any]) -> dict[str, str]:
                 for name in (operation_id, normalize_mcp_tool_name(operation_id)):
                     if name != metadata[0]:
                         replacements[name] = metadata[0]
-    # These published names predate the current OpenAPI name normalization
-    # and the workflow guide is a custom tool, so neither is found above.
+    # These published names predate the current OpenAPI name normalization, the
+    # workflow guide is a custom tool and Animation has no tool, so none is found above.
     replacements.update({
+        "create_animation": API_TOOL_METADATA[("POST", "/v1/text-to-video")][0],
         "account_retrieve": API_TOOL_METADATA[("GET", "/v1/account")][0],
         "workflow_guide_retrieve": "get_workflow_guide",
     })
