@@ -130,7 +130,7 @@ def contact_sheet(video: Path, out: Path, start: float = 0.0, end: float | None 
     step = (end - start) / (across * down)
     with tempfile.TemporaryDirectory() as folder:   # the middle frame of each step
         _ffmpeg(["-ss", f"{start + step / 2:.3f}", "-t", f"{end - start - step / 2:.3f}", "-i", str(video), "-an", "-vf",
-                 f"fps={1 / step:.6f}:round=up,{SHOWN},scale={wide}:-2,setsar=1", "-frames:v", str(across * down), f"{folder}/%03d.png"])
+                 f"setpts=PTS-STARTPTS,fps={1 / step:.6f}:round=up,{SHOWN},scale={wide}:-2,setsar=1", "-frames:v", str(across * down), f"{folder}/%03d.png"])
         frames = [Image.open(file).convert("RGB") for file in sorted(Path(folder).glob("*.png"))]
     if not frames:
         raise RuntimeError("ffmpeg found no video frame")
