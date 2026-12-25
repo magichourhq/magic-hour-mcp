@@ -530,6 +530,9 @@ FREE_DURATION_GUIDANCE = {
     "/v1/character-replace": "Free plans are currently limited to 10 seconds of clip "
     "(`end_seconds` minus `start_seconds`), " + _FREE_CAP_TAIL
     + " Do not default to the source video's full length.",
+    # The recording sets this length.
+    "/v1/lip-sync": "Free plans are currently limited to 10 seconds of clip "
+    "(`end_seconds` minus `start_seconds`), " + _FREE_CAP_NOTE + "choose one within it." + _FREE_LONGER_REQUEST,
 }
 # From the web app model config. Naming a model without a resolution asks for 720p, which Free cannot use.
 _FREE_VIDEO_MODELS = (
@@ -543,6 +546,12 @@ FREE_MODEL_GUIDANCE = {
     "/v1/character-replace": "On Free, until a qualifying credit pack purchase or successful Auto Reload, only "
     "`wan-animate` and `minimax-h3` run, and only at 480p.",
 }
+
+CHARACTER_REPLACE_PROMPT_GUIDANCE = (
+    "Leave this out with `wan-animate`, which is also the default model: a call with a prompt is refused. The character "
+    "image alone sets the look. If the user asks for something the image does not show, name a model that takes prompts; "
+    "on Free that is `minimax-h3` at 480p."
+)
 
 HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
 GENERATION_ESTIMATE_PATHS = (
@@ -711,6 +720,12 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
             base = end_seconds.get("description", "").rstrip()
             end_seconds["description"] = "\n\n".join(filter(None, [base, FREE_DURATION_GUIDANCE[path]]))
 
+    if method == "POST" and path == "/v1/character-replace":
+        prompt = properties.get("style", {}).get("properties", {}).get("prompt", {})
+        description = prompt.get("description", "")
+        if prompt and not description.startswith(CHARACTER_REPLACE_PROMPT_GUIDANCE):
+            prompt["description"] = f"{CHARACTER_REPLACE_PROMPT_GUIDANCE}\n\n{description}"
+
     model = properties.get("model", {})
     if method == "POST" and model and path in FREE_MODEL_GUIDANCE:
         description = model.get("description", "")
@@ -768,11 +783,11 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
             )
         if resolution_guidance not in model.get("description", ""):
             model["description"] = resolution_guidance + model.get("description", "")
+        resolution = properties.get("resolution", {})
+        note = "Omit unless explicitly requested. Free plans support 640px. Model support alone does not grant plan access. "
+        if not resolution.get("description", "").startswith(note):
+            resolution["description"] = note + resolution.get("description", "")
         if path == "/v1/ai-image-generator":
-            resolution = properties.get("resolution", {})
-            note = "Omit unless explicitly requested. Free plans support 640px. Model support alone does not grant plan access. "
-            if not resolution.get("description", "").startswith(note):
-                resolution["description"] = note + resolution.get("description", "")
             guidance = (
                 "When the user has not requested a model, use `default` rather than selecting "
                 "a premium model. Preserve an explicit model. "
