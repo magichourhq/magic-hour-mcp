@@ -812,8 +812,8 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "film as a new video project on the connected account. The last step of a film made clip by clip. "
             "Each narration line starts at its own time; the music starts with the film, sits under the narrator and "
             "fades out at the end; the clips' own sound is lowered under both unless clips_talk says people speak in it, "
-            "and the film is set to one loudness. The clips are fitted to the first clip's shape and frame rate; a larger later clip "
-            "raises the size, to at most 720p. "
+            "and the film is set to one loudness. The clips are fitted to the first clip's shape and frame rate, "
+            "and the film is saved at 1080p, ready to post (720p if longer than a minute). "
             "Words on screen are drawn last, spelled as given; so are captions of the narrator's lines, in time with the voice. "
             "Returns the new project id for wait_for_video_project. Does not generate media or spend credits."
         ),
@@ -855,6 +855,8 @@ def register_custom_tools(mcp: FastMCP) -> None:
             # from the clips as they came out: a clip a little shorter or longer than planned does not move the later lines and words off their pictures
             lengths = [media_tools.probe(clip)["seconds"] for clip in clips] if sounds or texts else []
             drawn: list[dict[str, Any]] = []
+            shape = media_tools.probe(film)   # upright films play under TikTok's and Instagram's buttons, on a phone
+            under_buttons = {"place": "caption", "size": "large"} if shape["height"] > shape["width"] else {"place": "bottom", "size": "normal"}
             if sounds or clips_talk:   # one sound track for the film: each line at its time, the music and the clips' sound under them
                 total = media_tools.probe(film)["seconds"]
                 lines = [(file, sum(lengths[:line.clip - 1]) + line.at) for file, line in zip(sounds, narration)]
@@ -872,19 +874,18 @@ def register_custom_tools(mcp: FastMCP) -> None:
                 for n, (start, end, words) in enumerate(captions):   # one at a time, if a line runs into the next
                     start, end = round(start, 2), round(min([end, total, *(later[0] for later in captions[n + 1:n + 2])]), 2)
                     if start < end:
-                        drawn.append({"text": words.rstrip("，、。") or words, "place": "bottom", "size": "normal",   # as Chinese and Japanese captions are written
+                        drawn.append({"text": words.rstrip("，、。") or words, **under_buttons,   # as Chinese and Japanese captions are written
                                       "start_seconds": start, "end_seconds": end})
-            if texts or drawn:
-                for t in texts:
-                    if t.at >= lengths[t.clip - 1]:
-                        raise ValueError(f"A text starts {t.at} s into clip {t.clip}, which came out {lengths[t.clip - 1]:.1f} s long. Start it earlier.")
-                    # no later than its clip's end, so a clip that came out short does not overlap the next one's words; rounded as
-                    # the overlay times are, so words that end as the next start do not overlap by a float error
-                    at = sum(lengths[:t.clip - 1]) + t.at
-                    drawn.append({"text": t.text, "place": t.place, "size": t.size, "start_seconds": round(at, 2),
-                                  "end_seconds": round(min(at + t.seconds, sum(lengths[:t.clip])), 2)})
-                film = media_tools.add_text(film, drawn, out.with_name("words.mp4"))
-            return film.replace(out)
+            for t in texts:
+                if t.at >= lengths[t.clip - 1]:
+                    raise ValueError(f"A text starts {t.at} s into clip {t.clip}, which came out {lengths[t.clip - 1]:.1f} s long. Start it earlier.")
+                # no later than its clip's end, so a clip that came out short does not overlap the next one's words; rounded as
+                # the overlay times are, so words that end as the next start do not overlap by a float error
+                at = sum(lengths[:t.clip - 1]) + t.at
+                drawn.append({"text": t.text, "place": t.place, "size": t.size, "start_seconds": round(at, 2),
+                              "end_seconds": round(min(at + t.seconds, sum(lengths[:t.clip])), 2)})
+            # 1080p, whatever the clips: TikTok takes no ad under 540 px wide, and most clips are 480p. A long film at 1080p nears the hosted server's time limit
+            return media_tools.add_text(film, drawn, out, short_side=1080 if shape["seconds"] <= 65 else 720)
         sounds = [*(line.id for line in narration), *([under] if under else [])]
         return {**await _edit_video(ids, None, edit, [("audio", one) for one in sounds], name="Film"), "to_change": FILM_CHANGES}
 

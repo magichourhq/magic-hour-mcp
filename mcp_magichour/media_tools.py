@@ -415,7 +415,7 @@ def film_sound(film: Path, lines: list[tuple[Path, float]], music: Path | None, 
     return out
 
 
-TEXT_PLACES = {"top": 0.15, "middle": 0.5, "bottom": 0.80}     # where the middle of the text is, as a share of the height
+TEXT_PLACES = {"top": 0.15, "middle": 0.5, "caption": 0.69, "bottom": 0.80}     # where the middle of the text is, as a share of the height
 NO_FIT = "A text does not fit in the picture. Use fewer words or a smaller size, or split it into several texts."
 TEXT_SIZES = {"small": 0.032, "normal": 0.052, "large": 0.075}   # letter height, as a share of the short side
 FONT_DIR = Path(__file__).with_name("fonts")   # open licences beside them
@@ -560,6 +560,15 @@ def check_text(text: str, size: tuple[int, int], share: float) -> None:
         text_lines(text, size, share)
 
 
+def text_share(text: str, size: tuple[int, int], name: str) -> float:
+    """The letter height for `name` of TEXT_SIZES; normal for a large text that does not fit, such as a site's address, which cannot be split."""
+    try:
+        check_text(text, size, TEXT_SIZES[name])
+    except ValueError:
+        name = "normal" if name == "large" else name
+    return TEXT_SIZES[name]
+
+
 def text_lines(text: str, size: tuple[int, int], share: float, others: str = "") -> tuple[object, int, list[str]]:
     """The font, its size and the lines `text` wraps to in a picture of `size`. ValueError if the font has no letter for
     a character, or the text does not fit."""
@@ -623,14 +632,16 @@ def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: flo
     return out
 
 
-def add_text(video: Path, texts: list[dict], out: Path) -> Path:
+def add_text(video: Path, texts: list[dict], out: Path, short_side: int = 0) -> Path:
     """Exact words drawn on a video. texts: [{text, place (TEXT_PLACES), size (TEXT_SIZES), start_seconds, end_seconds
-    (None: to the end)}]. Keeps the sound."""
+    (None: to the end)}]. Keeps the sound. short_side: a video with a shorter one is scaled up to it first, so the letters are drawn sharp."""
     from PIL import Image
 
     info = probe(video)
     if not info["width"]:
         raise ValueError("This file has no picture.")
+    grow = max(1.0, short_side / min(info["width"], info["height"]))
+    info |= {side: round(info[side] * grow / 8) * 8 if grow > 1 else info[side] for side in ("width", "height")}   # 480x854 gives 1080x1920
     others, tracks = " ".join(t["text"] for t in texts), {}
     for i, t in enumerate(texts):
         start, end = round(t["start_seconds"], 2), round(t["end_seconds"], 2) if t["end_seconds"] is not None else 1e5
@@ -640,12 +651,13 @@ def add_text(video: Path, texts: list[dict], out: Path) -> Path:
         if any(start < b and a < end for a, b, _ in track):
             raise ValueError(f"Two texts are at the {t['place']} at the same time. Give them different places or times.")
         track.append((start, end, _text_png(t["text"], (info["width"], info["height"]), out.with_name(f"text{i}.png"), TEXT_PLACES[t["place"]],
-                                            TEXT_SIZES[t["size"]], others)))
+                                            text_share(t["text"], (info["width"], info["height"]), t["size"]), others)))
     # one input for each place, its texts one after the other with a clear picture between: an input for each text took 2 GB for 20 at 1080p
     Image.new("RGBA", (info["width"], info["height"]), (0, 0, 0, 0)).save(clear := out.with_name("clear.png"))
     # not started again at a cut where the clips' colour tags differ: ffmpeg 9 then drops the pictures it has already read.
     # The scale keeps a video that changes size part way, as a screen recording can, at its first size
-    inputs, chain = ["-reinit_filter", "0", "-i", str(video)], [f"[0:v]scale={info['width']}:{info['height']}[v]"]
+    sharp = ",unsharp=7:7:0.8:7:7:0" if grow > 1 else ""   # what scaling up softens
+    inputs, chain = ["-reinit_filter", "0", "-i", str(video)], [f"[0:v]scale={info['width']}:{info['height']}:flags=lanczos{sharp}[v]"]
     for n, (place, track) in enumerate(tracks.items()):
         shown, at = [], 0.0
         for start, end, png in [*sorted(track), (1e5, 1e5 + 1, clear)]:   # to past the video's end, where shortest=1 stops
@@ -656,7 +668,7 @@ def add_text(video: Path, texts: list[dict], out: Path) -> Path:
         listed.write_text("ffconcat version 1.0\n" + "".join(f"file {png.name}\noption framerate 100\nduration {seconds:.2f}\n" for png, seconds in shown))
         inputs += ["-f", "concat", "-safe", "0", "-i", str(listed)]
         chain.append(f"[{f'v{n - 1}' if n else 'v'}][{n + 1}:v]overlay=shortest=1[v{n}]")
-    chain.append(f"[v{len(tracks) - 1}]scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p[out]")   # x264 needs even sides
+    chain.append(f"[{f'v{len(tracks) - 1}' if tracks else 'v'}]scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p[out]")   # x264 needs even sides
     _ffmpeg([*inputs, "-filter_complex", ";".join(chain), "-map", "[out]", "-map", "0:a:0?", *H264, "-c:a", "aac", str(out)])
     return out
 
