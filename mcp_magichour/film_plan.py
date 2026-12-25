@@ -148,7 +148,7 @@ class FilmStory(BaseModel, extra="forbid"):
     voice: str | None = Field(None, description=(
         "The narrator: the id of a voice, not its name. Omit to choose one when the plan comes back. " + VOICES))
     music: str | None = Field(None, max_length=300, description=(
-        "The music under the film: genre, tempo, two or three instruments; under a narrator also \"sparse, no lead melody\", or it fights the voice. A reel, an ad or a social post gets music unless the user says "
+        "The music under the film: genre, tempo, two or three instruments; under a narrator also \"sparse, no lead melody, the beat in from the first second\", or it fights the voice or starts too late. A reel, an ad or a social post gets music unless the user says "
         "otherwise; omit for none. Choose what people who post about this subject put under it: a light, upbeat funk bass line for a trade, a trap or "
         "drum-and-bass beat for sport, a house groove or synth-pop for fashion, beauty or an app, a soul or bossa nova groove for food or travel, a slow "
         "lo-fi beat for something cosy, one sparse piano or synth for a story or an explainer; or what fits better. Unless the user asks, not the "
