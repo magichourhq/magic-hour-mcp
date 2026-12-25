@@ -167,12 +167,13 @@ def frame_filter(width: int, height: int, target_w: int, target_h: int, how: str
 
 
 def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int] | None = None, gains: list[float] | None = None,
-         up_to: int = 0) -> Path:
+         up_to: int = 0, lengths: list[float] | None = None) -> Path:
     """Hard cuts, in the order given. Every clip is fitted to `size` (default: the first clip's size) and to the first clip's frame rate, and gets a sound track.
     A clip of another shape is cropped to fill the frame, or filled with a blur when a crop loses too much (frame_filter).
     up_to: without `size`, a later clip larger than the first raises the frame, keeping the first clip's shape, to that
     clip's long side, stopping at a long side of up_to and a short side of 9/16 of it (1280: 720p).
-    audio=False: every clip is made silent. gains: dB for each clip's sound."""
+    audio=False: every clip is made silent. gains: dB for each clip's sound. lengths: gets the seconds each clip lasts in the film: a generated
+    clip's file is up to 0.13 s longer than its picture, which put the later lines and words of a film half a second late."""
     infos = [probe(f) for f in files]
     if any(not i["width"] for i in infos):
         raise ValueError("Some files have no picture.")
@@ -196,6 +197,8 @@ def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int]
             _ffmpeg([*sound, *length, "-vf", f"scale=iw*sar:ih,setsar=1,{graph},fps={infos[0]['fps'] or 24:.3f},format=yuv420p",
                      *H264, "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", str(part)])
             parts.append(part)
+            if lengths is not None:
+                lengths.append(probe(part)["seconds"])
         listing = Path(folder) / "parts.txt"
         listing.write_text("".join(f"file '{p}'\n" for p in parts))
         # the sound is encoded once, here: copying each part's AAC added some 30 ms of delay at every cut, and lips fell behind

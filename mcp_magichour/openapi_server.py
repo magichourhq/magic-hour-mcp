@@ -764,9 +764,9 @@ def register_custom_tools(mcp: FastMCP) -> None:
 
         def edit(sources: list[Path], out: Path) -> Path:
             clips, sounds = sources[:len(ids)], sources[len(ids):]
-            film = media_tools.join(clips, out.with_name("joined.mp4"), up_to=1280, gains=media_tools.speech_gains(clips, talking, bool(under)) if talking else None)
+            lengths: list[float] = []
+            film = media_tools.join(clips, out.with_name("joined.mp4"), up_to=1280, lengths=lengths, gains=media_tools.speech_gains(clips, talking, bool(under)) if talking else None)
             # from the clips as they came out: a clip a little shorter or longer than planned does not move the later lines and words off their pictures
-            lengths = [media_tools.probe(clip)["seconds"] for clip in clips] if sounds or texts or spoken else []
             drawn: list[dict[str, Any]] = []
             shape = media_tools.probe(film)   # upright films play under TikTok's and Instagram's buttons, on a phone
             under_buttons = {"place": "caption", "size": "large"} if shape["height"] > shape["width"] else {"place": "bottom", "size": "normal"}
@@ -796,7 +796,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
                              for words, (start, end) in zip(line.captions, media_tools.caption_times(file, line.captions))]
             captions.sort()
             for n, (start, end, words) in enumerate(captions):   # one at a time, if a line runs into the next
-                start, end = round(start, 2), round(min([end, sum(lengths), *(later[0] for later in captions[n + 1:n + 2])]), 2)
+                start, end = round(start, 2), round(min([end, shape["seconds"], *(later[0] for later in captions[n + 1:n + 2])]), 2)
                 if start < end:
                     drawn.append({"text": words.rstrip("，、。") or words, **under_buttons,   # as Chinese and Japanese captions are written
                                   "start_seconds": start, "end_seconds": end})
