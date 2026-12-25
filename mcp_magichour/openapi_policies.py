@@ -830,7 +830,7 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
     if method == "POST" and asset_type and not is_estimate:
         guidance = (
             " Before choosing settings, read get_account_info and the current parameter "
-            "constraints. For a Free account, choose models and settings available on Free. "
+            "constraints. Omit `model` unless the user chose one: the default suits the plan. "
             "If the request needs a paid-only option, explain the requirement and any verified "
             "cost, and get explicit user opt-in before submitting it. Preserve explicit "
             "requirements and supplied inputs. Explain incompatible combinations instead of "
@@ -937,6 +937,9 @@ def customize_openapi_component(route: Any, component: Any) -> None:
     is_generation = bool(route_tags.intersection(PROJECT_TAG_TO_ASSET)) and method == "POST" and not is_estimate
 
     if isinstance(component, Tool):
+        # Agents copy an example model or resolution instead of using the account's default.
+        for name in ("model", "resolution"):
+            component.parameters.get("properties", {}).get(name, {}).pop("example", None)
         read_only = method == "GET" or is_estimate
         component.title = getattr(route, "summary", None) or component.name
         component.annotations = ToolAnnotations(
