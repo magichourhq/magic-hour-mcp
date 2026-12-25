@@ -441,7 +441,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         name="get_first_frame",
         title="Get first frame of video",
         description=(
-            "Takes the first frame of a completed Magic Hour video project (id) or of a video attached in "
+            "Takes the first frame, or the frame at at_seconds, of a completed Magic Hour video project (id) or of a video attached in "
             "ChatGPT (video, up to 20 MiB) and uploads it as an image to the connected account. Returns "
             "file_path, usable wherever a tool takes an image: for example to edit the frame and animate the "
             "result, or as the end image of create_video_from_image so a new clip ends where this video "
@@ -453,9 +453,12 @@ def register_custom_tools(mcp: FastMCP) -> None:
             destructiveHint=False, idempotentHint=False, openWorldHint=False,
         ),
     )
-    async def get_first_frame(id: VideoProjectId = None, video: AttachedVideo = None) -> dict[str, str]:
+    async def get_first_frame(
+        id: VideoProjectId = None, video: AttachedVideo = None,
+        at_seconds: Annotated[float, Field(ge=0, description="Another moment of the video, before its end. Omit for the first frame.")] = 0,
+    ) -> dict[str, str]:
         _one_video(id, video)
-        return await _frame_file_path(id or await _attachment(video, "video"), media_tools.first_frame)
+        return await _frame_file_path(id or await _attachment(video, "video"), lambda video, out: media_tools.first_frame(video, out, at_seconds))
 
     @mcp.tool(
         name="trim_video",
