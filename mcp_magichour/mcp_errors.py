@@ -26,6 +26,12 @@ from .openapi_policies import (
 )
 
 
+_LOCAL_UPLOAD = (
+    "For local files, use get_upload_urls if available. PUT the file bytes to upload_url. "
+    "Use the matching file_path only after the upload succeeds. "
+)
+
+
 class APIErrorRecoveryMiddleware(Middleware):
     """Give canonical API rejections a recovery action without retrying requests."""
 
@@ -123,9 +129,10 @@ class APIErrorRecoveryMiddleware(Middleware):
                             elif code == "unprocessable_entity" and _has_local_asset_path(context.message.arguments):
                                 next_action += (
                                     " Local sandbox paths such as /mnt/data/... are not uploaded API assets; "
-                                    "this server cannot read the client's sandbox. Remove the local path and use the "
-                                    "tool's named attachment field if it supports the file. Otherwise, for a native image attachment, "
-                                    "call upload_chatgpt_image(image=<attachment>); for video or audio, call "
+                                    "this server cannot read the client's sandbox. Remove the local path. "
+                                    + _LOCAL_UPLOAD
+                                    + "In ChatGPT, use the tool's named attachment field if available. If it isn't, "
+                                    "call upload_chatgpt_image(image=<attachment>) for an image. For video or audio, call "
                                     "upload_chatgpt_media with the attachment in file and media_type set to video "
                                     "or audio to match the attachment. "
                                     "Replace each local asset path with that upload's returned file_path. "
@@ -410,10 +417,6 @@ def install_structured_tool_errors(
                 any(field in file_fields for field in data["field_path"][:1])
                 or error.validator in {"anyOf", "oneOf"} and data["field_path"][:1] in ([], ["assets"])
             ):
-                next_action = (
-                    "Choose the file again using the ChatGPT attachment picker, "
-                    "or use an existing Magic Hour file path. Keep the requested settings."
-                )
                 upload = (
                     upload_first(request.params.name, str(error.absolute_path[0]))
                     if error.validator == "type" and isinstance(error.instance, str)
@@ -425,6 +428,21 @@ def install_structured_tool_errors(
                         "Only the file's name arrived here, not the file. Do not ask the user yet. "
                         f"Call {upload}, then call {request.params.name} again with the returned file_path in this same field. "
                         "Keep the requested settings. Ask the user to attach the file again only if that upload fails."
+                    )
+                elif is_chatgpt_request(request.params):
+                    next_action = (
+                        "Choose the file again using the ChatGPT attachment picker, or use an existing "
+                        "Magic Hour file path or project ID if supported. Keep the requested settings."
+                    )
+                elif {"id", "ids"}.intersection(validator.schema.get("properties", {})):
+                    next_action = "Use the completed Magic Hour project ID on this account. "
+                    if data["field_path"][:1] in (["video"], ["videos"]):
+                        next_action += _LOCAL_UPLOAD + "Pass file_path to import_video as video_file_path to get the ID. "
+                    next_action += "Keep the requested settings."
+                else:
+                    next_action = (
+                        "Reuse an existing Magic Hour file path. " + _LOCAL_UPLOAD
+                        + "For a chat attachment, choose the file again in the picker. Keep the requested settings."
                     )
                 data["next_action"] = next_action
                 detail = f"{detail} {next_action}"
