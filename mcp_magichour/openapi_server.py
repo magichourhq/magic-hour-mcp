@@ -728,6 +728,50 @@ def register_custom_tools(mcp: FastMCP) -> None:
         return await _edit_video(id, video, lambda source, out: media_tools.recolor(source, out, warmth, saturation, brightness, contrast), name="Recolored video")
 
     @mcp.tool(
+        name="create_photo_clip",
+        title="Create a photo clip",
+        description=(
+            "Make a silent shot from one photo or a frame of a finished video, with a gentle camera move or a still hold. "
+            "Saves a new video project for assemble_film or join_videos. Costs no credits. Use for a slideshow, a product "
+            "detail, or an end card over a freeze frame. The subject stays still. For a person or object that must move, "
+            "use create_video_from_image instead. A camera move crops up to 5% on each edge. Use still to keep every edge. "
+            "Transparent areas become white."
+        ),
+        meta={"openai/fileParams": ["image"]},
+        app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
+        annotations=ToolAnnotations(
+            title="Create a photo clip", readOnlyHint=False,
+            destructiveHint=False, idempotentHint=False, openWorldHint=False,
+        ),
+    )
+    async def create_photo_clip(
+        image_id: Annotated[str | None, Field(description="ID of a completed image project on the connected account.")] = None,
+        image: Annotated[ChatGPTFile, Field(description="One still photo attached in ChatGPT.")] = None,
+        output_index: Annotated[int, Field(ge=1, description="Which picture of image_id, counting from 1.")] = 1,
+        video_id: Annotated[str | None, Field(description="Instead of a photo, take one frame of this completed video project.")] = None,
+        at_seconds: Annotated[float, Field(ge=0, description="Where to take the frame in video_id. Defaults to the first frame.")] = 0,
+        seconds: Annotated[float, Field(ge=0.5, le=15, description="Length of the new clip, rounded to the nearest frame at 24 fps.")] = 5,
+        motion: Literal["push_in", "pull_out", "still"] = "push_in",
+        aspect_ratio: Annotated[Literal["16:9", "9:16", "1:1"] | None, Field(description=(
+            "Omit for the shape of the photo. Set only to crop from the center to fill this shape."
+        ))] = None,
+    ) -> dict[str, Any]:
+        if sum(map(bool, (image_id, image, video_id))) != 1:
+            raise ToolError("Give just one photo or frame source: image_id, image if attached in ChatGPT, or video_id.")
+        if at_seconds and not video_id:
+            raise ToolError("at_seconds selects a frame of video_id. Omit it for a photo.")
+        if output_index != 1 and not image_id:
+            raise ToolError("output_index selects a picture from image_id. Omit it for other sources.")
+
+        def edit(sources: list[Path], out: Path) -> Path:
+            photo = media_tools.first_frame(sources[0], out.with_name("frame.png"), at_seconds) if video_id else sources[0]
+            return media_tools.photo_clip(photo, out, seconds, motion, aspect_ratio)
+
+        if video_id:
+            return await _edit_video([video_id], None, edit, name="Photo clip")
+        return await _edit_video([], None, edit, await _attachment(image, "image") or ("image", image_id, output_index), name="Photo clip")
+
+    @mcp.tool(
         name="add_picture_to_video",
         title="Add picture to video",
         description=(

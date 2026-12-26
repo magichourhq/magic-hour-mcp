@@ -774,6 +774,46 @@ PICTURE_PLACES = {"top_left": ("{m}", "{m}"), "top_right": ("W-w-{m}", "{m}"), "
                   "bottom_right": ("W-w-{m}", "H-h-{m}"), "center": ("(W-w)/2", "(H-h)/2")}
 
 
+def photo_clip(picture: Path, out: Path, seconds: float, motion: str, aspect: str | None) -> Path:
+    """A silent shot of one photograph. A moving crop never redraws the subject or its lettering."""
+    from PIL import Image, ImageOps
+
+    still = out.with_name("still.png")
+    try:
+        with Image.open(picture) as source:
+            if source.width * source.height > 4096 * 4096:
+                raise ValueError("The photo exceeds 4096 × 4096 pixels. Use a smaller photo.")
+            if getattr(source, "is_animated", False):
+                raise ValueError("Use one still image. For a moment in a video, give its project ID and at_seconds.")
+            photo = ImageOps.exif_transpose(source)
+            if aspect:
+                size = {"16:9": (1280, 720), "9:16": (720, 1280), "1:1": (1080, 1080)}[aspect]
+            else:
+                scale = min(1, 1280 / max(photo.size))
+                size = tuple(2 * max(1, round(side * scale / 2)) for side in photo.size)
+            layer = ImageOps.fit(photo.convert("RGBA"), size, method=Image.Resampling.LANCZOS)
+            frame = Image.new("RGB", size, "white")
+            frame.paste(layer, mask=layer.getchannel("A"))
+            frame.save(still)
+    except Image.DecompressionBombError:
+        raise ValueError("The photo exceeds 4096 × 4096 pixels. Use a smaller photo.") from None
+    except OSError:
+        raise ValueError("Could not read the photo. Use a PNG, JPEG or WebP image.") from None
+
+    frames = round(24 * seconds)
+    filters = f"format=yuv444p,loop=loop={frames - 1}:size=1:start=0,setpts=N/(24*TB)"
+    if motion != "still":
+        # Fractional coordinates avoid the one-pixel jumps of an integer crop. Ease to a 10% push, or reverse it.
+        sign = "-" if motion == "push_in" else "+"
+        margin = f"(1{sign}cos(PI*on/{frames - 1}))/44"
+        left, top = f"W*{margin}", f"H*{margin}"
+        filters += (f",perspective=x0={left}:y0={top}:x1=W-{left}:y1={top}:x2={left}:y2=H-{top}:"
+                    f"x3=W-{left}:y3=H-{top}:eval=frame:interpolation=cubic")
+    _ffmpeg(["-framerate", "24", "-i", str(still), "-vf", filters, "-frames:v", str(frames), "-an",
+             *H264, "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out)])
+    return out
+
+
 def add_picture(video: Path, picture: Path, out: Path, place: str = "top_right", size: float = 0.15, opacity: float = 1.0,
                 start: float = 0.0, end: float | None = None) -> Path:
     """A picture (a logo; a clear background stays clear, an animation repeats) on a video, from `start` to `end` (default: its whole
