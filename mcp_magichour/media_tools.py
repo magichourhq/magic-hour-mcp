@@ -719,11 +719,16 @@ def caption_times(file: Path, phrases: list[str]) -> list[tuple[float, float]]:
     stops = [0, *itertools.accumulate(1.5 * (part.strip()[-1:] in tuple(STOPS)) for _, part in parts)]
     breaks = [0, *itertools.accumulate(2 * min(b[0] - a[1], 0.6) for a, b in itertools.pairwise(spoken))]
     best = {(0, 0): (0.0, (0, 0))}   # the likeliest way to have said so many parts by a pause: its cost, and the pause before it
+    last_stop = 0
     for j in range(1, len(parts) + 1):
+        # A clause can run longer than WAYS words without a pause. Keep its start in reach.
+        previous = {0, last_stop, *range(max(0, j - WAYS), j)}
         for b in range(1, len(spoken)) if j < len(parts) else [len(spoken)]:
             best[j, b] = min((best[i, a][0] + stops[j - 1] - stops[i] + breaks[b - 1] - breaks[a]
                               + (talk[b] - talk[a] - (due := (letters[j] - letters[i]) * pace)) ** 2 / (0.24 * due + 0.02), (i, a))
-                             for i in {0, *range(max(0, j - WAYS), j)} for a in {0, *range(max(0, b - WAYS), b)} if (i, a) in best)
+                             for i in previous for a in {0, *range(max(0, b - WAYS), b)} if (i, a) in best)
+        if stops[j] > stops[j - 1]:
+            last_stop = j
     told, way = [], (len(parts), len(spoken))   # the parts that start or end at a pause, last first, and the seconds spoken by then
     while way != (0, 0):
         told.append((way[0], talk[way[1]]))
