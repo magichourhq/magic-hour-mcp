@@ -918,7 +918,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
                 # no later than its clip's end, so a clip that came out short does not overlap the next one's words; rounded as
                 # the overlay times are, so words that end as the next start do not overlap by a float error
                 at = sum(lengths[:t.clip - 1]) + t.at
-                drawn.append({"text": t.text, "place": t.place, "size": t.size, "start_seconds": round(at, 2),
+                drawn.append({"text": t.text, "place": t.place, "side": t.side, "size": t.size, "start_seconds": round(at, 2),
                               "end_seconds": round(min(at + t.seconds, sum(lengths[:t.clip])), 2)})
             # 1080p, whatever the clips: TikTok takes no ad under 540 px wide, and most clips are 480p. A long film at 1080p nears the hosted server's time limit
             return media_tools.add_text(film, drawn, out, short_side=1080 if shape["seconds"] <= 65 else 720)
@@ -1380,9 +1380,15 @@ TEXT_DESCRIPTION = ("The words, drawn as written. Long lines wrap; a line break 
                     "(Arabic, Persian, Urdu) as typed, not reversed: it is joined and ordered here.")
 
 
+TextSide = Annotated[Literal["left", "center", "right"], Field(description=(
+    "Where the text sits across the frame. After look_at_video, put a short title to the left or right "
+    "of a face or product. Each line stays centred within the block. Wide text may still span the frame."))]
+
+
 class VideoText(BaseModel, extra="forbid"):
     text: str = Field(min_length=1, max_length=500, description=TEXT_DESCRIPTION)
     place: Literal["top", "middle", "bottom"] = "bottom"
+    side: TextSide = "center"
     size: Literal["small", "normal", "large"] = "normal"
     start_seconds: float = Field(0, ge=0, description="When the text appears.")
     end_seconds: float | None = Field(None, gt=0, description="When the text goes. Omit to keep it to the end.")
@@ -1391,6 +1397,7 @@ class VideoText(BaseModel, extra="forbid"):
 class FilmText(BaseModel, extra="forbid"):
     text: str = Field(min_length=1, max_length=500, description=TEXT_DESCRIPTION)
     place: Literal["top", "middle", "bottom"] = "bottom"
+    side: TextSide = "center"
     size: Literal["small", "normal", "large"] = "normal"
     clip: int = Field(1, ge=1, description="The clip the words belong to, counted from 1.")
     at: float = Field(0, ge=0, description="Seconds after that clip starts.")

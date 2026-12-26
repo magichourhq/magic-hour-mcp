@@ -617,8 +617,9 @@ def text_lines(text: str, size: tuple[int, int], share: float, others: str = "")
     return font, points, lines
 
 
-def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: float, others: str = "", lit: int | None = None) -> Path:
-    """`text` on a clear picture of `size`: white letters with a black outline, centred, wrapped to the width. lit: the word, from 0, in yellow."""
+def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: float, others: str = "", lit: int | None = None,
+              side: str = "center") -> Path:
+    """`text` on a clear picture of `size`: white letters with a black outline, wrapped and placed as a single block. lit: the word, from 0, in yellow."""
     from PIL import Image, ImageDraw
 
     width, height = size
@@ -647,12 +648,17 @@ def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: flo
             if lit is not None and before <= lit < before + len(words) and not re.search(f"[{NO_SPACES}]", line):   # these have no words to tell apart
                 left += draw.textlength(" ".join([*words[:lit - before], ""]) if lit > before else "", font=font)
                 draw.text((left, base), words[lit - before], font=font, anchor="ls", fill="#ffe14d", **stroke)
+    if side != "center" and (box := image.getbbox()):
+        # Move the whole block, including the outline and joined scripts. Leave the same 8% margin as wrapping.
+        margin = round(width * 0.08)
+        shift = min(0, margin - box[0]) if side == "left" else max(0, width - margin - box[2])
+        image = image.crop((-shift, 0, width - shift, height))
     image.save(out)
     return out
 
 
 def add_text(video: Path, texts: list[dict], out: Path, short_side: int = 0) -> Path:
-    """Exact words drawn on a video. texts: [{text, place (TEXT_PLACES), size (TEXT_SIZES), start_seconds, end_seconds
+    """Exact words drawn on a video. texts: [{text, place (TEXT_PLACES), side, size (TEXT_SIZES), start_seconds, end_seconds
     (None: to the end)}]. Keeps the sound. short_side: a video with a shorter one is scaled up to it first, so the letters are drawn sharp."""
     from PIL import Image
 
@@ -670,7 +676,7 @@ def add_text(video: Path, texts: list[dict], out: Path, short_side: int = 0) -> 
         if any(start < b and a < end for a, b, _ in track):
             raise ValueError(f"Two texts are at the {t['place']} at the same time. Give them different places or times.")
         track.append((start, end, _text_png(t["text"], (info["width"], info["height"]), out.with_name(f"text{i}.png"), TEXT_PLACES[t["place"]],
-                                            text_share(t["text"], (info["width"], info["height"]), t["size"]), others, t.get("lit"))))
+                                            text_share(t["text"], (info["width"], info["height"]), t["size"]), others, t.get("lit"), t.get("side", "center"))))
     # one input for each place, its texts one after the other with a clear picture between: an input for each text took 2 GB for 20 at 1080p
     Image.new("RGBA", (info["width"], info["height"]), (0, 0, 0, 0)).save(clear := out.with_name("clear.png"))
     # not started again at a cut where the clips' colour tags differ: ffmpeg 9 then drops the pictures it has already read.
