@@ -903,7 +903,12 @@ def register_custom_tools(mcp: FastMCP) -> None:
             captions.sort()
             letters = lambda words: "".join(filter(str.isalnum, words.lower()))
             titles = [(sum(lengths[:t.clip - 1]) + t.at, t.seconds, letters(line)) for t in texts for line in t.text.split("\n")]
+            cuts = list(itertools.accumulate(lengths))
             for n, (start, end, words, times) in enumerate(captions):   # one at a time, if a line runs into the next
+                # Give a quick reply time to be read in the pause, without carrying it across a cut or onto its matching title.
+                cut = next((at for at in cuts if at > start), shape["seconds"])
+                hold = min([start + 1.25, cut, *(at for at, _, title in titles if at > start and title == letters(words))])
+                end = max(end, hold)
                 start, end = round(start, 2), round(min([end, shape["seconds"], *(later[0] for later in captions[n + 1:n + 2])]), 2)
                 # no caption of a name or a price that is on screen at that moment
                 if start < end and not any(at - 0.1 <= start < at + lasts and letters(words) == title for at, lasts, title in titles):
