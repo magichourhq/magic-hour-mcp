@@ -133,6 +133,11 @@ class FilmBeat(BaseModel, extra="forbid"):
         return self
 
 
+CaptionStyle = Annotated[Literal["highlight", "plain"], Field(description=(
+    "How to show the supplied captions. Highlight marks each word in yellow as it is spoken. Use plain for translations "
+    "or when the user wants steady subtitles. Each phrase stays white and uses normal size even on a vertical video."))]
+
+
 class FilmStory(BaseModel, extra="forbid"):
     aspect_ratio: Literal["16:9", "9:16", "1:1"] = Field(description="The user's choice; else 9:16 for TikTok, Reels or Shorts, 16:9 for YouTube or web, 1:1 for a feed.")
     look: str = Field(min_length=1, max_length=400, description=(
@@ -156,6 +161,7 @@ class FilmStory(BaseModel, extra="forbid"):
         "lo-fi beat for something cosy, one sparse piano or synth for a story or an explainer; or what fits better. Unless the user asks, not the "
         "music of stock ads, which gives an ad away: upbeat acoustic guitar, ukulele, claps, finger snaps, whistling, corporate pop."))
     own_music: bool = Field(False, description="True when the user attached their own music in ChatGPT: it goes under the film, and music is not made.")
+    caption_style: CaptionStyle = "highlight"
     name_on_product: bool = Field(False, description=(
         "True when a product with a name or logo printed on it is shown: captions then go above the middle, not over it, and in a beat "
         "with captions only words of one or two, or a number the narrator never says, are shown, so that two texts do not crowd it."))
@@ -423,6 +429,8 @@ def plan(story: FilmStory) -> dict[str, Any]:
         last["texts"] = texts
     if high:
         last["captions_high"] = True
+    if story.caption_style == "plain":
+        last["caption_style"] = "plain"
     if story.own_music:
         last["music"] = "<the music the user attached>"
     elif story.music:
