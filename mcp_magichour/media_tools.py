@@ -774,9 +774,9 @@ PICTURE_PLACES = {"top_left": ("{m}", "{m}"), "top_right": ("W-w-{m}", "{m}"), "
                   "bottom_right": ("W-w-{m}", "H-h-{m}"), "center": ("(W-w)/2", "(H-h)/2")}
 
 
-def photo_clip(picture: Path, out: Path, seconds: float, motion: str, aspect: str | None) -> Path:
+def photo_clip(picture: Path, out: Path, seconds: float, motion: str, aspect: str | None, fit: str = "auto") -> Path:
     """A silent shot of one photograph. A moving crop never redraws the subject or its lettering."""
-    from PIL import Image, ImageOps
+    from PIL import Image, ImageFilter, ImageOps
 
     still = out.with_name("still.png")
     try:
@@ -791,9 +791,16 @@ def photo_clip(picture: Path, out: Path, seconds: float, motion: str, aspect: st
             else:
                 scale = min(1, 1280 / max(photo.size))
                 size = tuple(2 * max(1, round(side * scale / 2)) for side in photo.size)
-            layer = ImageOps.fit(photo.convert("RGBA"), size, method=Image.Resampling.LANCZOS)
-            frame = Image.new("RGB", size, "white")
+            # Match reframe_video. Fit just the one still before the camera move, never each frame.
+            whole = aspect and (fit == "fill" or fit == "auto" and crop_share(*photo.size, *size) > CROP_LIMIT)
+            resize = ImageOps.contain if whole else ImageOps.fit
+            layer = resize(photo.convert("RGBA"), size, method=Image.Resampling.LANCZOS)
+            frame = Image.new("RGB", layer.size, "white")
             frame.paste(layer, mask=layer.getchannel("A"))
+            if frame.size != size:
+                background = ImageOps.fit(frame, size).filter(ImageFilter.GaussianBlur(min(size) / 24))
+                background.paste(frame, ((size[0] - frame.width) // 2, (size[1] - frame.height) // 2))
+                frame = background
             frame.save(still)
     except Image.DecompressionBombError:
         raise ValueError("The photo exceeds 4096 × 4096 pixels. Use a smaller photo.") from None
