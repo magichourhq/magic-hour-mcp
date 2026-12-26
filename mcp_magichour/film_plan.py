@@ -502,7 +502,9 @@ def plan(story: FilmStory) -> dict[str, Any]:
             "of another clip needs that clip finished; the others can be made at the same time. Look at that clip first: where someone's clothes, hair or "
             "things came out unlike the prompt's words, change those words in the later clips' prompts to what it shows. "
             + (f"Tell the user before making anything that these clips are photos: {', '.join(map(str, photos))}. "
-               "Only their framing can change. They have no action or location sound. Use estimate_image for changes to "
+               "Only their framing can change. They have no action or location sound. If a generated photo has an unwanted "
+               "extra at the edge, use crop_box in create_photo_clip when you can keep everyone and everything requested. "
+               "Use estimate_image for changes to "
                "image generation and include those prices in the total. " if photos else "") +
             f"For video generation, the plan uses {FILM_MODEL} for cuts within a clip. The paid default is 720p. A model the user chose "
             "replaces it if create_video_from_text says it takes the clips' length and as many image references, at a "
