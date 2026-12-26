@@ -252,7 +252,8 @@ def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int]
             graph, _ = frame_filter(info["width"], info["height"], width, height)
             # -t: -shortest alone let the endless sound of a still 1080p card run 15 s past its 3 s picture
             length = ["-t", f"{seconds:.3f}"] if seconds else []
-            _ffmpeg([*sound, *length, "-vf", f"scale=iw*sar:ih,setsar=1,{graph},{timing}fps={infos[0]['fps'] or 24:.3f},format=yuv420p",
+            # Putting fps after the blurred background's overlay dropped the last frame at every such cut.
+            _ffmpeg([*sound, *length, "-vf", f"scale=iw*sar:ih,setsar=1,{timing}fps={infos[0]['fps'] or 24:.3f},{graph},format=yuv420p",
                      *H264, "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", str(part)])
             parts.append(part)
             if lengths is not None:
