@@ -53,6 +53,9 @@ class FilmPhoto(BaseModel, extra="forbid"):
         "moment described in text. Only generate a real product or person with their picture in subjects."))
     motion: Literal["push_in", "pull_out", "still"] = Field("push_in", description=(
         "Move the camera gently in or out, or hold still. A move crops up to 5% on each edge."))
+    fit: Literal["auto", "crop", "fill"] = Field("auto", description=(
+        "When changing shape, auto crops up to 20% and otherwise keeps the photo over a blurred copy. "
+        "Use fill with still to preserve every edge, or crop to fill the screen even when more is lost."))
     output_index: int = Field(1, ge=1, description="For an existing image project with several pictures, which one to use, counting from 1.")
 
 
@@ -125,7 +128,7 @@ class FilmBeat(BaseModel, extra="forbid"):
         "with the name and, if the user gave them, the number, site or town. Arabic, Persian or Urdu as typed, not reversed."))
     photo: FilmPhoto | None = Field(None, description=(
         "Only for a slideshow or when the user agrees to a still shot. Describe one moment in text. The subject stays still. "
-        "The camera can move. No sound except narration and music. The photo is center-cropped to the film's shape. "
+        "The camera can move. No sound except narration and music. The photo is fitted to the film's shape. "
         "For action, speech to camera or a demonstration of movement, leave out photo."))
     footage: str | None = Field(None, description=(
         "The user's own video, shown in this beat as it is instead of a generated clip: the id of a completed video project, "
@@ -311,6 +314,8 @@ def plan(story: FilmStory) -> dict[str, Any]:
         if photo := beats[0].photo:
             steps = []
             photo_args: dict[str, Any] = {"aspect_ratio": story.aspect_ratio, "seconds": seconds, "motion": photo.motion}
+            if photo.fit != "auto":
+                photo_args["fit"] = photo.fit
             if photo.source == "generate":
                 # The same people and places as in motion shots, from the user's references or an earlier frame.
                 paths = [pictures[name] for name in pictured]
