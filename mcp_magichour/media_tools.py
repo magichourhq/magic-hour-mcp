@@ -114,9 +114,9 @@ def first_frame(video: Path, out: Path, at: float = 0.0) -> Path:
     return out
 
 
-def contact_sheet(video: Path, out: Path, start: float = 0.0, end: float | None = None) -> list[float]:
+def contact_sheet(video: Path, out: Path, start: float = 0.0, end: float | None = None) -> tuple[list[float], dict]:
     """Frames of the video from `start` to `end`, evenly spaced, in one picture, left to right and then down, each marked with
-    its second. Returns those seconds. The sheet is about as large as a chat model sees a picture without shrinking it."""
+    its second. Returns those seconds and the full file's properties, even when the sheet covers only a part."""
     from PIL import Image, ImageDraw, ImageFont
 
     info = probe(video)
@@ -144,7 +144,7 @@ def contact_sheet(video: Path, out: Path, start: float = 0.0, end: float | None 
         ImageDraw.Draw(frame).text((6, 4), f"{times[-1]:g} s", font=font, fill="white", stroke_width=3, stroke_fill="black")
         sheet.paste(frame, (n % across * wide, n // across * high))
     sheet.save(out, quality=85)
-    return times
+    return times, {**info, "seconds": length}
 
 
 def cut_times(video: Path) -> list[float]:
