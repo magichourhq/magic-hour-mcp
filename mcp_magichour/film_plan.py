@@ -483,11 +483,21 @@ async def price(film: dict[str, Any], api: Callable[[], Any], free: bool = False
             response.raise_for_status()
             return response.json()
         account, *prices = await asyncio.gather(read("/v1/account"), *(read(*found) for _, found in quotes), return_exceptions=True)
-    if any(isinstance(answer, BaseException) for answer in (account, *prices)):
-        return
-    for (part, _), estimate in zip(quotes, prices):
-        part["credits"] = estimate["estimated_credits"]
-    credits, balance = sum(part["credits"] for part, _ in quotes), account["credits"]
+        if any(isinstance(answer, BaseException) for answer in (account, *prices)):
+            return
+        for (part, _), estimate in zip(quotes, prices):
+            part["credits"] = estimate["estimated_credits"]
+        credits, balance = sum(part["credits"] for part, _ in quotes), account["credits"]
+        auto_reload = account["auto_reload"]["status"] in ("active", "auto_reload_pending")
+        at_480p = None
+        if 0 < balance < credits and not auto_reload and not free and account["tier"] != "free":
+            # Keep the same shots and sound. Only the generated video changes price.
+            videos = [(part["credits"], fields) for part, (path, fields) in quotes if path == "/v1/estimate/video"]
+            smaller = await asyncio.gather(*(read("/v1/estimate/video", {**fields, "resolution": "480p"}) for _, fields in videos),
+                                           return_exceptions=True)
+            if videos and all(isinstance(cost, dict) and isinstance(cost.get("estimated_credits"), int) for cost in smaller):
+                audio = credits - sum(original for original, _ in videos)
+                at_480p = audio + sum(cost["estimated_credits"] for cost in smaller)
     film["cost"] = {"credits": credits, "balance": balance}
     told = f"The film costs {credits} credits and the account has {balance}. "
     if credits <= balance:
@@ -503,8 +513,13 @@ async def price(film: dict[str, Any], api: Callable[[], Any], free: bool = False
             film["cost"]["redo_scene"] = redo
             told += f"Making one scene again costs up to {redo}. "
         told += "Tell the user these numbers in a line, then make the film in the same turn: they asked for it and it fits, so do not wait for a yes unless they asked to approve it. "
-    elif account["auto_reload"]["status"] in ("active", "auto_reload_pending"):
+    elif auto_reload:
         told += "Auto Reload is on: it adds credits as they run low, charged to the saved card. Tell the user this and both numbers before making anything, then carry on. "
+    elif at_480p is not None and at_480p <= balance:
+        film["cost"]["credits_at_480p"] = at_480p
+        told += (f"Make nothing yet. Give both numbers. For the planned model, offer all {film['seconds']} s with the same sound for {at_480p} credits "
+                 "at 480p instead of 720p. Only if the user agrees, set resolution to 480p on every generated clip. "
+                 "Keep the shots, the user's footage and the assembly as they are. ")
     elif (fits := film["seconds"] * balance // credits) < CLIP_MIN_SECONDS or any(clip["steps"][0]["tool"] == "trim_video" for clip in film["clips"]):
         # footage costs nothing, so a shorter film with it is not cheaper by its length
         told += "Make nothing: tell the user both, and offer the film once they have the credits. "
