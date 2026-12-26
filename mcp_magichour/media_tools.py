@@ -129,6 +129,16 @@ def video_info(video: Path) -> dict:
     return info
 
 
+def audio_preview(video: Path, out: Path, start: float, end: float) -> bytes | None:
+    """Speech preview from the first audio track. It can end before the picture."""
+    if end - start > 65:   # 65 s of mono 16 kHz PCM fits in 2 MiB before base64
+        raise ValueError("For sound, choose up to 65 s with start_seconds and end_seconds. Check longer videos in parts.")
+    _ffmpeg(["-ss", f"{start:.3f}", "-i", str(video), "-t", f"{end - start:.3f}", "-map", "0:a:0",
+             "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(out)])
+    sound = out.read_bytes()
+    return sound if wav_seconds(sound) else None
+
+
 def contact_sheet(video: Path, out: Path, start: float = 0.0, end: float | None = None) -> tuple[list[float], dict]:
     """Frames of the video from `start` to `end`, evenly spaced, in one picture, left to right and then down, each marked with
     its second. Returns those seconds and the full file's properties, even when the sheet covers only a part."""
