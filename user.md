@@ -1,24 +1,24 @@
 # Magic Hour MCP user guide
 
-Use this guide if Magic Hour has a hosted MCP endpoint at:
+Use this URL to connect your assistant to Magic Hour.
 
 ```text
 https://mcp.magichour.ai/
 ```
 
-You do not need this repo. After setup, ask for an image, video, or audio result in plain
-English; the assistant handles the tool calls. For voice cloning, supply your
-own voice recording or one you have permission to use.
+You don’t need to download this repo. Ask for an image, video or audio result
+in plain English. For voice cloning, supply your own voice recording or one
+you have permission to use.
 
 ## What you need
 
-- A Magic Hour account for the Claude OAuth connector sign-in flow
-- For the Claude Code and Codex CLI bearer-token setup below, a Magic Hour API key
-- Claude, Claude Code, or Codex CLI
-- Enough credits for the generation you request
+Sign in to Magic Hour in your browser for Claude, Claude Code or Codex CLI.
+You don’t need to create an API key. Connecting and checking your balance are
+free. Generating media uses credits.
 
-Claude OAuth users sign in and select **Allow**; no manual key entry is needed.
-Keep API keys private. Real generations spend Magic Hour credits.
+For CI or a machine without browser access, follow the
+[API key setup](https://docs.magichour.ai/integration/model-context-protocol#set-an-api-key-in-your-shell).
+Keep keys out of chat and shared project files.
 
 ## Connect with Claude
 
@@ -33,52 +33,35 @@ Keep API keys private. Real generations spend Magic Hour credits.
 
 ## Connect with Claude Code
 
-```sh
-claude mcp add --scope user --transport http magic-hour https://mcp.magichour.ai/ --header "Authorization: Bearer YOUR_MAGIC_HOUR_API_KEY"
-```
-
-Start a new Claude Code session and ask it to call `get_account_info`.
-
-If `--scope user` is not supported, use project scope:
+If you already added the server with an API key, see
+[how to switch to browser sign-in](https://docs.magichour.ai/integration/model-context-protocol#claude-code).
 
 ```sh
-claude mcp add --scope project --transport http magic-hour https://mcp.magichour.ai/ --header "Authorization: Bearer YOUR_MAGIC_HOUR_API_KEY"
+claude mcp add --scope user --transport http magic-hour https://mcp.magichour.ai/
+claude mcp login magic-hour
 ```
+
+Check the account and permissions in your browser, select **Allow**, then start
+a new Claude Code session.
 
 ## Connect with Codex CLI
 
-Set your API key in the same shell where you will launch Codex.
-
-macOS/Linux:
+If you already use an API key for `magic-hour`, this command replaces that setup.
 
 ```sh
-export MAGIC_HOUR_API_KEY="YOUR_MAGIC_HOUR_API_KEY"
+codex mcp add magic-hour --url https://mcp.magichour.ai/
 ```
 
-PowerShell:
-
-```powershell
-$env:MAGIC_HOUR_API_KEY = "YOUR_MAGIC_HOUR_API_KEY"
-```
-
-Add the MCP server:
-
-```sh
-codex mcp add magic-hour --url https://mcp.magichour.ai/ --bearer-token-env-var MAGIC_HOUR_API_KEY
-```
-
-Start Codex from that same shell and ask it to call `get_account_info`.
+Codex starts sign-in automatically. Check the account and permissions in your
+browser, select **Allow**, then start a new Codex session.
 
 ## Verify API access before generating
 
-Use `get_account_info` to verify API authorization and inspect the account before
-generating. It does not validate a particular model, input or setting, or quote
-that request's credit cost. Tool discovery can work without credentials, and an
-invalid API key can still receive
-`pong`; only the account read checks actual API authorization. `Authentication
-required` means the bearer token is missing;
-an account `401` means authorization failed. Check the key and the environment
-that launched the agent before reinstalling anything. Keep account details private.
+Ask your assistant, “Use Magic Hour’s `get_account_info` to tell me my credit
+balance. Don’t generate anything.” A balance confirms access. A tool list or a
+`pong` response alone can’t confirm it. Keep account details private.
+
+This check doesn’t verify model access, validate your inputs or quote a price.
 
 Before a paid request, choose the model, duration, resolution and audio settings
 using the [model directory](https://docs.magichour.ai/api-reference/models) and
@@ -171,9 +154,8 @@ image, audio, and video files.
 ## Troubleshooting
 
 - If tools do not appear, restart the client after adding the server.
-- If auth fails, verify your API key and the
-  `Authorization: Bearer YOUR_MAGIC_HOUR_API_KEY` header.
-
-- If Codex cannot see the server, launch it from the shell where
-  `MAGIC_HOUR_API_KEY` is set.
+- If you closed the browser before approving, run `claude mcp login magic-hour`
+  or `codex mcp login magic-hour` to finish signing in.
+- If you chose API key setup and get `Authentication required` or a `401`, check
+  the key and launch your client from the shell where `MAGIC_HOUR_API_KEY` is set.
 - If the assistant returns only a project `id`, ask for the finished result.
