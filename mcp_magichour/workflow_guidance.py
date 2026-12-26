@@ -114,14 +114,22 @@ WORKFLOWS = {
     },
     "video-generator": {
         "title": "Generate a new video from a text prompt",
-        "input": "A description of a new scene; use image-to-video when a specific reference image matters.",
+        "input": "Describe one new shot. Optionally supply a photo of the subject to show in that shot.",
         "product_url": f"{SITE}/products/ai-video-generator",
         "api_docs_url": f"{DOCS}/api-reference/video-projects/text-to-video",
         "creation_tool": "create_video_from_text",
         "steps": [
-            "Use text-to-video for a new scene without a required likeness; use an image reference and image-to-video when identity must stay consistent.",
+            "If the photo should be the first frame, follow the image-to-video guide and use create_video_from_image instead. "
+            "For a new view of the same subject, use references. For a prompt alone, omit references.",
+            "For example, mention @bottle in style.prompt and set name to bottle in a references entry. "
+            "For an upload, include its file_path in that entry. If reference_images is available, pass the photo there "
+            "and use image_index instead of file_path. The first photo is 1.",
             "Specify the subject, one action, camera move, framing and mood. Request only audio and duration supported by the selected model.",
-            "Call create_video_from_text, then wait_for_video_project with the returned id and review the actual result.",
+            "Check model access separately from price. For example, minimax-h3 at 480p supports a five-second shot with a photo on Free. "
+            "Keep any model or resolution the user chose.",
+            "For references, set has_references to true if estimate_video lists it. Set has_video_reference to true only for a video reference. "
+            "If the estimator cannot include a photo, name the same supported model in both calls. The defaults can differ.",
+            "For the new shot, call create_video_from_text once. Keep its id for wait_for_video_project and review the finished shot.",
         ],
         "example_request": "Create a short cinematic scene of a tiny astronaut discovering a glowing forest inside a glass bottle, with a slow orbiting camera.",
         "follow_up": "Edit or subtitle the accepted result instead of paying to regenerate unchanged footage.",
