@@ -273,6 +273,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
         problems.append(f"The story makes {len(groups)} clips; the most is 10. Make it shorter.")
     if unknown:   # the prompts need every subject's looks
         return {"ok": False, "problems": problems}
+    requested_frames: set[str] = set()
     for n, group in enumerate(groups):
         beats, at, shots = [story.beats[i] for i in group], 0, []
         several = len(cut.intersection(group)) > 1
@@ -308,17 +309,23 @@ def plan(story: FilmStory) -> dict[str, Any]:
                     for c, g in enumerate(groups[:n]) for i in g]   # a medium shot has the face and the clothes
             while missing := (set().union(*map(shows, group)) & set().union(*(who for _, _, who, _ in seen))).difference(*(who for _, _, who in frames)):
                 frames.append(max(seen, key=lambda shot: (len(missing & shot[2]), -len(shot[2] - set().union(*map(shows, group))), shot[3]))[:3])
+        # One upload per source frame. Names like Before1 and image 1 are local to each shot.
+        steps, frame_paths = [], []
+        for c, second, _ in frames:
+            key = f"clip {c} at {second:g} s"
+            if key not in requested_frames:
+                steps.append({"tool": "get_first_frame", "arguments": {"id": f"<id of clip {c}>", "at_seconds": second}, "for": key})
+                requested_frames.add(key)
+            frame_paths.append(f"<file_path of the frame for {key}>")
         if photo := beats[0].photo:
-            steps = []
             photo_args: dict[str, Any] = {"aspect_ratio": story.aspect_ratio, "seconds": seconds, "motion": photo.motion}
             if photo.source == "generate":
                 # The same people and places as in motion shots, from the user's references or an earlier frame.
                 paths = [pictures[name] for name in pictured]
                 guides = [f"Image {i + 1} shows {name}." for i, name in enumerate(pictured)]
-                for c, second, who in frames:
+                for path, (_, _, who) in zip(frame_paths, frames):
                     ref = f"image {len(paths) + 1}"
-                    steps.append({"tool": "get_first_frame", "arguments": {"id": f"<id of clip {c}>", "at_seconds": second}, "for": ref})
-                    paths.append(f"<file_path of the frame for {ref}>")
+                    paths.append(path)
                     guides.append(f"Keep {', '.join(name for name in names if name in who)} as in {ref}.")
                 if len(paths) > 2:
                     problems.append(f"Beat {group[0] + 1} needs {len(paths)} pictures. A generated photo takes at most two. Supply a finished photo or split the beat.")
@@ -372,11 +379,10 @@ def plan(story: FilmStory) -> dict[str, Any]:
             ]
         else:
             references = [{"name": tags[name], "file_path": pictures[name]} for name in pictured] + [
-                {"name": tag, "file_path": f"<file_path of the frame for {tag}>"} for tag in earlier]
-            steps = [*({"tool": "get_first_frame", "arguments": {"id": f"<id of clip {c}>", "at_seconds": second}, "for": tag}
-                       for tag, (c, second, _) in zip(earlier, frames)), {"tool": "create_video_from_text", "arguments": {
+                {"name": tag, "file_path": path} for tag, path in zip(earlier, frame_paths)]
+            steps.append({"tool": "create_video_from_text", "arguments": {
                 "end_seconds": seconds, "aspect_ratio": story.aspect_ratio, "style": {"prompt": prompt}, **chosen,
-                **({"references": references} if references else {})}}]
+                **({"references": references} if references else {})}})
         clips.append({"clip": n + 1, "beats": [i + 1 for i in group], "seconds": seconds, "steps": steps})
         if story.free and seconds > FREE_CLIP_SECONDS and not footage:   # one beat longer than a clip
             problems.append(f"Clip {n + 1} (from beat {group[0] + 1}) is {seconds} s; a Free account makes {FREE_CLIP_SECONDS} s at most. Split the beat into beats that continue.")
@@ -488,8 +494,9 @@ def plan(story: FilmStory) -> dict[str, Any]:
         "how": (
             ("Make the footage clips first: trim_video keeps only what the video has, so if one comes out shorter than its beat, "
              "plan again with that length before anything is generated. " if any(b.footage for b in story.beats) else "") +
-            "Make the clips: run each clip's steps, then wait_for_video_project, and keep its id. A clip whose steps take a frame "
-            "of another clip needs that clip finished; the others can be made at the same time. Look at that clip first: where someone's clothes, hair or "
+            "Make the clips: run each clip's steps, then wait_for_video_project, and keep its id. "
+            + ("Keep each file_path from get_first_frame and use it wherever the plan names that clip and second. " if requested_frames else "")
+            + "Clips that need a frame must wait for it. The others can run in parallel. Look at the source clip first: where someone's clothes, hair or "
             "things came out unlike the prompt's words, change those words in the later clips' prompts to what it shows. "
             + (f"Tell the user before making anything that these clips are photos: {', '.join(map(str, photos))}. "
                "Only their framing can change. They have no action or location sound. Use estimate_image for changes to "
