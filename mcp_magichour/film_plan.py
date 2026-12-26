@@ -305,14 +305,17 @@ def plan(story: FilmStory) -> dict[str, Any]:
             # the interns' sentence; music is one track for the whole film, added at assembly
             f"Sound: only {'the voices and ' if any(beat.said_by for beat in beats) else ''}the sounds of the scene itself. No music.",
         ])
-        if footage:   # the user's own video, cut to its beat and set to the film's shape: nothing is generated
+        if footage:   # the user's own video, cut to its beat
             start = beats[0].footage_start
             steps = [{"tool": "trim_video", "arguments": {
                 **({"video": f"<the video the user attached for beat {group[0] + 1}>"} if footage == "attached" else {"id": footage}),
-                "start_seconds": start, "end_seconds": start + seconds}},
-                {"tool": "wait_for_video_project", "arguments": {"id": "<id from trim_video>"}},   # reframe reads a finished project
-                # crop when the next clip starts from its last frame: a fill's blurred bars would carry into it
-                {"tool": "reframe_video", "arguments": {"id": "<id from trim_video>", "aspect_ratio": story.aspect_ratio, **({"fit": "crop"} if held else {})}}]
+                "start_seconds": start, "end_seconds": start + seconds}}]
+            # Assembly fits the other clips to the first. Only reframe ahead of time to set that shape or
+            # to give a continuation its first frame without blurred bars.
+            if n == 0 or held:
+                steps += [
+                    {"tool": "wait_for_video_project", "arguments": {"id": "<id from trim_video>"}},
+                    {"tool": "reframe_video", "arguments": {"id": "<id from trim_video>", "aspect_ratio": story.aspect_ratio, **({"fit": "crop"} if held else {})}}]
         elif carried:
             steps = [
                 {"tool": "get_last_frame", "arguments": {"id": f"<id of clip {n}>"}},
