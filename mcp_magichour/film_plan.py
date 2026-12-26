@@ -12,7 +12,7 @@ from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field, model_validator
 
 from .chatgpt_media import VOICES
-from .media_tools import HAN, HANGUL, KANA, NO_SPACES, PIECES, STOPS, TEXT_SIZES, check_text
+from .media_tools import HAN, HANGUL, KANA, TEXT_SIZES, check_text
 from .openapi_auth import current_authorization_header
 from .openapi_policies import VIDEO_QUOTE_TOOLS
 
@@ -67,6 +67,8 @@ class FilmSubject(BaseModel, extra="forbid"):
 
 def caption_phrases(line: str) -> list[str]:
     """Cut a spoken line at a pause when it would be too long for one caption."""
+    from .media_tools import NO_SPACES, PIECES, STOPS
+
     parts = PIECES.findall(line)   # where the renderer can break a line, including between Chinese and Japanese characters
 
     def fits(text: str) -> bool:
@@ -569,13 +571,13 @@ def register_film_plan(mcp: FastMCP, api: Callable[[], Any]) -> None:
             "it is free, and the plan it returns is the one the tools can make. Any other single shot goes straight to create_video_from_text. "
             "Photos of its people or products go in as the subjects' pictures, the user's own videos as beats' footage and music "
             "they attached as own_music; other reference files are not for this tool. "
-            "For captions set caption_speech once on the story. Use it for social video unless the user wants none. "
             "Call get_account_info first: on the Free tier set free, or the longer clips are refused, and plan 10 s unless the user names a length: that is one clip, "
             "and Free credits seldom cover more. Write the story "
             "as beats first. With no story from the user, write one: a hook first, in the first 2 seconds, then the body, then the close, with no slow "
             "opening and no logo first; one person, one place in time and one point rather than a list of benefits; end on the payoff; "
             "for an ad, aim the hook and the close at its audience and end on a call to action in the narrator's line, with "
             "no made-up price, date or web address; for an explainer or a list, one point per beat. Fill the length: no stretching, no pauses. "
+            "For captions set caption_speech once on the story. Use it for social video unless the user wants none. "
             "The plan comes back with its price and the account's balance. "
             "Does not generate media or spend credits; the clips and sound it lists do."
         ),
