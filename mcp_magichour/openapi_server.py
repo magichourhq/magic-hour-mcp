@@ -757,6 +757,13 @@ def register_custom_tools(mcp: FastMCP) -> None:
         aspect_ratio: Annotated[Literal["16:9", "9:16", "1:1"] | None, Field(description=(
             "Omit for the shape of the photo. Set to match the rest of the film."
         ))] = None,
+        crop_box: Annotated[list[Annotated[float, Field(ge=0, le=1)]] | None, Field(
+            min_length=4, max_length=4, description=(
+                "Keep just this rectangle before fitting the shape and moving the camera. Give [left, top, right, bottom] "
+                "as fractions of the upright picture from 0 to 1. For example [0, 0, 0.5, 1] keeps the left half. "
+                "Omit to start with the whole picture."
+            ),
+        )] = None,
         fit: Annotated[Literal["auto", "crop", "fill"], Field(description=(
             "When changing shape, crop cuts the edges and fill keeps the whole photo over a blurred copy. "
             "Auto uses fill if cropping would lose more than 20% of the photo, as in reframe_video."
@@ -774,7 +781,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
             if video_id:
                 frame = out.with_name("frame.png")
                 photo = media_tools.last_frame(photo, frame) if at_seconds == "last" else media_tools.first_frame(photo, frame, at_seconds)
-            return media_tools.photo_clip(photo, out, seconds, motion, aspect_ratio, fit)
+            return media_tools.photo_clip(photo, out, seconds, motion, aspect_ratio, fit, crop_box)
 
         if video_id:
             return await _edit_video([video_id], None, edit, name="Photo clip")

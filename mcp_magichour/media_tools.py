@@ -774,7 +774,8 @@ PICTURE_PLACES = {"top_left": ("{m}", "{m}"), "top_right": ("W-w-{m}", "{m}"), "
                   "bottom_right": ("W-w-{m}", "H-h-{m}"), "center": ("(W-w)/2", "(H-h)/2")}
 
 
-def photo_clip(picture: Path, out: Path, seconds: float, motion: str, aspect: str | None, fit: str = "auto") -> Path:
+def photo_clip(picture: Path, out: Path, seconds: float, motion: str, aspect: str | None, fit: str = "auto",
+               crop_box: list[float] | None = None) -> Path:
     """A silent shot of one photograph. A moving crop never redraws the subject or its lettering."""
     from PIL import Image, ImageFilter, ImageOps
 
@@ -786,6 +787,11 @@ def photo_clip(picture: Path, out: Path, seconds: float, motion: str, aspect: st
             if getattr(source, "is_animated", False):
                 raise ValueError("Use one still image. For a moment in a video, give its project ID and at_seconds.")
             photo = ImageOps.exif_transpose(source)
+            if crop_box is not None:
+                left, top, right, bottom = (round(n * side) for n, side in zip(crop_box, photo.size * 2))
+                if right <= left or bottom <= top:
+                    raise ValueError("crop_box must have a positive width and height in pixels. Give [left, top, right, bottom].")
+                photo = photo.crop((left, top, right, bottom))
             if aspect:
                 size = {"16:9": (1280, 720), "9:16": (720, 1280), "1:1": (1080, 1080)}[aspect]
             else:
