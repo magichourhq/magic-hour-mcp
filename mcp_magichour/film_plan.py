@@ -9,7 +9,7 @@ from typing import Annotated, Any, Literal
 
 from fastmcp import FastMCP
 from mcp.types import ToolAnnotations
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field
 
 from .chatgpt_media import VOICES
 from .media_tools import HAN, HANGUL, KANA, TEXT_SIZES, check_text
@@ -121,8 +121,7 @@ class FilmBeat(BaseModel, extra="forbid"):
         "text says what it shows, for a next beat that continues from its last frame."))
     footage_start: float = Field(0, ge=0, description="Where in the user's video this beat's part starts, in seconds.")
 
-    @model_validator(mode="after")
-    def once(self) -> "FilmBeat":
+    def omit_repeated_title(self) -> None:
         """No line on screen that says what the beat's caption says: three of five words the same. A name of one or two words may be both."""
         letters = lambda words: "".join(filter(str.isalnum, words.lower()))
         if self.words and self.says and self.captions:
@@ -130,12 +129,13 @@ class FilmBeat(BaseModel, extra="forbid"):
             new = lambda line: [word for word in line.split() if letters(word) not in heard]
             same = lambda line: letters(line) in letters(self.says) or len(new(line)) <= 0.4 * len(line.split()) and not re.search(r"\d", "".join(new(line)))   # $12, heard as twelve dollars, stays
             self.words = "\n".join(line for line in self.words.split("\n") if len(line.split()) < 3 or not same(line)) or None
-        return self
 
 
-CaptionStyle = Annotated[Literal["highlight", "plain"], Field(description=(
+CaptionStyle = Annotated[Literal["highlight", "plain", "srt"], Field(description=(
     "How to show the supplied captions. Highlight marks each word in yellow as it is spoken. Use plain for translations "
-    "or when the user wants steady subtitles. Each phrase stays white and uses normal size even on a vertical video."))]
+    "or when the user wants steady subtitles. Each phrase stays white and uses normal size even on a vertical video. "
+    "Use srt for editable subtitles. Supply caption phrases as usual. The film keeps titles but has no added subtitles on the picture. "
+    "Save subtitles_srt from the assemble_film response as a UTF-8 .srt file. It is not in the later project status."))]
 
 
 class FilmStory(BaseModel, extra="forbid"):
@@ -234,6 +234,9 @@ def plan(story: FilmStory) -> dict[str, Any]:
     voices = {s.name: s.sounds_like for s in story.subjects if s.sounds_like}
     unknown = sorted({name for beat in story.beats for name in beat.subjects} - set(looks))
     problems = [f"Beats name subjects that are not listed: {', '.join(unknown)}."] if unknown else []
+    srt = story.caption_style == "srt"
+    if srt and not any(phrase.strip() for beat in story.beats for phrase in beat.captions):
+        problems.append("For SRT, supply captions on the beats with spoken lines.")
     if story.beats[0].continues:
         problems.append("Beat 1 cannot continue: nothing comes before it.")
     problems += [f"Beat {n + 1} has footage, so it cannot continue: the user's video is a clip of its own." for n, beat in enumerate(story.beats) if beat.footage and beat.continues]
@@ -394,7 +397,9 @@ def plan(story: FilmStory) -> dict[str, Any]:
     frame = {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080)}[story.aspect_ratio]
     size = "large" if story.aspect_ratio == "9:16" else "normal"   # read on a phone
     for n, beat in enumerate(story.beats):   # what assemble_film would refuse, after every clip is made
-        for kind, drawn in (("words", [beat.words] if beat.words else []), ("captions", beat.captions)):
+        if not srt:
+            beat.omit_repeated_title()
+        for kind, drawn in (("words", [beat.words] if beat.words else []), ("captions", [] if srt else beat.captions)):
             try:
                 for text in drawn:
                     check_text(text, frame, TEXT_SIZES["normal"])   # a large one that does not fit is drawn at this size
@@ -415,7 +420,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
     if lines:
         last["narration"] = [{"id": f"<id for the line of beat {n}>", "clip": where[n - 1][0], "at": where[n - 1][1],
                               **({"captions": story.beats[n - 1].captions} if story.beats[n - 1].captions else {})} for n, _, _ in lines]
-    high = story.name_on_product and any(beat.captions for beat in story.beats)
+    high = not srt and story.name_on_product and any(beat.captions for beat in story.beats)
     if high:
         heard = " ".join([says for _, _, says in spoken] + [phrase for beat in story.beats for phrase in beat.captions]).lower().replace("-", " ")
         for n in range(99, 0, -1):   # twelve hours is 12 hours
@@ -429,8 +434,8 @@ def plan(story: FilmStory) -> dict[str, Any]:
         last["texts"] = texts
     if high:
         last["captions_high"] = True
-    if story.caption_style == "plain":
-        last["caption_style"] = "plain"
+    if story.caption_style != "highlight":
+        last["caption_style"] = story.caption_style
     if story.own_music:
         last["music"] = "<the music the user attached>"
     elif story.music:
@@ -454,6 +459,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
                "If a chosen model makes no sound, drop audio. ") +
             "Run the sound steps and wait_for_audio_project. Then call assemble, if there is one, with the ids filled in and "
             "clips_talk listing every clip in which people speak, such as [1, 3], the user's footage included. "
+            + ("Save subtitles_srt from that response as a UTF-8 .srt file and deliver it with the film. " if srt else "")
             + ("Assemble with these texts only: words of yours that are not among them were left out because the captions are there. " if high else "")
             + (f"The user's music must last the film, {total} s; a shorter track stops early, so tell the user. " if story.own_music else "") +
             "Before you assemble, look at each clip with look_at_video. If a shot in it is wrong and the story holds without it, cut it out: trim_video "
