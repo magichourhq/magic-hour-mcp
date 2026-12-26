@@ -12,7 +12,7 @@ from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field, model_validator
 
 from .chatgpt_media import VOICES
-from .media_tools import HAN, HANGUL, KANA, TEXT_SIZES, check_text
+from .media_tools import HAN, HANGUL, KANA, NO_SPACES, PIECES, STOPS, TEXT_SIZES, check_text
 from .openapi_auth import current_authorization_header
 from .openapi_policies import VIDEO_QUOTE_TOOLS
 
@@ -65,6 +65,34 @@ class FilmSubject(BaseModel, extra="forbid"):
         "warm and low, slow, Texan accent)."))
 
 
+def caption_phrases(line: str) -> list[str]:
+    """Cut a spoken line at a pause when it would be too long for one caption."""
+    parts = PIECES.findall(line)   # where the renderer can break a line, including between Chinese and Japanese characters
+
+    def fits(text: str) -> bool:
+        return len(text.split()) <= 5 and len(text) <= (12 if re.search(f"[{NO_SPACES}]", text) else 28)
+
+    phrases = []
+    while parts:
+        end, pause = 1, 0
+        for i in range(1, len(parts) + 1):
+            text = "".join(parts[:i]).strip()
+            if not fits(text):
+                break
+            end = i
+            if text.endswith(tuple(STOPS)):
+                pause = i
+        if end < len(parts):
+            half = len(parts) // 2
+            if pause:
+                end = pause
+            elif half < end and fits("".join(parts[half:]).strip()):   # two even phrases rather than five words and one
+                end = half
+        phrases.append("".join(parts[:end]).strip())
+        del parts[:end]
+    return phrases
+
+
 class FilmBeat(BaseModel, extra="forbid"):
     # The wording of these two comes from the interns' test runs: an umbrella came from nowhere in a close-to-wide clip, a man
     # rose into the air with the plane in a clip of seven actions, a 12 s flight written as one beat with its take-off gave 4 s of flight.
@@ -105,10 +133,8 @@ class FilmBeat(BaseModel, extra="forbid"):
         "speaker's face is seen, and leave the talking out of text: it is what they do as they say it. "
         "A presenter is not on screen all the time: between their lines, beats of 2 or 3 s with no line show the thing itself, very close, doing what they just said (the ice sliding out of the bottle)."))
     captions: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default=[], max_length=40, description=(
-        "For a video for social media in which anyone speaks, unless the user wants none (many watch with the sound off), and whenever the user wants captions or subtitles: says, word for word, cut where a speaker would take a breath into phrases of "
-        "2 to 5 words (up to 28 letters, or 12 Chinese or Japanese characters). Assembly shows each while it is said. For subtitles "
-        "in another language, the translation of says, cut the same way. Every beat with says gets them, "
-        "a character's lines too."))
+        "Omit when caption_speech is on. To translate this line or choose its breaks, give the phrases here, in order, "
+        "2 to 5 words each (up to 28 letters, or 12 Chinese or Japanese characters). An empty list leaves this line uncaptioned."))
     words: str | None = Field(None, max_length=200, description=(
         "Words on screen for this beat (a title, a price, a call to action), drawn over the film at assembly, spelled as given. In a video for "
         "social media beat 1 has the hook, 3 to 7 words that make sense with the sound off, not the brand's name. A new line for each part (the name, the date, the place), no dots or bars between them; no sentence that is said at that moment; "
@@ -145,6 +171,10 @@ class FilmStory(BaseModel, extra="forbid"):
         "The shots, in order. They are made together in clips of up to 15 s (10 s on a Free account), cuts included; the film has at most 10 clips. "
         "A 15 s video for social media is 5 to 7 beats and five lines: at 2.5 words a second three lines fill 10 s, and stretched over 15 s they leave "
         "4 to 7 s in which nobody speaks. With less to say, make it 10 s, not slower. A face is seen in at least one beat, not hands only."))
+    caption_speech: bool = Field(False, description=(
+        "True for social videos unless the user wants none, and whenever they ask for captions. Shows every spoken line, "
+        "narration and dialogue, word for word in short phrases. A beat's own captions take precedence, even an empty list. "
+        "For subtitles in another language, give the translation in each speaking beat's captions instead."))
     free: bool = Field(False, description=(
         f"True when get_account_info's tier is Free: its videos are at most {FREE_CLIP_SECONDS} s, so the film is made in shorter clips."))
     voice: str | None = Field(None, description=(
@@ -159,6 +189,15 @@ class FilmStory(BaseModel, extra="forbid"):
     name_on_product: bool = Field(False, description=(
         "True when a product with a name or logo printed on it is shown: captions then go above the middle, not over it, and in a beat "
         "with captions only words of one or two, or a number the narrator never says, are shown, so that two texts do not crowd it."))
+
+    @model_validator(mode="after")
+    def caption_lines(self) -> "FilmStory":
+        if self.caption_speech:
+            self.beats = [
+                FilmBeat(**beat.model_dump(exclude={"captions"}), captions=caption_phrases(beat.says))
+                if beat.says and "captions" not in beat.model_fields_set else beat for beat in self.beats
+            ]
+        return self
 
 
 def actions(beat: FilmBeat) -> int:
@@ -530,6 +569,7 @@ def register_film_plan(mcp: FastMCP, api: Callable[[], Any]) -> None:
             "it is free, and the plan it returns is the one the tools can make. Any other single shot goes straight to create_video_from_text. "
             "Photos of its people or products go in as the subjects' pictures, the user's own videos as beats' footage and music "
             "they attached as own_music; other reference files are not for this tool. "
+            "For captions set caption_speech once on the story. Use it for social video unless the user wants none. "
             "Call get_account_info first: on the Free tier set free, or the longer clips are refused, and plan 10 s unless the user names a length: that is one clip, "
             "and Free credits seldom cover more. Write the story "
             "as beats first. With no story from the user, write one: a hook first, in the first 2 seconds, then the body, then the close, with no slow "
