@@ -232,6 +232,20 @@ def _customize_openapi_tool(route: Any, component: Any) -> None:
         component.parameters.setdefault("additionalProperties", False)
 
 
+def _curated_voice_page(result: ToolResult, allowed: list[str]) -> ToolResult:
+    page = result.structured_content
+    if result.is_error or not page or "voices" not in page:
+        return result
+    # The API lists the curated presets in generator order, then the legacy voices.
+    # Stop even when the last preset lands exactly at the end of a page.
+    ids = set(allowed)
+    voices = [voice for voice in page["voices"] if voice["id"] in ids]
+    if voices and len(voices) == len(page["voices"]) and voices[-1]["id"] != allowed[-1]:
+        return result
+    # Rebuild both the text and structured result so neither offers an unusable choice.
+    return ToolResult(structured_content={**page, "voices": voices, "next_cursor": None}, meta=result.meta)
+
+
 class _ChatGPTMediaMiddleware(ToolMiddleware):
     async def on_list_tools(
         self, context: MiddlewareContext[mt.ListToolsRequest],
@@ -250,6 +264,15 @@ class _ChatGPTMediaMiddleware(ToolMiddleware):
     ) -> ToolResult:
         if context.message.name in CHATGPT_CHECKOUT_TOOLS and is_openai_request(context):
             raise ToolError("Check the connected account's balance and keep the original request for later.")
+        if context.message.name == "voices_list" and is_openai_request(context):
+            result = await call_next(context)
+            server = context.fastmcp_context.fastmcp if context.fastmcp_context else None
+            generator = await server.get_tool("ai_voice_generator_create_audio") if server else None
+            allowed = []
+            if generator:
+                schema = with_curated_voices(generator, context).parameters
+                allowed = schema["properties"]["style"]["properties"]["voice_name"]["enum"]
+            return _curated_voice_page(result, allowed)
         in_chatgpt = is_chatgpt_request(context)
         if in_chatgpt and context.message.name == "get_upload_urls":
             raise ToolError(
