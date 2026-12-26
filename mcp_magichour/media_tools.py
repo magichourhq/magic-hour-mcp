@@ -687,7 +687,9 @@ def add_text(video: Path, texts: list[dict], out: Path, short_side: int = 0) -> 
         listed.write_text("ffconcat version 1.0\n" + "".join(f"file {png.name}\noption framerate 100\nduration {seconds:.2f}\n" for png, seconds in shown))
         inputs += ["-f", "concat", "-safe", "0", "-i", str(listed)]
         chain.append(f"[{f'v{n - 1}' if n else 'v'}][{n + 1}:v]overlay=shortest=1[v{n}]")
-    chain.append(f"[{f'v{len(tracks) - 1}' if tracks else 'v'}]scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p[out]")   # x264 needs even sides
+    # join already accounts for the input pixel shape. Keep the rounded film size when a player displays it.
+    square = ",setsar=1" if short_side else ""
+    chain.append(f"[{f'v{len(tracks) - 1}' if tracks else 'v'}]scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p{square}[out]")   # x264 needs even sides
     _ffmpeg([*inputs, "-filter_complex", ";".join(chain), "-map", "[out]", "-map", "0:a:0?", *H264, "-c:a", "aac", str(out)])
     return out
 
