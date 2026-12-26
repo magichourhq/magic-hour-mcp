@@ -212,14 +212,16 @@ def frame_filter(width: int, height: int, target_w: int, target_h: int, how: str
 
 
 def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int] | None = None, gains: list[float] | None = None,
-         up_to: int = 0, lengths: list[float] | None = None, clip_seconds: list[float | None] | None = None) -> Path:
+         up_to: int = 0, lengths: list[float] | None = None, clip_seconds: list[float | None] | None = None,
+         fade_ambience: bool = False) -> Path:
     """Hard cuts, in the order given. Every clip is fitted to `size` (default: the first clip's size) and to the first clip's frame rate, and gets a sound track.
     A clip of another shape is cropped to fill the frame, or filled with a blur when a crop loses too much (frame_filter).
     up_to: without `size`, a later clip larger than the first raises the frame, keeping the first clip's shape, to that
     clip's long side, stopping at a long side of up_to and a short side of 9/16 of it (1280: 720p).
     audio=False: every clip is made silent. gains: dB for each clip's sound. lengths: gets the seconds each clip lasts in the film: a generated
     clip's file is up to 0.13 s longer than its picture, which put the later lines and words of a film half a second late.
-    clip_seconds: fit a clip to its planned length, keeping its last action and changing the sound's speed without changing pitch."""
+    clip_seconds: fit a clip to its planned length, keeping its last action and changing the sound's speed without changing pitch.
+    fade_ambience: soften room tone and effects where they meet a clip with no audio track, such as a photo."""
     infos = [probe(f) for f in files]
     if any(not i["width"] for i in infos):
         raise ValueError("Some files have no picture.")
@@ -239,16 +241,22 @@ def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int]
         for i, (file, info) in enumerate(zip(files, infos)):
             part = Path(folder) / f"part{i}.mov"
             seconds = info["seconds"]
-            timing = tempo = ""
+            timing = filters = ""
             if clip_seconds and (target := clip_seconds[i]) is not None and target != seconds:
                 speed = seconds / target
                 # Cover the small gap when the audio track is longer than the picture. -t stops both at the cut.
                 timing = f"settb=AVTB,setpts=(PTS-STARTPTS)/{speed:.8f},tpad=stop_mode=clone:stop_duration=0.2,"
-                tempo = f"atempo={speed:.8f},"
+                filters = f"atempo={speed:.8f},"
                 seconds = target
+            if fade_ambience and info["audio"] and seconds:
+                fade = min(0.3, seconds / 4)
+                if i and not infos[i - 1]["audio"]:
+                    filters += f"afade=t=in:d={fade:.3f},"
+                if i + 1 < len(infos) and not infos[i + 1]["audio"]:
+                    filters += f"afade=t=out:st={seconds - fade:.3f}:d={fade:.3f},"
             silent = ["-i", str(file), "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-map", "0:v:0", "-map", "1:a:0", "-shortest"]
             # apad + -shortest: the sound ends with the picture, or the next clip would start late and the picture freeze
-            sound = ["-i", str(file), "-af", f"{tempo}volume={gains[i] if gains else 0:.2f}dB,apad", "-shortest"] if audio and info["audio"] else silent
+            sound = ["-i", str(file), "-af", f"{filters}volume={gains[i] if gains else 0:.2f}dB,apad", "-shortest"] if audio and info["audio"] else silent
             graph, _ = frame_filter(info["width"], info["height"], width, height)
             # -t: -shortest alone let the endless sound of a still 1080p card run 15 s past its 3 s picture
             length = ["-t", f"{seconds:.3f}"] if seconds else []

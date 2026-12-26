@@ -876,6 +876,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
             clips, sounds = sources[:len(ids)], sources[len(ids):]
             lengths: list[float] = []
             film = media_tools.join(clips, out.with_name("joined.mp4"), up_to=1280, lengths=lengths, clip_seconds=clip_seconds,
+                                    fade_ambience=bool(sounds) and not clips_talk and not spoken,
                                     gains=media_tools.speech_gains(clips, talking, bool(under)) if talking else None)
             # from the clips as they came out: a clip a little shorter or longer than planned does not move the later lines and words off their pictures
             drawn: list[dict[str, Any]] = []
