@@ -503,7 +503,8 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "Shows you a video: 12 to 16 frames of it in one picture, in order, each marked with its second. Use it to check a "
             "generated clip before it goes into a film, to check a finished film, or to find the seconds to cut or change in the "
             "user's video. The video is a completed Magic Hour video project (id) or a video attached in ChatGPT (video, up to 200 MiB). "
-            "start_seconds and end_seconds look closer at one part. Pictures only, no sound. Read-only and free."
+            "start_seconds and end_seconds look closer at one part. Reports the full file's length, size in pixels, frame rate "
+            "and whether it has an audio track. The preview has no sound. Read-only and free."
         ),
         meta={"openai/fileParams": ["video"]},
         annotations=ToolAnnotations(title="Look at a video", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False),
@@ -517,19 +518,22 @@ def register_custom_tools(mcp: FastMCP) -> None:
         _one_video(id, video)
         given = id or await _attachment(video, "video")
 
-        def look(source: Path, folder: Path) -> tuple[bytes, list[float], list[float]]:
-            times = media_tools.contact_sheet(source, folder / "sheet.jpg", start_seconds, end_seconds)
-            return (folder / "sheet.jpg").read_bytes(), times, media_tools.cut_times(source)
+        def look(source: Path, folder: Path) -> tuple[bytes, list[float], list[float], dict]:
+            times, info = media_tools.contact_sheet(source, folder / "sheet.jpg", start_seconds, end_seconds)
+            return (folder / "sheet.jpg").read_bytes(), times, media_tools.cut_times(source), info
 
         async with _pooled("api", build_api_client) as api, _pooled("files", build_files_client) as files:
             try:
-                sheet, times, cuts = await _from_project_video(api, files, given, look)
+                sheet, times, cuts, info = await _from_project_video(api, files, given, look)
             except ValueError as error:
                 raise ToolError(str(error)) from None
         listed = lambda seconds: ", ".join(f"{at:g}" for at in seconds)
+        rate = f", {info['fps']:g} fps" if info["fps"] else ""
+        audio = "an audio track" if info["audio"] else "no audio track"
+        details = f"The full file runs {info['seconds']:.3f} s at {info['width']}×{info['height']}{rate}, with {audio}. "
         shots = f"The video cuts to another shot at {listed(cuts)} s. " if cuts else ""
         return ToolResult(content=[
-            TextContent(type="text", text=f"Frames at {listed(times)} s, left to right, then down. {shots}{LOOK_FOR}"),
+            TextContent(type="text", text=f"{details}Frames at {listed(times)} s, left to right, then down. {shots}{LOOK_FOR}"),
             _media_content("image", sheet, "image/jpeg")])
 
     @mcp.tool(
