@@ -49,8 +49,9 @@ def framing(text: str) -> set[str]:
 
 class FilmPhoto(BaseModel, extra="forbid"):
     source: str = Field(min_length=1, description=(
-        "An image project ID, 'attached' for the user's still photo in ChatGPT, or 'generate' for a new image of the "
-        "moment described in text. Only generate a real product or person with their picture in subjects."))
+        "An image project ID, 'attached' for the user's still photo in ChatGPT, 'last_frame' for the previous clip's "
+        "final picture, or 'generate' for a new image of the moment described in text. For an end card over the exact "
+        "result of an action use 'last_frame' with motion 'still'. Only generate a real product or person with their picture in subjects."))
     motion: Literal["push_in", "pull_out", "still"] = Field("push_in", description=(
         "Move the camera gently in or out, or hold still. A move crops up to 5% on each edge."))
     fit: Literal["auto", "crop", "fill"] = Field("auto", description=(
@@ -254,7 +255,9 @@ def plan(story: FilmStory) -> dict[str, Any]:
         if beat.photo:
             if beat.footage or beat.footage_start or beat.continues or beat.said_by or beat.sounds:
                 problems.append(f"Beat {n} is a silent photo clip. Leave out footage, footage_start, continues, said_by and sounds. For a narrator, use says.")
-            if beat.photo.source in ("generate", "attached") and beat.photo.output_index != 1:
+            if beat.photo.source == "last_frame" and n == 1:
+                problems.append("Beat 1 has no previous clip. Use a photo or a video before last_frame.")
+            if beat.photo.source in ("generate", "attached", "last_frame") and beat.photo.output_index != 1:
                 problems.append(f"Beat {n}: output_index is for an existing image project.")
             if beat.photo.source.startswith(("api-assets/", "https://", "http://")):
                 problems.append(f"Beat {n}: use the photo's image project ID or 'attached' for a ChatGPT photo. Put reference paths in subjects.")
@@ -335,6 +338,8 @@ def plan(story: FilmStory) -> dict[str, Any]:
                     "style": {"prompt": prompt}, **({"assets": {"image_file_paths": paths}} if paths else {})}},
                     {"tool": "wait_for_image_project", "arguments": {"id": f"<id from {tool}>"}}])
                 photo_args["image_id"] = f"<id from {tool}>"
+            elif photo.source == "last_frame":
+                photo_args.update(video_id=f"<id of clip {n}>", at_seconds="last")
             elif photo.source == "attached":
                 photo_args["image"] = f"<the photo the user attached for beat {group[0] + 1}>"
             else:
@@ -598,6 +603,7 @@ def register_film_plan(mcp: FastMCP, api: Callable[[], Any]) -> None:
             "shot, with narration or music, or with characters who talk to each other (says with said_by), and when the user asks for a plan or storyboard of such a video before anything is made: "
             "it is free, and the plan it returns is the one the tools can make. Any other single shot goes straight to create_video_from_text. "
             "For a photo story or a slideshow, use photo on those beats. A mix of photos and video can cost less. Never replace action with a photo without asking. "
+            "To hold the last picture for a title or price, use a photo with source 'last_frame' and motion 'still'. "
             "Photos of its people or products go in as the subjects' pictures, the user's own videos as beats' footage and music "
             "they attached as own_music; other reference files are not for this tool. "
             "Call get_account_info first: on the Free tier set free, or the longer clips are refused, and plan 10 s unless the user names a length: that is one clip, "

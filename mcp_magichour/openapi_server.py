@@ -749,7 +749,9 @@ def register_custom_tools(mcp: FastMCP) -> None:
         image: Annotated[ChatGPTFile, Field(description="One still photo attached in ChatGPT.")] = None,
         output_index: Annotated[int, Field(ge=1, description="Which picture of image_id, counting from 1.")] = 1,
         video_id: Annotated[str | None, Field(description="Instead of a photo, take one frame of this completed video project.")] = None,
-        at_seconds: Annotated[float, Field(ge=0, description="Where to take the frame in video_id. Defaults to the first frame.")] = 0,
+        at_seconds: Annotated[Annotated[float, Field(ge=0)] | Literal["last"], Field(description=(
+            "Which frame of video_id to use. Omit for the first frame, use a time in seconds or 'last' for the final picture."
+        ))] = 0,
         seconds: Annotated[float, Field(ge=0.5, le=15, description="Length of the new clip, rounded to the nearest frame at 24 fps.")] = 5,
         motion: Literal["push_in", "pull_out", "still"] = "push_in",
         aspect_ratio: Annotated[Literal["16:9", "9:16", "1:1"] | None, Field(description=(
@@ -768,7 +770,10 @@ def register_custom_tools(mcp: FastMCP) -> None:
             raise ToolError("output_index selects a picture from image_id. Omit it for other sources.")
 
         def edit(sources: list[Path], out: Path) -> Path:
-            photo = media_tools.first_frame(sources[0], out.with_name("frame.png"), at_seconds) if video_id else sources[0]
+            photo = sources[0]
+            if video_id:
+                frame = out.with_name("frame.png")
+                photo = media_tools.last_frame(photo, frame) if at_seconds == "last" else media_tools.first_frame(photo, frame, at_seconds)
             return media_tools.photo_clip(photo, out, seconds, motion, aspect_ratio, fit)
 
         if video_id:
