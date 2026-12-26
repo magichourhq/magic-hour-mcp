@@ -825,7 +825,8 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "fades out at the end; the clips' own sound is lowered under both unless clips_talk says people speak in it, "
             "and the film is set to one loudness. The clips are fitted to the first clip's shape and frame rate, "
             "and the film is saved at 1080p, ready to post (720p if longer than a minute). "
-            "Words on screen are drawn last, spelled as given; so are captions of the narrator's lines and of what people say in the clips, in time with the voices. "
+            "Draws titles as supplied and times caption phrases to the voices. For editable subtitles use caption_style "
+            "srt to get subtitles_srt in this response and a film without added subtitles. "
             "Returns the new project id for wait_for_video_project. Does not generate media or spend credits."
         ),
         meta={"openai/fileParams": ["music"]},
@@ -865,6 +866,9 @@ def register_custom_tools(mcp: FastMCP) -> None:
             raise ToolError(f"A narration line, a text, a spoken line or clips_talk names a clip after the last one; there are {len(ids)}.")
         if music_id and music:
             raise ToolError("Give either music_id, for a Magic Hour audio project, or music, for a ChatGPT attachment.")
+        if caption_style == "srt" and not any(phrase.strip() for line in [*narration, *spoken] for phrase in line.captions):
+            raise ToolError("For SRT, supply captions in narration or spoken. The film assembler does not transcribe speech.")
+        cues: list[str] = []
         under = music_id or await _attachment(music, "audio")   # the attachment's bytes stand in for a project's file
 
         def edit(sources: list[Path], out: Path) -> Path:
@@ -908,6 +912,12 @@ def register_custom_tools(mcp: FastMCP) -> None:
             titles = [(sum(lengths[:t.clip - 1]) + t.at, t.seconds, letters(line)) for t in texts for line in t.text.split("\n")]
             for n, (start, end, words, times) in enumerate(captions):   # one at a time, if a line runs into the next
                 start, end = round(start, 2), round(min([end, shape["seconds"], *(later[0] for later in captions[n + 1:n + 2])]), 2)
+                if caption_style == "srt":   # a subtitle file needs every line, even one that matches a title
+                    if start >= end:
+                        raise ValueError(f"No time for the subtitle at {start:g} s. Check the lines and clip lengths.")
+                    phrase = "\n".join(line.strip() for line in words.splitlines() if line.strip())
+                    cues.append(f"{len(cues) + 1}\n{_srt_time(start)} --> {_srt_time(end)}\n{phrase}\n")
+                    continue
                 # no caption of a name or a price that is on screen at that moment
                 if start < end and not any(at - 0.1 <= start < at + lasts and letters(words) == title for at, lasts, title in titles):
                     highlight = caption_style == "highlight" and media_tools.words_light(words)
@@ -927,7 +937,10 @@ def register_custom_tools(mcp: FastMCP) -> None:
             # 1080p, whatever the clips: TikTok takes no ad under 540 px wide, and most clips are 480p. A long film at 1080p nears the hosted server's time limit
             return media_tools.add_text(film, drawn, out, short_side=1080 if shape["seconds"] <= 65 else 720)
         sounds = [*(line.id for line in narration), *([under] if under else [])]
-        return {**await _edit_video(ids, None, edit, [("audio", one) for one in sounds], name="Film"), "to_change": FILM_CHANGES}
+        saved = await _edit_video(ids, None, edit, [("audio", one) for one in sounds], name="Film")
+        if cues:
+            saved["subtitles_srt"] = "\n".join(cues)
+        return {**saved, "to_change": FILM_CHANGES}
 
     @mcp.resource(
         MCP_APP_VIEW_URI,
@@ -1390,6 +1403,13 @@ class VideoText(BaseModel, extra="forbid"):
     size: Literal["small", "normal", "large"] = "normal"
     start_seconds: float = Field(0, ge=0, description="When the text appears.")
     end_seconds: float | None = Field(None, gt=0, description="When the text goes. Omit to keep it to the end.")
+
+
+def _srt_time(seconds: float) -> str:
+    whole, ms = divmod(round(seconds * 1000), 1000)
+    minutes, sec = divmod(whole, 60)
+    hours, minute = divmod(minutes, 60)
+    return f"{hours:02}:{minute:02}:{sec:02},{ms:03}"
 
 
 class FilmText(BaseModel, extra="forbid"):
