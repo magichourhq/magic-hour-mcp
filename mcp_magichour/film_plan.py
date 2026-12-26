@@ -47,6 +47,15 @@ def framing(text: str) -> set[str]:
     return set() if re.search(r"\bsame\b", head, re.I) else {m.lower().replace("-", " ") for m in FRAMING.findall(head)}
 
 
+class FilmPhoto(BaseModel, extra="forbid"):
+    source: str = Field(min_length=1, description=(
+        "An image project ID, 'attached' for the user's still photo in ChatGPT, or 'generate' for a new image of the "
+        "moment described in text. Only generate a real product or person with their picture in subjects."))
+    motion: Literal["push_in", "pull_out", "still"] = Field("push_in", description=(
+        "Move the camera gently in or out, or hold still. A move crops up to 5% on each edge."))
+    output_index: int = Field(1, ge=1, description="For an existing image project with several pictures, which one to use, counting from 1.")
+
+
 class FilmSubject(BaseModel, extra="forbid"):
     name: str = Field(min_length=1, max_length=40, description="Short name the beats use, such as Marcus.")
     looks: str = Field(min_length=1, max_length=400, description=(
@@ -114,6 +123,10 @@ class FilmBeat(BaseModel, extra="forbid"):
         "social media beat 1 has the hook, 3 to 7 words that make sense with the sound off, not the brand's name. A new line for each part (the name, the date, the place), no dots or bars between them; no sentence that is said at that moment; "
         "a video model misspells them. The last beat asks for something (call, message, book, order, come by), in says or here, "
         "with the name and, if the user gave them, the number, site or town. Arabic, Persian or Urdu as typed, not reversed."))
+    photo: FilmPhoto | None = Field(None, description=(
+        "Only for a slideshow or when the user agrees to a still shot. Describe one moment in text. The subject stays still. "
+        "The camera can move. No sound except narration and music. The photo is center-cropped to the film's shape. "
+        "For action, speech to camera or a demonstration of movement, leave out photo."))
     footage: str | None = Field(None, description=(
         "The user's own video, shown in this beat as it is instead of a generated clip: the id of a completed video project, "
         "or \"attached\" for a video the user attached in ChatGPT. The part from footage_start for seconds is used, so it must "
@@ -205,16 +218,17 @@ def split(beats: list[FilmBeat], cut: set[int], free: bool = False) -> list[list
     """Beat numbers (from 0) grouped into clips. Of the ways that fit, the one with the fewest clips that break a shot (they start
     from the last frame, which takes no pictures), then the fewest that break a scene, then the fewest clips, the first ones longest.
     A clip that starts from a last frame holds that shot only: after a cut, a clip from text can take the pictures.
-    A beat with footage is a clip of its own."""
+    A beat with footage or a photo is a clip of its own."""
+    separate = [bool(b.footage or b.photo) for b in beats]
     longest = FREE_CLIP_SECONDS if free else CLIP_MAX_SECONDS
     best: dict[int, tuple[tuple[int, ...], list[list[int]]]] = {len(beats): ((0, 0, 0, 0), [])}
     for start in reversed(range(len(beats))):
         options, seconds = [], 0
         for end in range(start, len(beats)):
             seconds += beats[end].seconds
-            if end > start and (seconds > longest or beats[start].footage or beats[end].footage or start not in cut and end in cut):
+            if end > start and (seconds > longest or separate[start] or separate[end] or start not in cut and end in cut):
                 break
-            short = seconds < CLIP_MIN_SECONDS and not beats[start].footage   # plan refuses it
+            short = seconds < CLIP_MIN_SECONDS and not separate[start]   # plan refuses it
             costs, rest = best[end + 1]
             options.append((tuple(map(sum, zip(costs, (short, start not in cut, beats[start].continues, 1)))), [[*range(start, end + 1)], *rest]))
         best[start] = min(reversed(options), key=lambda option: option[0])
@@ -233,6 +247,14 @@ def plan(story: FilmStory) -> dict[str, Any]:
     problems += [f"Beat {n + 1} has footage, so it cannot continue: the user's video is a clip of its own." for n, beat in enumerate(story.beats) if beat.footage and beat.continues]
     problems += [f"Beat {n + 1} has said_by, so it needs says: the line {beat.said_by} speaks." for n, beat in enumerate(story.beats) if beat.said_by and not beat.says]
     problems += [f"Beat {n + 1} has footage, so leave said_by out: the user's video has its own sound." for n, beat in enumerate(story.beats) if beat.said_by and beat.footage]
+    for n, beat in enumerate(story.beats, 1):
+        if beat.photo:
+            if beat.footage or beat.footage_start or beat.continues or beat.said_by or beat.sounds:
+                problems.append(f"Beat {n} is a silent photo clip. Leave out footage, footage_start, continues, said_by and sounds. For a narrator, use says.")
+            if beat.photo.source in ("generate", "attached") and beat.photo.output_index != 1:
+                problems.append(f"Beat {n}: output_index is for an existing image project.")
+            if beat.photo.source.startswith(("api-assets/", "https://", "http://")):
+                problems.append(f"Beat {n}: use the photo's image project ID or 'attached' for a ChatGPT photo. Put reference paths in subjects.")
     talkers = {beat.said_by for beat in story.beats if beat.said_by}
     cut = cuts(story.beats)
     scenes = [sum(not beat.continues for beat in story.beats[:i + 1]) for i in range(len(story.beats))]   # beat -> its scene's number
@@ -280,12 +302,41 @@ def plan(story: FilmStory) -> dict[str, Any]:
         # the same man, cat, clothes and home came back in new scenes. Always the earliest one: copies of copies went dark and hazy.
         # With as little else in it as can be: a red bike in the frame turned the clip's blue one red.
         frames: list[tuple[int, float, set[Any]]] = []   # clip, second in it, who and which scene (a number) it shows
-        if not carried and not footage:
+        if not carried and not footage and (not beats[0].photo or beats[0].photo.source == "generate"):
             shows = lambda i: set(story.beats[i].subjects) - set(tags) | {scenes[i]}
             seen = [(c + 1, sum(story.beats[k].seconds for k in g if k < i) + story.beats[i].seconds / 2, shows(i), "medium" in framing(story.beats[i].text))
                     for c, g in enumerate(groups[:n]) for i in g]   # a medium shot has the face and the clothes
             while missing := (set().union(*map(shows, group)) & set().union(*(who for _, _, who, _ in seen))).difference(*(who for _, _, who in frames)):
                 frames.append(max(seen, key=lambda shot: (len(missing & shot[2]), -len(shot[2] - set().union(*map(shows, group))), shot[3]))[:3])
+        if photo := beats[0].photo:
+            steps = []
+            photo_args: dict[str, Any] = {"aspect_ratio": story.aspect_ratio, "seconds": seconds, "motion": photo.motion}
+            if photo.source == "generate":
+                # The same people and places as in motion shots, from the user's references or an earlier frame.
+                paths = [pictures[name] for name in pictured]
+                guides = [f"Image {i + 1} shows {name}." for i, name in enumerate(pictured)]
+                for c, second, who in frames:
+                    ref = f"image {len(paths) + 1}"
+                    steps.append({"tool": "get_first_frame", "arguments": {"id": f"<id of clip {c}>", "at_seconds": second}, "for": ref})
+                    paths.append(f"<file_path of the frame for {ref}>")
+                    guides.append(f"Keep {', '.join(name for name in names if name in who)} as in {ref}.")
+                if len(paths) > 2:
+                    problems.append(f"Beat {group[0] + 1} needs {len(paths)} pictures. A generated photo takes at most two. Supply a finished photo or split the beat.")
+                prompt = " ".join([story.look, *(f"{name}: {looks[name]}." for name in names), *guides, beats[0].text,
+                                   "One still image. No captions, extra lettering, borders or collage."])
+                tool = "edit_image" if paths else "generate_image"
+                steps.extend([{"tool": tool, "arguments": {
+                    "aspect_ratio": story.aspect_ratio, "image_count": 1, "model": "flux-3-klein", "resolution": "640px",
+                    "style": {"prompt": prompt}, **({"assets": {"image_file_paths": paths}} if paths else {})}},
+                    {"tool": "wait_for_image_project", "arguments": {"id": f"<id from {tool}>"}}])
+                photo_args["image_id"] = f"<id from {tool}>"
+            elif photo.source == "attached":
+                photo_args["image"] = f"<the photo the user attached for beat {group[0] + 1}>"
+            else:
+                photo_args.update(image_id=photo.source, output_index=photo.output_index)
+            steps.append({"tool": "create_photo_clip", "arguments": photo_args})
+            clips.append({"clip": n + 1, "beats": [group[0] + 1], "seconds": seconds, "steps": steps})
+            continue
         earlier = [f"Before{k + 1}" for k in range(len(frames))]
         for tag, (_, _, who) in zip(earlier, frames):
             same = [*(name for name in names if name in who), *(["place"] if who & {scenes[i] for i in group} else [])]
@@ -429,8 +480,10 @@ def plan(story: FilmStory) -> dict[str, Any]:
         sound.append({"for": "music_id", "tool": "generate_music", "arguments": {
             "duration": min(300, max(15, round(total * MUSIC_LONGER[0]) + MUSIC_LONGER[1])), "style": {"prompt": story.music, "instrumental": True}}})
         last["music_id"] = "<id from generate_music>"
+    photos = [c["clip"] for c in clips if c["steps"][-1]["tool"] == "create_photo_clip"]
     return {
         "ok": True, "seconds": total, "clips": clips, "sound": sound, "warnings": warnings,
+        **({"cost": {"credits": 0}} if photos and not sound and all(b.footage or b.photo and b.photo.source != "generate" for b in story.beats) else {}),
         "assemble": {"tool": "assemble_film", "arguments": last} if len(clips) > 1 or sound or texts or story.own_music or talkers else None,
         "how": (
             ("Make the footage clips first: trim_video keeps only what the video has, so if one comes out shorter than its beat, "
@@ -438,7 +491,10 @@ def plan(story: FilmStory) -> dict[str, Any]:
             "Make the clips: run each clip's steps, then wait_for_video_project, and keep its id. A clip whose steps take a frame "
             "of another clip needs that clip finished; the others can be made at the same time. Look at that clip first: where someone's clothes, hair or "
             "things came out unlike the prompt's words, change those words in the later clips' prompts to what it shows. "
-            f"The clips name {FILM_MODEL}, which makes the cuts inside them; on a paid plan its default is 720p. A model the user chose "
+            + (f"Tell the user before making anything that these clips are photos: {', '.join(map(str, photos))}. "
+               "Only their framing can change. They have no action or location sound. Use estimate_image for changes to "
+               "image generation and include those prices in the total. " if photos else "") +
+            f"For video generation, the plan uses {FILM_MODEL} for cuts within a clip. The paid default is 720p. A model the user chose "
             "replaces it if create_video_from_text says it takes the clips' length and as many image references, at a "
             "resolution that model offers on the account's plan; "
             "else tell the user what would be lost and ask. "
@@ -463,6 +519,9 @@ def quote(step: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
     if tool in VIDEO_QUOTE_TOOLS:
         return "/v1/estimate/video", {"tool": VIDEO_QUOTE_TOOLS[tool], **{
             name: given[name] for name in ("end_seconds", "model", "resolution", "audio") if name in given}}
+    if tool in ("generate_image", "edit_image"):
+        return "/v1/estimate/image", {"tool": "ai-image-generator" if tool == "generate_image" else "ai-image-editor",
+                                     **{key: given[key] for key in ("model", "resolution", "image_count")}}
     if tool == "ai_voice_generator_create_audio":
         return "/v1/estimate/audio", {"tool": "ai-voice-generator", "character_count": len(given["style"]["prompt"])}
     if tool == "generate_music":
@@ -508,10 +567,15 @@ async def price(film: dict[str, Any], api: Callable[[], Any], free: bool = False
     elif (fits := film["seconds"] * balance // credits) < CLIP_MIN_SECONDS or any(clip["steps"][0]["tool"] == "trim_video" for clip in film["clips"]):
         # footage costs nothing, so a shorter film with it is not cheaper by its length
         told += "Make nothing: tell the user both, and offer the film once they have the credits. "
+    elif any(clip["steps"][-1]["tool"] == "create_photo_clip" for clip in film["clips"]):
+        told += ("Make nothing yet. A shorter photo shot costs the same. Offer to use photos the user already has, "
+                 "and check the new plan's price before making it. ")
     else:
         if free and FREE_CLIP_SECONDS < fits < FREE_CLIP_SECONDS + CLIP_MIN_SECONDS:
             fits = FREE_CLIP_SECONDS   # one clip, not two: half the wait, and nothing to match up
         film["cost"]["fits_seconds"] = fits
+        told += ("For the full length, offer to keep action in motion and use photos for details that can stay still. "
+                 "Only with the user's agreement, plan the mix and check the price before generating. ")
         told += (f"Make nothing of this plan: the film would stop part way. The balance covers about {fits} s. If the story is yours and the user named no "
                  f"length, do not stop to ask: plan it again at {fits} s, with its hook and its close, make that, and tell them what the longer one costs. "
                  f"If they named a length, or gave the scenes or lines themselves, tell them both numbers and offer {fits} s now, or this film once they have the credits. ")
@@ -528,6 +592,7 @@ def register_film_plan(mcp: FastMCP, api: Callable[[], Any]) -> None:
             "TikTok, an explainer, a story), for any longer than one generation makes (10 s on Free: the film is longer, its clips are not), with more than one "
             "shot, with narration or music, or with characters who talk to each other (says with said_by), and when the user asks for a plan or storyboard of such a video before anything is made: "
             "it is free, and the plan it returns is the one the tools can make. Any other single shot goes straight to create_video_from_text. "
+            "For a photo story or a slideshow, use photo on those beats. A mix of photos and video can cost less. Never replace action with a photo without asking. "
             "Photos of its people or products go in as the subjects' pictures, the user's own videos as beats' footage and music "
             "they attached as own_music; other reference files are not for this tool. "
             "Call get_account_info first: on the Free tier set free, or the longer clips are refused, and plan 10 s unless the user names a length: that is one clip, "
