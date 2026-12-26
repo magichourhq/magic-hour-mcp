@@ -506,7 +506,8 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "user's video. The video is a completed Magic Hour video project (id) or a video attached in ChatGPT (video, up to 200 MiB). "
             "Use start_seconds and end_seconds for one part, or at_seconds for one detailed frame such as a label, "
             "a face or the final frame. No frame is uploaded. Reports the full file's length, size in pixels, frame rate "
-            "and whether it has an audio track. The preview has no sound. Read-only and free."
+            "and whether it has an audio track. To check dialogue, set include_audio on clients that can play MCP audio. "
+            "Read-only and free."
         ),
         meta={"openai/fileParams": ["video"]},
         annotations=ToolAnnotations(title="Look at a video", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False),
@@ -520,13 +521,19 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "Instead of a grid, show one frame at or just after this second. Use 0 for the first frame or 'last' for the final "
             "picture, even if the audio ends later. Omit the range. The preview is up to 1920 pixels on the long side."
         ))] = None,
+        include_audio: Annotated[bool, Field(description=(
+            "With the grid, return the first audio track for the same range as a mono WAV. Up to 65 seconds. "
+            "Only describe what you hear if your client plays the audio."
+        ))] = False,
     ) -> ToolResult:
         _one_video(id, video)
+        if include_audio and at_seconds is not None:
+            raise ToolError("For sound, use start_seconds and end_seconds instead of at_seconds.")
         if at_seconds is not None and (start_seconds != 0 or end_seconds is not None):
             raise ToolError("Use at_seconds for one frame or start_seconds and end_seconds for a grid, not both.")
         given = id or await _attachment(video, "video")
 
-        def look(source: Path, folder: Path) -> tuple[bytes, str, dict]:
+        def look(source: Path, folder: Path) -> tuple[bytes, str, dict, bytes | None]:
             if at_seconds is not None:
                 info = media_tools.video_info(source)
                 frame = folder / "frame.jpg"
@@ -536,26 +543,32 @@ def register_custom_tools(mcp: FastMCP) -> None:
                 else:
                     media_tools.first_frame(source, frame, at_seconds, preview=True)
                     label = f"Frame at or just after {at_seconds:g} s."
-                return frame.read_bytes(), f"{label} One frame cannot show motion or sound.", info
+                return frame.read_bytes(), f"{label} One frame cannot show motion or sound.", info, None
 
             times, info = media_tools.contact_sheet(source, folder / "sheet.jpg", start_seconds, end_seconds)
             cuts = media_tools.cut_times(source)
             listed = lambda seconds: ", ".join(f"{at:g}" for at in seconds)
             shots = f"The video cuts to another shot at {listed(cuts)} s. " if cuts else ""
             label = f"Frames at {listed(times)} s, left to right, then down. {shots}{LOOK_FOR}"
-            return (folder / "sheet.jpg").read_bytes(), label, info
+            sound = None
+            if include_audio and info["audio"]:
+                end = min(end_seconds or info["seconds"], info["seconds"])
+                sound = media_tools.audio_preview(source, folder / "preview.wav", start_seconds, end)
+                label += f" Mono audio preview from {start_seconds:g} s." if sound else " No audio samples in this range."
+            return (folder / "sheet.jpg").read_bytes(), label, info, sound
 
         async with _pooled("api", build_api_client) as api, _pooled("files", build_files_client) as files:
             try:
-                picture, label, info = await _from_project_video(api, files, given, look)
+                picture, label, info, sound = await _from_project_video(api, files, given, look)
             except ValueError as error:
                 raise ToolError(str(error)) from None
         rate = f", {info['fps']:g} fps" if info["fps"] else ""
         audio = "an audio track" if info["audio"] else "no audio track"
         details = f"The full file runs {info['seconds']:.3f} s at {info['width']}×{info['height']}{rate}, with {audio}. "
-        return ToolResult(content=[
-            TextContent(type="text", text=details + label),
-            _media_content("image", picture, "image/jpeg")])
+        content = [TextContent(type="text", text=details + label), _media_content("image", picture, "image/jpeg")]
+        if sound:
+            content.append(_media_content("audio", sound, "audio/wav"))
+        return ToolResult(content=content)
 
     @mcp.tool(
         name="import_video",
