@@ -423,22 +423,36 @@ def install_structured_tool_errors(
                     and not is_saved_path(error.instance) and is_openai_request(request.params)
                     else None
                 )
+                field = next(iter(data["field_path"]), "")
+                project_field = {"video": "id", "videos": "ids"}.get(field, f"{field}_id")
+                chatgpt = is_chatgpt_request(request.params)
                 if upload:
                     next_action = (
                         "Only the file's name arrived here, not the file. Do not ask the user yet. "
                         f"Call {upload}, then call {request.params.name} again with the returned file_path in this same field. "
                         "Keep the requested settings. Ask the user to attach the file again only if that upload fails."
                     )
-                elif is_chatgpt_request(request.params):
+                elif project_field in validator.schema.get("properties", {}):
+                    next_action = (
+                        "Pass completed video project IDs from this account in ids, in playing order. "
+                        if project_field == "ids"
+                        else f"Pass the ID of a completed project on this account in {project_field}. "
+                    )
+                    if field in ("video", "videos"):
+                        if not chatgpt:
+                            next_action += _LOCAL_UPLOAD
+                        next_action += (
+                            "For an uploaded video, call import_video(video_file_path=<file_path>) once. "
+                            "Wait for completion and reuse the returned ID. "
+                        )
+                    if chatgpt:
+                        next_action += f"For a new file, use the ChatGPT picker and pass the attachment in {field} instead. "
+                    next_action += "Keep the requested settings."
+                elif chatgpt:
                     next_action = (
                         "Choose the file again using the ChatGPT attachment picker, or use an existing "
-                        "Magic Hour file path or project ID if supported. Keep the requested settings."
+                        "Magic Hour file path. Keep the requested settings."
                     )
-                elif {"id", "ids"}.intersection(validator.schema.get("properties", {})):
-                    next_action = "Use the completed Magic Hour project ID on this account. "
-                    if data["field_path"][:1] in (["video"], ["videos"]):
-                        next_action += _LOCAL_UPLOAD + "Pass file_path to import_video as video_file_path to get the ID. "
-                    next_action += "Keep the requested settings."
                 else:
                     next_action = (
                         "Reuse an existing Magic Hour file path. " + _LOCAL_UPLOAD
