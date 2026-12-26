@@ -531,9 +531,10 @@ async def priced_plan(story: FilmStory, api: Callable[[], Any]) -> dict[str, Any
         if redo:
             film["cost"]["redo_scene"] = redo
             told += f"Making one scene again costs up to {redo}. "
-        told += "Tell the user these numbers in a line, then make the film in the same turn: they asked for it and it fits, so do not wait for a yes unless they asked to approve it. "
+        told += "For a request to make the film, give these numbers in a line and proceed in the same turn. "
     elif auto_reload:
-        told += "Auto Reload is on: it adds credits as they run low, charged to the saved card. Tell the user this and both numbers before making anything, then carry on. "
+        told += ("Explain both numbers and that Auto Reload can charge the saved card. "
+                 "Only rely on Auto Reload to cover the shortfall if the user agrees. Otherwise stop before making anything. ")
     elif at_480p is not None and at_480p <= balance:
         film["cost"]["credits_at_480p"] = at_480p
         told += (f"Make nothing yet. Give both numbers. For the planned model, offer all {film['seconds']} s with the same sound for {at_480p} credits "
@@ -583,4 +584,9 @@ def register_film_plan(mcp: FastMCP, api: Callable[[], Any]) -> None:
             if story.voice_language not in languages:
                 return {"ok": False, "problems": ["Use a lowercase language from ai_voice_generator_create_audio, "
                                                   "e.g. 'spanish', or omit voice_language for automatic detection."]}
-        return await priced_plan(story, api)
+        film = await priced_plan(story, api)
+        if film["ok"]:
+            film["how"] = ("If the user only asked for a plan, storyboard or price, or wants to approve it first, show the plan, "
+                           "warnings and available price and stop. Do not create any media. "
+                           "The steps below apply only when the user has asked you to make the film. " + film["how"])
+        return film
