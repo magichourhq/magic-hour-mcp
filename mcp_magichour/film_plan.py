@@ -402,6 +402,10 @@ def plan(story: FilmStory) -> dict[str, Any]:
         sound.append({"for": f"the line of beat {n}", "tool": "ai_voice_generator_create_audio", "arguments": {
             "style": {"prompt": says, "voice_name": story.voice or f"<the id of one voice, the same for every line. {VOICES}>"}}})
     last: dict[str, Any] = {"ids": [f"<id of clip {clip['clip']}>" for clip in clips]}
+    # A six-second generated shot came back 6.58 s long. Keep the cuts where the narrator expects them.
+    targets = [c["seconds"] if c["steps"][-1]["tool"] in VIDEO_QUOTE_TOOLS else None for c in clips]
+    if any(targets):
+        last["clip_seconds"] = targets
     if talkers:
         last["clips_talk"] = [n + 1 for n, group in enumerate(groups) if any(story.beats[i].said_by for i in group)]
     if spoken_captions:
@@ -450,8 +454,8 @@ def plan(story: FilmStory) -> dict[str, Any]:
             + (f"The user's music must last the film, {total} s; a shorter track stops early, so tell the user. " if story.own_music else "") +
             "Before you assemble, look at each clip with look_at_video. If a shot in it is wrong and the story holds without it, cut it out: trim_video "
             "the part before it and the part after it, use both ids in place of the clip's, and move the lines and words after it to their new clip "
-            "and second. If the story needs it, keep it. Do not make a clip again on your own: with the finished film, tell the user the second that is wrong and what "
-            "making that clip again costs. "
+            "and second. In clip_seconds put null for each trimmed piece. If the story needs the shot, keep it. Do not make a clip again on your own: "
+            "with the finished film, tell the user the second that is wrong and what making that clip again costs. "
             "If there are warnings, fix the story and plan again before making anything, or tell the user what may go wrong."
         ),
     }

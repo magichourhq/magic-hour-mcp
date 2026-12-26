@@ -858,7 +858,13 @@ def register_custom_tools(mcp: FastMCP) -> None:
         captions_high: Annotated[bool, Field(description=(
             "Captions are drawn two thirds down the picture. Look at the clips first: true draws them above the middle instead, for a film "
             "in which they would cover the name printed on a product, or a face."))] = False,
+        clip_seconds: Annotated[list[Annotated[float, Field(ge=0.1)] | None] | None, Field(description=(
+            "One planned length in seconds per clip, or null for a clip to keep as it came out. Fits small differences in "
+            "generated clips by changing playback speed up to 20%, with sound in sync. Leave the user's footage alone "
+            "unless asked. Omit to keep all original lengths."))] = None,
     ) -> dict[str, Any]:
+        if clip_seconds is not None and len(clip_seconds) != len(ids):
+            raise ToolError("Give one length per clip in clip_seconds, with null for clips to keep at their original length.")
         talking = clips_talk if isinstance(clips_talk, list) else []
         if any(clip > len(ids) for clip in [*(line.clip for line in [*narration, *texts, *spoken]), *talking]):
             raise ToolError(f"A narration line, a text, a spoken line or clips_talk names a clip after the last one; there are {len(ids)}.")
@@ -869,7 +875,8 @@ def register_custom_tools(mcp: FastMCP) -> None:
         def edit(sources: list[Path], out: Path) -> Path:
             clips, sounds = sources[:len(ids)], sources[len(ids):]
             lengths: list[float] = []
-            film = media_tools.join(clips, out.with_name("joined.mp4"), up_to=1280, lengths=lengths, gains=media_tools.speech_gains(clips, talking, bool(under)) if talking else None)
+            film = media_tools.join(clips, out.with_name("joined.mp4"), up_to=1280, lengths=lengths, clip_seconds=clip_seconds,
+                                    gains=media_tools.speech_gains(clips, talking, bool(under)) if talking else None)
             # from the clips as they came out: a clip a little shorter or longer than planned does not move the later lines and words off their pictures
             drawn: list[dict[str, Any]] = []
             shape = media_tools.probe(film)   # upright films play under TikTok's and Instagram's buttons, on a phone
@@ -882,7 +889,11 @@ def register_custom_tools(mcp: FastMCP) -> None:
                     raise ValueError(f"A spoken line starts {line.at} s into clip {line.clip}, which came out {lasts:.1f} s long. Start it earlier.")
                 at = sum(lengths[:line.clip - 1]) + line.at
                 try:
-                    voice = media_tools.voice_in_clip(clips[line.clip - 1], out.with_name("voice.wav"), line.at, line.seconds)
+                    if clip_seconds and clip_seconds[line.clip - 1] is not None:
+                        # Follow the voice at its new speed, before adding music and narration. Stop at this cut.
+                        voice = media_tools.voice_in_clip(film, out.with_name("voice.wav"), at, min(line.seconds, lasts - line.at))
+                    else:
+                        voice = media_tools.voice_in_clip(clips[line.clip - 1], out.with_name("voice.wav"), line.at, line.seconds)
                     captions += [(at + times[0], at + times[-1], words, [at + t for t in times[:-1]]) for words, times in media_tools.word_times(voice, line.captions)]
                 except (ValueError, RuntimeError):   # the clip came out with nobody saying it, or with no sound
                     raise ValueError(f"No voice is heard in clip {line.clip} from {line.at:g} s on. Leave that line out of spoken, and tell the user it is not said there.") from None
