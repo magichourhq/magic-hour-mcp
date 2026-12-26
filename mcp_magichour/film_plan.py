@@ -7,13 +7,14 @@ import unicodedata
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
+import httpx
 from fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field, model_validator
 
 from .chatgpt_media import VOICES
 from .media_tools import HAN, HANGUL, KANA, TEXT_SIZES, check_text
-from .openapi_auth import current_authorization_header
+from .openapi_auth import AuthError, current_authorization_header
 from .openapi_policies import VIDEO_QUOTE_TOOLS
 
 CLIP_MAX_SECONDS = 15   # one generation keeps its people, places and light this long through its cuts; at 30 s it repeated its shots
@@ -532,7 +533,7 @@ def quote(step: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
 async def price(film: dict[str, Any], api: Callable[[], Any], free: bool = False) -> None:
     """Adds the film's price and the account's balance to its plan, and what to do when the balance is short. The plan
     stays without a price when any part of it cannot be read: a total with a clip missing would mislead."""
-    quotes = [(part, found) for part, steps in [*((clip, clip["steps"]) for clip in film["clips"]), *((sound, [sound]) for sound in film["sound"])]
+    quotes = [(part, step, found) for part, steps in [*((clip, clip["steps"]) for clip in film["clips"]), *((sound, [sound]) for sound in film["sound"])]
               for step in steps if (found := quote(step))]
     if not quotes:   # only the user's own footage
         return
@@ -541,12 +542,21 @@ async def price(film: dict[str, Any], api: Callable[[], Any], free: bool = False
             response = await client.get(path, params=fields, headers={"Authorization": current_authorization_header()}, timeout=10)
             response.raise_for_status()
             return response.json()
-        account, *prices = await asyncio.gather(read("/v1/account"), *(read(*found) for _, found in quotes), return_exceptions=True)
-    if any(isinstance(answer, BaseException) for answer in (account, *prices)):
+        try:
+            account = await read("/v1/account")
+        except (AuthError, httpx.HTTPError, ValueError):
+            return
+        # Price the same size the tool will use. Flux 3 Klein offers 1k for the same price on paid tiers.
+        if not free and account.get("tier") in ("creator", "pro", "business"):
+            for _, step, (path, fields) in quotes:
+                if path == "/v1/estimate/image":
+                    step["arguments"]["resolution"] = fields["resolution"] = "1k"
+        prices = await asyncio.gather(*(read(*found) for _, _, found in quotes), return_exceptions=True)
+    if any(isinstance(answer, BaseException) for answer in prices):
         return
-    for (part, _), estimate in zip(quotes, prices):
+    for (part, _, _), estimate in zip(quotes, prices):
         part["credits"] = estimate["estimated_credits"]
-    credits, balance = sum(part["credits"] for part, _ in quotes), account["credits"]
+    credits, balance = sum(part["credits"] for part, _, _ in quotes), account["credits"]
     film["cost"] = {"credits": credits, "balance": balance}
     told = f"The film costs {credits} credits and the account has {balance}. "
     if credits <= balance:
