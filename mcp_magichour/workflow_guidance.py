@@ -32,6 +32,7 @@ WORKFLOWS = {
         "tell them you can make a new short scene with them in it.",
         "product_url": f"{SITE}/products/face-swap",
         "api_docs_url": f"{DOCS}/api-reference/video-projects/face-swap-video",
+        "models_and_costs_url": f"{DOCS}/tools/video/face-swap-video#pricing",
         "creation_tool": "swap_face_in_video",
         "steps": [
             "If the clip or the face photo is missing, ask for it in one or two sentences and offer the photo-only scene. "
@@ -56,6 +57,7 @@ WORKFLOWS = {
         "input": "An existing video and one image of the new person or character.",
         "product_url": f"{SITE}/products/character-replace",
         "api_docs_url": f"{DOCS}/api-reference/video-projects/character-replace",
+        "models_and_costs_url": f"{DOCS}/api-reference/models#character-replace",
         "creation_tool": "replace_character_in_video",
         "steps": [
             "Use this to change the whole person, including hair, body and clothes. To change only the face, use video-face-swap.",
@@ -76,6 +78,7 @@ WORKFLOWS = {
         "input": "Source images, saved library items or both, plus a description of the edit.",
         "product_url": f"{SITE}/products/ai-image-editor",
         "api_docs_url": f"{DOCS}/api-reference/image-projects/ai-image-editor",
+        "models_and_costs_url": f"{DOCS}/tools/image/image-editor#pricing",
         "creation_tool": "edit_image",
         "steps": [
             "Use generate_image for a new image from text. For a named library item, check list_saved_items before asking for a source image.",
@@ -96,6 +99,7 @@ WORKFLOWS = {
         "input": "A reference image and a motion instruction.",
         "product_url": f"{SITE}/products/image-to-video",
         "api_docs_url": f"{DOCS}/api-reference/video-projects/image-to-video",
+        "models_and_costs_url": f"{DOCS}/api-reference/models#video-credit-costs",
         "creation_tool": "create_video_from_image",
         "steps": [
             "Use the approved photo as the first frame. In ChatGPT, pass the attachment directly in image without a separate upload. "
@@ -117,6 +121,7 @@ WORKFLOWS = {
         "input": "A description of a new scene; use image-to-video when a specific reference image matters.",
         "product_url": f"{SITE}/products/ai-video-generator",
         "api_docs_url": f"{DOCS}/api-reference/video-projects/text-to-video",
+        "models_and_costs_url": f"{DOCS}/api-reference/models#video-credit-costs",
         "creation_tool": "create_video_from_text",
         "steps": [
             "Use text-to-video for a new scene without a required likeness; use an image reference and image-to-video when identity must stay consistent.",
@@ -132,10 +137,12 @@ WORKFLOWS = {
         "input": "An existing video and replacement audio for the selected segment.",
         "product_url": f"{SITE}/products/lip-sync",
         "api_docs_url": f"{DOCS}/api-reference/video-projects/lip-sync",
+        "models_and_costs_url": f"{DOCS}/tools/video/lip-sync#pricing",
         "creation_tool": "create_lip_sync_video",
         "steps": [
             "Pass an attached video in the video field and set assets.video_source to file. For an existing upload or YouTube video, use the matching source and path or URL. Pass the recording in the audio field or use its existing Magic Hour path. Use talking-photo for a still portrait.",
-            "Choose a segment long enough for the complete sentence, including pauses; do not cut off the narration.",
+            "Keep the complete sentence, including pauses. For a price, round the selected duration up to whole seconds and "
+            "use the rate for the mode and resolution at models_and_costs_url. estimate_video does not cover lip sync.",
             "Call create_lip_sync_video, then wait_for_video_project with the returned id and check speech timing before adding subtitles.",
         ],
         "example_request": "Make this character deliver my recorded line. Preserve the scene and let the entire sentence finish.",
@@ -147,6 +154,7 @@ WORKFLOWS = {
         "input": "A source video containing speech, a supported target_language and the requested start_seconds/end_seconds interval. Read the creation schema for current language, duration, resolution and plan constraints.",
         "product_url": f"{SITE}/products/ai-video-translator",
         "api_docs_url": f"{DOCS}/api-reference/video-projects/ai-video-translator",
+        "models_and_costs_url": f"{DOCS}/tools/video/video-translator#check-the-cost",
         "creation_tool": "translate_video",
         "steps": [
             "Reuse the source clip. Pass a native attachment in video, or its uploaded path or supported direct file URL in assets.video_file_path.",
@@ -161,13 +169,15 @@ WORKFLOWS = {
         "title": "Create a scripted presenter video or ad",
         "input": "A prepared presenter/product image, an approved script and a supported duration.",
         "product_url": f"{SITE}/products/ai-ugc-ad-generator",
-        "api_docs_url": f"{SITE}/openapi.json",
+        "api_docs_url": f"{DOCS}/api-reference/video-projects/ai-ugc-ad-generator",
+        "models_and_costs_url": f"{DOCS}/tools/video/ugc-ad-generator#check-the-cost",
         "creation_tool": "create_spoken_ad_video",
         "steps": [
             "With no image of the presenter, only an idea or a photo of the product, call plan_film instead of making one: the product is a subject with its photo as picture, "
             "the presenter a subject, said_by on the lines said to camera, and shots of the product in use between them.",
             "Reuse an approved prepared image directly. Use Image Editor only for a requested visual change or a source problem that prevents the shot; wait for that image result before creating the video.",
-            "Call create_spoken_ad_video with the approved script and end_seconds. Pass a ChatGPT attachment in image "
+            "For a quote, call estimate_video with tool=ai-ugc-ad, an explicit model and resolution, and end_seconds. "
+            "For creation, pass those same settings and the approved script to create_spoken_ad_video. Pass a ChatGPT attachment in image "
             "or an existing upload in assets.image_file_path.",
             "Use wait_for_video_project with the returned id if no video card appears. Review speech timing, identity and any spoken claims before reuse.",
         ],
@@ -180,10 +190,13 @@ WORKFLOWS = {
         "input": "A portrait and an audio file, with start_seconds and end_seconds selecting the spoken segment. From text alone, make both first.",
         "product_url": f"{SITE}/products/ai-talking-photo",
         "api_docs_url": f"{DOCS}/api-reference/video-projects/ai-talking-photo",
+        "models_and_costs_url": f"{DOCS}/api-reference/models#duration-based-endpoints",
         "creation_tool": "create_talking_photo",
         "steps": [
             "Use a portrait and an existing approved recording. This tool cannot turn text into speech: from a script, make the audio with ai_voice_generator_create_audio, and a portrait with generate_image when the user gave no picture. For a talking head, presenter or lesson with several parts, call plan_film and set said_by on the spoken beats.",
             "Reuse the supplied portrait and recording, preserving the person's likeness and audio performance. Colorize or edit the portrait only when requested; wait for any requested image edit before animating it.",
+            "For a price, use the selected audio duration and the Talking Photo rate for the generation mode at models_and_costs_url. "
+            "estimate_video does not cover talking photos.",
             "Call create_talking_photo with the image and audio attachments or their existing Magic Hour paths. Include the full sentence in the selected segment (for a generated voice, end_seconds is wait_for_audio_project's duration_seconds), then wait_for_video_project.",
         ],
         "example_request": "Bring this old family portrait to life using my recording of the letter. Keep the face recognizable and include the full spoken passage.",
@@ -195,6 +208,7 @@ WORKFLOWS = {
         "input": "The application's required media inputs, outputs, quality criteria and budget.",
         "product_url": f"{SITE}/api",
         "api_docs_url": f"{DOCS}/get-started/quick-start",
+        "models_and_costs_url": f"{DOCS}/api-reference/models",
         "creation_tool": None,
         "steps": [
             "Choose the workflow, then check its API schema and account eligibility. For current model credit costs, see "
@@ -222,14 +236,14 @@ def workflow_guide(workflow: str) -> dict:
     return {
         "workflow": workflow,
         **deepcopy(WORKFLOWS[workflow]),
-        "models_and_costs_url": f"{DOCS}/api-reference/models",
         "evaluation_url": f"{DOCS}/integration/evaluating-media-apis",
         "starter_recipes_url": f"{DOCS}/get-started/starter-recipes",
         "guidance": [
             "If the user asked for a result and supplied what it needs, carry out these steps for them now. Do not hand them over as instructions.",
             "This guide reads static documentation only; it spends no generation credits and does not verify account access.",
             "Inspect the current creation tool schema and check model eligibility and estimated credits before generating.",
-            "Check request credits at https://docs.magichour.ai/api-reference/models.md and with the available read-only credit estimators. "
+            "Check the rates at models_and_costs_url. Use a read-only credit estimator when it supports this tool. "
+            "For a price-only request, give the estimate and stop. "
             "Compare subscription and credit-pack terms at https://docs.magichour.ai/billing/overview.md. On Free, a qualifying credit pack purchase or successful Auto Reload gives Creator-level model and resolution access in the web editor and on supported API and MCP tools. Each generation still uses credits. "
             "Match the model, resolution, audio, duration and reference inputs.",
             "An effective annual allocation assumes use of all included credits; it is not a standalone per-output purchase. This static guide is not an account-specific price or eligibility quote.",
