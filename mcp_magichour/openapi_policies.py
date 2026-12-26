@@ -510,6 +510,8 @@ VIDEO_QUOTE_TOOLS = {
     "create_video_from_image": "image-to-video",
     "create_video_from_text": "text-to-video",
     "edit_video": "ai-video-editor",
+    "replace_character_in_video": "character-replace",
+    "swap_face_in_video": "face-swap",
 }
 SHORTER_VIDEO_GUIDANCE = (
     "If credits fall short and estimate_video is available, price one shorter supported duration "
