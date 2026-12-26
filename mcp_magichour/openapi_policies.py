@@ -510,6 +510,8 @@ VIDEO_QUOTE_TOOLS = {
     "create_video_from_image": "image-to-video",
     "create_video_from_text": "text-to-video",
     "edit_video": "ai-video-editor",
+    "replace_character_in_video": "character-replace",
+    "swap_face_in_video": "face-swap",
 }
 SHORTER_VIDEO_GUIDANCE = (
     "If credits fall short and estimate_video is available, price one shorter supported duration "
@@ -531,7 +533,12 @@ _FREE_VIDEO_CAP = (
     "successful Auto Reload, " + _FREE_CAP_TAIL.removesuffix(_FREE_LONGER_REQUEST) + " For a longer video call plan_film when it is "
     "listed: it makes up to 100 seconds from several clips, on a Free plan too, so do not ask the user to shorten theirs."
 )
+_SWAP_QUOTE = (
+    "When using estimate_video, quote the same start_seconds, end_seconds and settings. "
+    f"If estimated_credits exceeds get_account_info.credits, explain the gap. {SHORTER_VIDEO_GUIDANCE}"
+)
 FREE_DURATION_GUIDANCE = {
+    "/v1/face-swap": _SWAP_QUOTE,
     "/v1/text-to-video": _FREE_VIDEO_CAP,
     "/v1/image-to-video": _FREE_VIDEO_CAP,
     # The audio sets this length.
@@ -542,7 +549,7 @@ FREE_DURATION_GUIDANCE = {
     + " Do not default to the source video's full length.",
     "/v1/character-replace": "Free plans are currently limited to 10 seconds of clip "
     "(`end_seconds` minus `start_seconds`), " + _FREE_CAP_TAIL
-    + " Do not default to the source video's full length.",
+    + " Do not default to the source video's full length. " + _SWAP_QUOTE,
     # The recording sets this length.
     "/v1/lip-sync": "Free plans are currently limited to 10 seconds of clip "
     "(`end_seconds` minus `start_seconds`), " + _FREE_CAP_NOTE + "choose one within it." + _FREE_LONGER_REQUEST,
@@ -846,7 +853,13 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
             "submitting them. Credit balance alone does not establish eligibility or affordability."
         )
         quote_tool = VIDEO_QUOTE_TOOLS.get(metadata[0]) if metadata else None
-        if quote_tool:
+        if quote_tool in {"character-replace", "face-swap"}:
+            # The likeness and subject selection rules leave little of Claude Code's 2048 bytes.
+            guidance += (
+                f" On Free with Auto Reload off, first call estimate_video with tool='{quote_tool}' "
+                "if listed. Do not submit over budget."
+            )
+        elif quote_tool:
             guidance += (
                 " On Free with Auto Reload disabled, if estimate_video is listed, call it before submitting "
                 f"with tool='{quote_tool}' and the same pricing inputs. If estimated_credits exceeds "
