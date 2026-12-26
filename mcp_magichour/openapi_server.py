@@ -76,7 +76,7 @@ from .project_result_app import (
     read_mcp_app_html,
 )
 from .tool_logging import ToolCallLoggingMiddleware
-from .film_plan import register_film_plan
+from .film_plan import CaptionStyle, register_film_plan
 from .tool_profiles import ToolProfileMiddleware
 from .workflow_guidance import register_workflow_guidance
 
@@ -851,6 +851,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "the music goes under them, and they are lowered only while a narrator line plays. Every other clip's sound goes under the music and the narrator. "
             "True if it is not known which: the clips then keep their own levels."
         ))] = False,
+        caption_style: CaptionStyle = "highlight",
         texts: Annotated[list[FilmText], Field(max_length=40, description="Words on screen, each from a time in a clip.")] = [],
         spoken: Annotated[list[FilmSpoken], Field(max_length=40, description=(
             "The captions of what people say in the clips, when the words are known, as in clips made from plan_film. For the user's own video, whose "
@@ -876,6 +877,8 @@ def register_custom_tools(mcp: FastMCP) -> None:
             under_buttons = {"place": "caption", "size": "large"} if shape["height"] > shape["width"] else {"place": "bottom", "size": "normal"}
             if captions_high:
                 under_buttons["place"] = "caption_high"
+            if caption_style == "plain":
+                under_buttons["size"] = "normal"
             captions: list[tuple[float, float, str, list[float]]] = []   # from, to, words, when each word starts
             for line in spoken:
                 if line.at >= (lasts := lengths[line.clip - 1]):
@@ -907,11 +910,12 @@ def register_custom_tools(mcp: FastMCP) -> None:
                 start, end = round(start, 2), round(min([end, shape["seconds"], *(later[0] for later in captions[n + 1:n + 2])]), 2)
                 # no caption of a name or a price that is on screen at that moment
                 if start < end and not any(at - 0.1 <= start < at + lasts and letters(words) == title for at, lasts, title in titles):
-                    marks = [start, *(min(max(round(at, 2), start), end) for at in times[1:] if media_tools.words_light(words)), end]
+                    highlight = caption_style == "highlight" and media_tools.words_light(words)
+                    marks = [start, *(min(max(round(at, 2), start), end) for at in times[1:] if highlight), end]
                     for word, (a, b) in enumerate(itertools.pairwise(marks)):   # each word lights up as it is said
                         if a < b:
                             drawn.append({"text": words.rstrip("，、。") or words, **under_buttons,   # as Chinese and Japanese captions are written
-                                          "start_seconds": a, "end_seconds": b, "lit": word})
+                                          "start_seconds": a, "end_seconds": b, "lit": word if highlight else None})
             for t in texts:
                 if t.at >= lengths[t.clip - 1]:
                     raise ValueError(f"A text starts {t.at} s into clip {t.clip}, which came out {lengths[t.clip - 1]:.1f} s long. Start it earlier.")
