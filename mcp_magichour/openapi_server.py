@@ -260,6 +260,8 @@ class _ChatGPTMediaMiddleware(ToolMiddleware):
             )
 
         original = context.message.arguments or {}
+        if context.message.name == "create_spoken_ad_video":
+            await _require_complete_ad(original)
         if in_chatgpt and context.message.name in {"wait_for_image_project", "wait_for_audio_project"}:
             # ChatGPT shows the result card, and inline previews can overflow the conversation.
             original = {**original, "include_inline_downloads": False}
@@ -288,6 +290,42 @@ class _ChatGPTMediaMiddleware(ToolMiddleware):
         except asyncio.TimeoutError:
             raise ToolError("Attachment upload timed out. Attach the files again and keep the requested settings.") from None
         return await call_next(context.copy(message=context.message.model_copy(update={"arguments": arguments})))
+
+
+async def _require_complete_ad(arguments: dict[str, Any]) -> None:
+    """The UGC API saves the whole script but sends LTX only the words that fit."""
+    model = arguments.get("model")
+    script = arguments.get("script")
+    seconds = arguments.get("end_seconds")
+    if model not in (None, "ltx-2.5") or not isinstance(script, str) or not isinstance(seconds, (int, float)):
+        return
+    if not 1 <= seconds <= 60:
+        return
+    # Match formatUgcGenerationPrompt and getScriptWordLimit in web-app, including the 20% speech buffer.
+    words = len(script.split())
+    limit = math.floor(math.floor(seconds) * 2.5 / 1.2)
+    if words <= limit:
+        return
+    if model is None:
+        # Paid subscriptions default to Kling. A Free account may have a credit pack, which /account does not report.
+        async with _pooled("api", build_api_client) as api:
+            account = await api.get("/v1/account")
+            account.raise_for_status()
+            if account.json().get("tier") not in (None, "free"):
+                return
+    needed = math.ceil(words / 2.5 * 1.2)
+    if needed > 10:
+        needed = math.ceil(needed / 5) * 5  # Supported LTX lengths after 10 s increase in five-second steps.
+    advice = (
+        f"Check the plan and price for {needed} s to send the whole script."
+        if needed <= 60 else "The script exceeds the 60 s limit. Ask about splitting it into separate shots."
+    )
+    raise ToolError(
+        f"At {seconds:g} s, LTX 2.5 would send only the first {limit} of {words} words. "
+        f"No ad was started and no credits were used. {advice} "
+        "Ask before changing the wording or settings."
+        + (" If you intended a different model, specify it explicitly." if model is None else "")
+    )
 
 
 def _require_end_in_clip(tool_name: str, arguments: dict[str, Any], media_type: ProjectType, uploaded: dict[str, Any]) -> None:

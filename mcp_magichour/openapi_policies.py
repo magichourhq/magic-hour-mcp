@@ -124,6 +124,7 @@ API_TOOL_METADATA = {
         "Use a prepared image and a written script to generate a spoken ad with synthesized "
         "dialogue. With no such image, only an idea or a photo of the product, use plan_film: someone talks about it to camera, "
         "with cuts to it. For a still portrait and an existing speech recording, use create_talking_photo. "
+        "LTX 2.5 fits 6 words in 3 seconds, 10 in 5 or 20 in 10. Keep the approved script intact. "
         "Starts a background job that costs credits; returns a project id for wait_for_video_project.",
     ),
     ("POST", "/v1/ai-video-editor"): (
