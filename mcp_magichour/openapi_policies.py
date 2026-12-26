@@ -203,7 +203,8 @@ API_TOOL_METADATA = {
         "create_video_from_image",
         "Create video from image",
         "Use a still image as the first frame and describe what should move: one shot. For an ad or a reel about what "
-        "it shows, call plan_film if listed. There is no "
+        "it shows, call plan_film if listed. For just a silent hold, gentle push in or pull out with the subject still for 0.5 to 15 s, "
+        "use create_photo_clip if listed for zero credits. There is no "
         "aspect_ratio setting; the video's shape comes from the image. If the user wants a shape "
         "for where the video will be used (9:16 for TikTok, Reels, Shorts or Stories) and the "
         "image is a different shape, say so and offer to reframe it first with edit_image. "

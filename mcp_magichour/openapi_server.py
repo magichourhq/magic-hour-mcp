@@ -164,7 +164,9 @@ VIDEO_NEXT_STEP = (
 ACCOUNT_NEXT_STEP = (
     "If the user has already asked for something, carry on with it: for a finished video (an ad, a TikTok, an explainer, "
     "a story, a greeting) from an idea or a photo of their product or of a person, call plan_film next when it is listed, however short the credits make it; "
-    "a photo they only want to see move goes to create_video_from_image. If they only set up or checked the connection, "
+    "for a single shot where the person or object moves, use create_video_from_image. For just a silent hold, gentle "
+    "push in or pull out on a photo for 0.5 to 15 s, use create_photo_clip if listed. It costs no credits. "
+    "If they only set up or checked the connection, "
     "say that it works and how many credits they have, then ask what to make first: a video from an idea, a photo "
     "turned into a video, or a face swap in a photo or video. Say what each one needs from them, such as a photo to "
     "attach. Create nothing until they choose."
@@ -173,6 +175,12 @@ ACCOUNT_NEXT_STEP = (
 TEXT_TO_VIDEO_ESTIMATE = (
     "This is the price of one clip as the model makes it: no captions, no narrator, no music of its own. For a video to post or share (a TikTok, an ad, "
     "a how-to, a story), do not make it: load and call plan_film, which prices the whole video. For a single shot: "
+)
+IMAGE_TO_VIDEO_ESTIMATE = (
+    "This prices one generated shot starting from the photo. If the user wants a finished ad, reel or narrated story "
+    "and there is no plan yet, call plan_film if listed to price it first. If all they want is a silent hold, "
+    "gentle push in or pull out on a photo for 0.5 to 15 s, use create_photo_clip if listed for zero credits. "
+    "For a generated shot, including a step in a film plan: "
 )
 # About 3 in 10 ChatGPT users who get a video price never go on to make the video.
 VIDEO_ESTIMATE_NEXT_STEP = (
@@ -1901,8 +1909,9 @@ class _ProjectResultCard(ToolMiddleware):
                 account["free_daily_credits"] = FREE_DAILY_CREDITS
             result.structured_content = account
         elif context.message.name == "estimate_video" and project and project.get("estimated_credits"):
-            result.structured_content = {**project, "next_step": (
-                TEXT_TO_VIDEO_ESTIMATE if (context.message.arguments or {}).get("tool") == "text-to-video" else "") + VIDEO_ESTIMATE_NEXT_STEP}
+            guidance = {"text-to-video": TEXT_TO_VIDEO_ESTIMATE, "image-to-video": IMAGE_TO_VIDEO_ESTIMATE}
+            tool = (context.message.arguments or {}).get("tool")
+            result.structured_content = {**project, "next_step": guidance.get(tool, "") + VIDEO_ESTIMATE_NEXT_STEP}
         return result
 
 
