@@ -42,10 +42,11 @@ API_TOOL_METADATA = {
     ("GET", "/v1/account"): (
         "get_account_info",
         "Get account info",
-        "Returns credit balance and subscription details for the connected account. Use to inspect "
-        "account information before choosing generation settings. Use tier, not the subscription "
-        "name or credit balance, for plan access. Read-only; this is not a request-specific cost "
-        "quote or model-eligibility check.",
+        "Returns credit balance and subscription details for the connected account. Check before "
+        "choosing generation settings. `tier` is the subscription level. It can stay `free` after a "
+        "qualifying credit pack purchase or successful Auto Reload unlocks Creator settings on "
+        "supported tools. Neither the balance nor Auto Reload status proves access. Read-only. "
+        "Does not quote a request or check model eligibility.",
     ),
     ("GET", "/v1/saved-items"): (
         "list_saved_items",
@@ -409,8 +410,9 @@ RESTYLE_STYLE_GUIDANCE = (
 )
 
 VIDEO_RESOLUTION_GUIDANCE = (
-    "Defaults to 480p on every plan. On Free, use 480p and do not ask about it: 720p and higher need a paid plan, a "
-    "qualifying credit pack purchase or a successful Auto Reload. On a paid plan only, if the user has not named a "
+    "Defaults to 480p on every plan. A paid plan, a qualifying credit pack purchase or a successful Auto Reload "
+    "unlocks 720p and higher. On Free without that access, use 480p and do not ask about it. "
+    "On a paid plan only, if the user has not named a "
     "resolution or told you to go ahead, ask once before making it whether they want 480p or 1080p, because a sharper "
     "version later is a new paid job. Higher resolutions cost more per started second, and the source video limits the "
     "output size."
@@ -472,10 +474,12 @@ GENERATION_PARAMETER_DESCRIPTIONS = {
     },
     "/v1/lip-sync": {
         ("resolution",): VIDEO_RESOLUTION_GUIDANCE,
-        ("style", "generation_mode"): "Select the lip-sync mode. Each started second is billed at the "
-        "selected resolution; `pro` costs twice the `standard` rate. Both `standard` and `pro` require "
-        "visible mouth movement in the opening seconds of the input video. `pro` requires a paid "
-        "account. For a still image, including a static image saved as video, use "
+        ("style", "generation_mode"): "Defaults to `lite`. To quote a clip, round its length up to whole "
+        "seconds and multiply by the rate for that mode and resolution at "
+        "https://docs.magichour.ai/tools/video/lip-sync#pricing. If you can't check the rate, share "
+        "the link. Both `standard` and `pro` require visible mouth movement in the opening seconds "
+        "of the input video. `pro` requires a paid plan, a qualifying credit pack purchase or a "
+        "successful Auto Reload. For a still image, including a static image saved as video, use "
         "`create_talking_photo` with the original image and audio.",
     },
     "/v1/face-swap": {
@@ -544,8 +548,9 @@ FREE_DURATION_GUIDANCE = {
     "(`end_seconds` minus `start_seconds`), " + _FREE_CAP_TAIL
     + " Do not default to the source video's full length.",
     # The recording sets this length.
-    "/v1/lip-sync": "Free plans are currently limited to 10 seconds of clip "
-    "(`end_seconds` minus `start_seconds`), " + _FREE_CAP_NOTE + "choose one within it." + _FREE_LONGER_REQUEST,
+    "/v1/lip-sync": "On Free without a qualifying credit pack purchase or successful Auto Reload, "
+    "the clip (`end_seconds` minus `start_seconds`) is limited to 10 seconds. This limit is "
+    + _FREE_CAP_NOTE + "choose one within it." + _FREE_LONGER_REQUEST,
 }
 # From the web app model config. Naming a model without a resolution asks for 720p, which Free cannot use.
 _FREE_VIDEO_MODELS = (
