@@ -98,7 +98,8 @@ class FilmBeat(BaseModel, extra="forbid"):
         "start and its end (the take-off, the landing) are beats of their own."))
     subjects: list[str] = Field(default=[], description="Names of the subjects seen in this beat.")
     continues: bool = Field(False, description=(
-        "False: a hard cut to a new place or time. True when it carries on in the same place with the same people. "
+        "False: a hard cut to a new place or time. True for the same scene, even when the camera cuts to a detail. "
+        "For a photo with source 'generate', true starts a new shot and uses the scene so far as a reference for the setting. "
         "With a new framing it is still a hard cut, to another angle on the same scene; with the same framing, or none, the "
         "shot runs on with no cut (a jump and its landing)."))
     sounds: str | None = Field(None, max_length=200, description=(
@@ -207,11 +208,11 @@ def narrator_seconds(line: str) -> float:
 
 
 def cuts(beats: list[FilmBeat]) -> set[int]:
-    """Beat numbers (from 0) that start a new shot: they do not continue, or do with a framing other than the running shot's."""
+    """Beat numbers (from 0) starting a new scene, a photo or a different framing of the current scene."""
     shot, found = set(), set()
     for n, beat in enumerate(beats):
         new = framing(beat.text)
-        if not beat.continues or shot and new - shot:
+        if not beat.continues or beat.photo or shot and new - shot:
             found.add(n)
             shot = set()
         shot = new or shot
@@ -253,8 +254,10 @@ def plan(story: FilmStory) -> dict[str, Any]:
     problems += [f"Beat {n + 1} has footage, so leave said_by out: the user's video has its own sound." for n, beat in enumerate(story.beats) if beat.said_by and beat.footage]
     for n, beat in enumerate(story.beats, 1):
         if beat.photo:
-            if beat.footage or beat.footage_start or beat.continues or beat.said_by or beat.sounds:
-                problems.append(f"Beat {n} is a silent photo clip. Leave out footage, footage_start, continues, said_by and sounds. For a narrator, use says.")
+            if beat.footage or beat.footage_start or beat.said_by or beat.sounds:
+                problems.append(f"Beat {n} is a silent photo clip. Leave out footage, footage_start, said_by and sounds. For a narrator, use says.")
+            if beat.continues and beat.photo.source != "generate":
+                problems.append(f"Beat {n} already has its picture. Only a generated photo uses continues to keep the same setting.")
             if beat.photo.source == "last_frame" and n == 1:
                 problems.append("Beat 1 has no previous clip. Use a photo or a video before last_frame.")
             if beat.photo.source in ("generate", "attached", "last_frame") and beat.photo.output_index != 1:
@@ -327,7 +330,10 @@ def plan(story: FilmStory) -> dict[str, Any]:
                     ref = f"image {len(paths) + 1}"
                     steps.append({"tool": "get_first_frame", "arguments": {"id": f"<id of clip {c}>", "at_seconds": second}, "for": ref})
                     paths.append(f"<file_path of the frame for {ref}>")
-                    guides.append(f"Keep {', '.join(name for name in names if name in who)} as in {ref}.")
+                    if same := [name for name in names if name in who]:
+                        guides.append(f"Keep {', '.join(same)} as in {ref}.")
+                    if scenes[group[0]] in who:
+                        guides.append(f"Use the setting and light of {ref}. Show only what the new shot describes, from its own angle.")
                 if len(paths) > 2:
                     problems.append(f"Beat {group[0] + 1} needs {len(paths)} pictures. A generated photo takes at most two. Supply a finished photo or split the beat.")
                 prompt = " ".join([story.look, *(f"{name}: {looks[name]}." for name in names), *guides, beats[0].text,
