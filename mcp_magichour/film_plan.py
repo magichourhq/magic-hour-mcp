@@ -150,6 +150,11 @@ class FilmStory(BaseModel, extra="forbid"):
         f"Use Free limits even on a paid account. On Free, generated clips are automatically planned at 480p and at most {FREE_CLIP_SECONDS} s."))
     voice: str | None = Field(None, description=(
         "The narrator: the id of a voice, not its name. Omit to choose one when the plan comes back. " + VOICES))
+    voice_language: str | None = Field(None, description=(
+        "The narrator's spoken language, as in ai_voice_generator_create_audio (e.g. 'spanish'). Omit to detect it from each line. "
+        "Write the lines in that language. This does not translate them or change characters' dialogue."))
+    voice_speed: float = Field(1.0, ge=0.75, le=1.3, description=(
+        "The narrator's speaking rate, e.g. 0.9 for a slower read. Use the user's choice, otherwise leave at 1."))
     music: str | None = Field(None, max_length=300, description=(
         "The music under the film: genre, tempo, two or three instruments; under a narrator also \"sparse, no lead melody, the beat in from the first second\", or it fights the voice or starts too late. A reel, an ad or a social post gets music unless the user says "
         "otherwise; omit for none. Choose what people who post about this subject put under it: a light, upbeat funk bass line for a trade, a trap or "
@@ -180,14 +185,14 @@ def spoken_words(line: str) -> float:
     return words + max(len(line.split()), round(len(line) / LETTERS_PER_WORD))
 
 
-def narrator_seconds(line: str) -> float:
+def narrator_seconds(line: str, speed: float) -> float:
     """How long the narrator takes to say the line. The narrator reads by letters and stops at marks, whatever the number of words:
     on 20 lines it was not fitted to, in 7 languages, it was typically off by 0.3 s, and words a second by 1 s."""
     seconds = 0.1 + 0.5 * len(re.findall(r"[.?!:;]\s|[。？！]\s*(?=\S)|\d\s(?=\d)", line)) + 0.3 * len(re.findall(r"[,\u2013\u2014]\s|[、，]", line))
     for letters, per_word in SLOW_LETTERS:
         seconds += len(re.findall(letters, line)) / per_word / VOICE_WORDS_PER_SECOND
         line = re.sub(letters, "", line)
-    return seconds + 0.35 * sum(map(str.isdigit, line)) + 0.062 * sum(unicodedata.category(letter)[0] in "LM" for letter in line)
+    return (seconds + 0.35 * sum(map(str.isdigit, line)) + 0.062 * sum(unicodedata.category(letter)[0] in "LM" for letter in line)) / speed
 
 
 def cuts(beats: list[FilmBeat]) -> set[int]:
@@ -369,7 +374,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
     spoken_captions: list[dict[str, Any]] = []
     for (n, at, says), (_, until, _) in zip(spoken, [*spoken[1:], (0, total, "")]):
         if not story.beats[n - 1].said_by:
-            if (lasts := round(narrator_seconds(says) + 0.3, 1)) > until - at:
+            if (lasts := round(narrator_seconds(says, story.voice_speed) + 0.3, 1)) > until - at:
                 parts, unit = (says, "characters") if any(re.search(letters, says) for letters, _ in SLOW_LETTERS) else (says.split(), "words")
                 problems.append(f"Beat {n}'s line takes the narrator about {lasts:.1f} s, and there are {until - at} s before the next line or the end. "
                                 f"Cut {math.ceil((lasts - until + at) / lasts * len(parts) + 0.5)} or more {unit}, or make the beats longer.")
@@ -383,7 +388,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
             problems.append(f"Beat {n}'s line is about {words:.0f} words: {words / VOICE_WORDS_PER_SECOND:.1f} s at "
                             f"{VOICE_WORDS_PER_SECOND} words a second, and {until - at} s before the next line or the end. Cut words or make the beats longer.")
     for (n, at, says), (m, until, _) in zip(lines, lines[1:]):   # in testing, pauses of 2 s between an explainer's lines
-        quiet = until - at - narrator_seconds(says)
+        quiet = until - at - narrator_seconds(says, story.voice_speed)
         if quiet > 1.5 and not any(beat.said_by for beat in story.beats[n - 1:m - 1]):
             warnings.append(f"The narrator is silent for about {quiet:.0f} s between the lines of beats {n} and {m}. Unless the picture needs the pause, shorten the beats or say more.")
     frame = {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080)}[story.aspect_ratio]
@@ -399,9 +404,14 @@ def plan(story: FilmStory) -> dict[str, Any]:
             problems.append(f"Beat {n + 1} has captions and no line in says. Text of its own goes in words.")
     if problems:
         return {"ok": False, "problems": problems}
+    narrator: dict[str, Any] = {"voice_name": story.voice or f"<the id of one voice, the same for every line. {VOICES}>"}
+    if story.voice_language:
+        narrator["language"] = story.voice_language
+    if story.voice_speed != 1:
+        narrator["speed"] = story.voice_speed
     for n, at, says in lines:
-        sound.append({"for": f"the line of beat {n}", "tool": "ai_voice_generator_create_audio", "arguments": {
-            "style": {"prompt": says, "voice_name": story.voice or f"<the id of one voice, the same for every line. {VOICES}>"}}})
+        sound.append({"for": f"the line of beat {n}", "tool": "ai_voice_generator_create_audio",
+                      "arguments": {"style": {"prompt": says, **narrator}}})
     last: dict[str, Any] = {"ids": [f"<id of clip {clip['clip']}>" for clip in clips]}
     if talkers:
         last["clips_talk"] = [n + 1 for n, group in enumerate(groups) if any(story.beats[i].said_by for i in group)]
@@ -567,4 +577,10 @@ def register_film_plan(mcp: FastMCP, api: Callable[[], Any]) -> None:
         annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False),
     )
     async def plan_film(story: FilmStory) -> dict[str, Any]:
+        if story.voice_language is not None:
+            voice = await mcp.get_tool("ai_voice_generator_create_audio")
+            languages = voice.parameters["properties"]["style"]["properties"]["language"]["enum"] if voice else []
+            if story.voice_language not in languages:
+                return {"ok": False, "problems": ["Use a lowercase language from ai_voice_generator_create_audio, "
+                                                  "e.g. 'spanish', or omit voice_language for automatic detection."]}
         return await priced_plan(story, api)
