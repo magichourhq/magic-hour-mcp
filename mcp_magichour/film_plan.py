@@ -154,6 +154,10 @@ class FilmStory(BaseModel, extra="forbid"):
         f"filmed and not generated: \"{REAL_LOOK}\" Where a phone would not be (under water, in the air), name the camera a real crew has there."))
     subjects: list[FilmSubject] = Field(default=[], max_length=6, description=(
         "Every person, animal and thing seen in more than one shot, such as the product, the pan or the car: what is not listed looks different in the next clip."))
+    opening_frame: str | None = Field(None, min_length=1, max_length=40, description=(
+        "Only when the film must start by animating a supplied photo. Give the name of the subject in beat 1 whose picture "
+        "is the starting frame. Keep the opening shot uncut for at least 4 seconds. For a new angle on that subject, "
+        "leave this out and give just its picture. For a still or a camera move alone use photo."))
     beats: list[FilmBeat] = Field(min_length=1, max_length=40, description=(
         "The shots, in order. They are made together in clips of up to 15 s (10 s on a Free account), cuts included; the film has at most 10 clips. "
         "A 15 s video for social media is 5 to 7 beats and five lines: at 2.5 words a second three lines fill 10 s, and stretched over 15 s they leave "
@@ -214,19 +218,20 @@ def cuts(beats: list[FilmBeat]) -> set[int]:
     return found
 
 
-def split(beats: list[FilmBeat], cut: set[int], free: bool = False) -> list[list[int]]:
+def split(beats: list[FilmBeat], cut: set[int], free: bool = False, *, opening_frame: bool = False) -> list[list[int]]:
     """Beat numbers (from 0) grouped into clips. Of the ways that fit, the one with the fewest clips that break a shot (they start
     from the last frame, which takes no pictures), then the fewest that break a scene, then the fewest clips, the first ones longest.
-    A clip that starts from a last frame holds that shot only: after a cut, a clip from text can take the pictures.
+    A clip that starts from an image holds that shot only: after a cut, a clip from text can take the pictures.
     A beat with footage or a photo is a clip of its own."""
     separate = [bool(b.footage or b.photo) for b in beats]
     longest = FREE_CLIP_SECONDS if free else CLIP_MAX_SECONDS
     best: dict[int, tuple[tuple[int, ...], list[list[int]]]] = {len(beats): ((0, 0, 0, 0), [])}
     for start in reversed(range(len(beats))):
+        from_image = start not in cut or start == 0 and opening_frame
         options, seconds = [], 0
         for end in range(start, len(beats)):
             seconds += beats[end].seconds
-            if end > start and (seconds > longest or separate[start] or separate[end] or start not in cut and end in cut):
+            if end > start and (seconds > longest or separate[start] or separate[end] or from_image and end in cut):
                 break
             short = seconds < CLIP_MIN_SECONDS and not separate[start]   # plan refuses it
             costs, rest = best[end + 1]
@@ -258,8 +263,16 @@ def plan(story: FilmStory) -> dict[str, Any]:
     talkers = {beat.said_by for beat in story.beats if beat.said_by}
     cut = cuts(story.beats)
     scenes = [sum(not beat.continues for beat in story.beats[:i + 1]) for i in range(len(story.beats))]   # beat -> its scene's number
-    groups, clips, warnings = split(story.beats, cut, story.free), [], []
+    groups, clips, warnings = split(story.beats, cut, story.free, opening_frame=bool(story.opening_frame)), [], []
     pictures = {s.name: s.picture for s in story.subjects if s.picture}
+    if story.opening_frame:
+        first = story.beats[0]
+        if first.footage or first.photo:
+            problems.append("An opening_frame starts a moving shot. Leave out footage and photo in beat 1.")
+        if story.opening_frame not in first.subjects or story.opening_frame not in pictures:
+            problems.append("Use the name of a subject in beat 1 with a picture for opening_frame.")
+        if problems:
+            return {"ok": False, "problems": problems}
     tags: dict[str, str] = {}   # a pictured subject's reference name, as the API takes it: a letter first, unique ignoring case
     for name in pictures:
         tag = re.sub(r"[^A-Za-z0-9_-]+", "_", name).strip("_-")
@@ -289,8 +302,12 @@ def plan(story: FilmStory) -> dict[str, Any]:
         seconds = at
         footage = beats[0].footage
         carried = group[0] not in cut and not footage   # the shot was too long for one clip: this one starts where the last ended
+        opening = pictures.get(story.opening_frame) if n == 0 and story.opening_frame else None
+        from_image = carried or bool(opening)
         names = list(dict.fromkeys(name for beat in beats for name in beat.subjects))
-        pictured = [] if carried else [name for name in names if name in tags]   # image to video takes no references
+        if opening and any(pictures[name] != opening for name in names if name in pictures):
+            problems.append("The opening shot takes just its starting picture. Move subjects with other pictures to the next shot.")
+        pictured = [] if from_image else [name for name in names if name in tags]   # image to video takes no references
         # The interns' tested wording for a picture reference
         shown = [f"{f'@{tags[name]} is the reference for ' if name in pictured else ''}{name}: {looks[name].rstrip('.')}." + (
             f" {name}'s voice: {voices[name].rstrip('.')}." if name in voices and any(beat.said_by == name for beat in beats) else "") for name in names]
@@ -302,7 +319,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
         # the same man, cat, clothes and home came back in new scenes. Always the earliest one: copies of copies went dark and hazy.
         # With as little else in it as can be: a red bike in the frame turned the clip's blue one red.
         frames: list[tuple[int, float, set[Any]]] = []   # clip, second in it, who and which scene (a number) it shows
-        if not carried and not footage and (not beats[0].photo or beats[0].photo.source == "generate"):
+        if not from_image and not footage and (not beats[0].photo or beats[0].photo.source == "generate"):
             shows = lambda i: set(story.beats[i].subjects) - set(tags) | {scenes[i]}
             seen = [(c + 1, sum(story.beats[k].seconds for k in g if k < i) + story.beats[i].seconds / 2, shows(i), "medium" in framing(story.beats[i].text))
                     for c, g in enumerate(groups[:n]) for i in g]   # a medium shot has the face and the clothes
@@ -346,13 +363,13 @@ def plan(story: FilmStory) -> dict[str, Any]:
         # The sentences are the interns' tested wording: without "first frame" a carried clip redrew the people.
         prompt = " ".join([
             f"A {seconds}-second {story.aspect_ratio} {f'video of {len(cut.intersection(group))} shots' if several else 'clip, one shot with no cut'}. {story.look}",
-            *(["The supplied image is the first frame. Continue from it: the same people, place and light."] if carried else []),
+            *(["The supplied image is the first frame. Continue from it: the same people, place and light."] if from_image else []),
             *shown, *shots,
             *(["End with everyone from the last action still in frame, held still for the last second."] if held else []),
             *(["After the last line nobody speaks." if any(beat.said_by for beat in beats) else "Nobody speaks."]),
             f"Each action happens once, in this order.{' Each cut is a hard cut.' if several else ''} No repeated shots, no title cards, no captions, no other scenes.",
             # in testing a shirt, a mug and a bottle came with made-up letters
-            f"Clothes, cups, screens, packages and signs are plain, with no writing or logos{' but what the reference pictures show' if pictured else ''}.",
+            f"Clothes, cups, screens, packages and signs are plain, with no writing or logos{' but what the reference pictures show' if pictured or opening else ''}.",
             # the interns' sentence; music is one track for the whole film, added at assembly
             f"Sound: only {'the voices and ' if any(beat.said_by for beat in beats) else ''}the sounds of the scene itself. No music.",
         ])
@@ -370,6 +387,9 @@ def plan(story: FilmStory) -> dict[str, Any]:
                 {"tool": "create_video_from_image", "arguments": {
                     "end_seconds": seconds, "style": {"prompt": prompt}, **chosen, "assets": {"image_file_path": "<file_path from get_last_frame>"}}},
             ]
+        elif opening:
+            steps = [{"tool": "create_video_from_image", "arguments": {
+                "end_seconds": seconds, "style": {"prompt": prompt}, **chosen, "assets": {"image_file_path": opening}}}]
         else:
             references = [{"name": tags[name], "file_path": pictures[name]} for name in pictured] + [
                 {"name": tag, "file_path": f"<file_path of the frame for {tag}>"} for tag in earlier]
@@ -380,7 +400,9 @@ def plan(story: FilmStory) -> dict[str, Any]:
         clips.append({"clip": n + 1, "beats": [i + 1 for i in group], "seconds": seconds, "steps": steps})
         if story.free and seconds > FREE_CLIP_SECONDS and not footage:   # one beat longer than a clip
             problems.append(f"Clip {n + 1} (from beat {group[0] + 1}) is {seconds} s; a Free account makes {FREE_CLIP_SECONDS} s at most. Split the beat into beats that continue.")
-        if seconds < CLIP_MIN_SECONDS and not footage:
+        if opening and seconds < CLIP_MIN_SECONDS:
+            problems.append(f"The opening photo needs at least {CLIP_MIN_SECONDS} s of motion before the first cut. Lengthen its shot or use a still photo beat.")
+        elif seconds < CLIP_MIN_SECONDS and not footage:
             problems.append(f"Clip {n + 1} (from beat {group[0] + 1}) is {seconds} s; a clip is at least {CLIP_MIN_SECONDS} s. Lengthen it, or "
                             + ("set continues to false: a beat cannot join footage." if carried and story.beats[group[0] - 1].footage else "shorten the beats before it so it joins them."))
         if len(prompt) > PROMPT_MAX and not footage:
@@ -486,6 +508,8 @@ def plan(story: FilmStory) -> dict[str, Any]:
         **({"cost": {"credits": 0}} if photos and not sound and all(b.footage or b.photo and b.photo.source != "generate" for b in story.beats) else {}),
         "assemble": {"tool": "assemble_film", "arguments": last} if len(clips) > 1 or sound or texts or story.own_music or talkers else None,
         "how": (
+            ("The first clip takes the photo's shape. If this differs from the film's aspect ratio, use reframe_video "
+             "on the clip with fit 'fill' before assembly to keep the edges. " if story.opening_frame else "") +
             ("Make the footage clips first: trim_video keeps only what the video has, so if one comes out shorter than its beat, "
              "plan again with that length before anything is generated. " if any(b.footage for b in story.beats) else "") +
             "Make the clips: run each clip's steps, then wait_for_video_project, and keep its id. A clip whose steps take a frame "
@@ -587,11 +611,10 @@ def register_film_plan(mcp: FastMCP, api: Callable[[], Any]) -> None:
         name="plan_film",
         title="Plan a film",
         description=(
-            "Turns a story into the tool calls that make it as one film: the clips, each with its prompt and how it "
-            "starts, the narration and music, and the final assemble_film call. Use for a finished video to post or share (an ad, a reel, a "
-            "TikTok, an explainer, a story), for any longer than one generation makes (10 s on Free: the film is longer, its clips are not), with more than one "
-            "shot, with narration or music, or with characters who talk to each other (says with said_by), and when the user asks for a plan or storyboard of such a video before anything is made: "
-            "it is free, and the plan it returns is the one the tools can make. Any other single shot goes straight to create_video_from_text. "
+            "Plan a finished film (ad, reel, TikTok, explainer, story) or its storyboard for free. Returns clip prompts and starting frames, "
+            "narration, music and the final assemble_film call. Use for multiple shots, dialogue (says with said_by), narration, music, "
+            "or anything longer than one generation (10 s on Free). To animate a supplied photo at the start use opening_frame. "
+            "For a single shot alone use create_video_from_image to animate a photo or create_video_from_text otherwise. "
             "For a photo story or a slideshow, use photo on those beats. A mix of photos and video can cost less. Never replace action with a photo without asking. "
             "Photos of its people or products go in as the subjects' pictures, the user's own videos as beats' footage and music "
             "they attached as own_music; other reference files are not for this tool. "
