@@ -480,6 +480,17 @@ async def priced_plan(story: FilmStory, api: Callable[[], Any]) -> dict[str, Any
             response = await client.get(path, params=fields, headers={"Authorization": current_authorization_header()}, timeout=10)
             response.raise_for_status()
             return response.json()
+
+        async def prices_for(requests: list[tuple[str, dict[str, Any]]]) -> list[int] | None:
+            # One estimate per distinct set of pricing fields in this plan. Each step still pays its own price.
+            keys = [(path, tuple(sorted(fields.items()))) for path, fields in requests]
+            unique = dict.fromkeys(keys)
+            results = await asyncio.gather(*(read(path, dict(fields)) for path, fields in unique), return_exceptions=True)
+            if any(not isinstance(answer, dict) or not isinstance(answer.get("estimated_credits"), int) for answer in results):
+                return None
+            prices = {key: answer["estimated_credits"] for key, answer in zip(unique, results)}
+            return [prices[key] for key in keys]
+
         try:
             account = await read("/v1/account")
         except (AuthError, httpx.HTTPError, ValueError):
@@ -491,22 +502,21 @@ async def priced_plan(story: FilmStory, api: Callable[[], Any]) -> dict[str, Any
             return film
         quotes = [(part, found) for part, steps in [*((clip, clip["steps"]) for clip in film["clips"]), *((sound, [sound]) for sound in film["sound"])]
                   for step in steps if (found := quote(step))]
-        prices = await asyncio.gather(*(read(*found) for _, found in quotes), return_exceptions=True)
-        if any(isinstance(answer, BaseException) for answer in prices):
+        prices = await prices_for([found for _, found in quotes])
+        if prices is None:
             return film
-        for (part, _), estimate in zip(quotes, prices):
-            part["credits"] = estimate["estimated_credits"]
+        for (part, _), price in zip(quotes, prices):
+            part["credits"] = price
         credits, balance = sum(part["credits"] for part, _ in quotes), account["credits"]
         auto_reload = account["auto_reload"]["status"] in ("active", "auto_reload_pending")
         at_480p = None
         if 0 < balance < credits and not auto_reload and not story.free:
             # Keep the same shots and sound. Only the generated video changes price.
             videos = [(part["credits"], fields) for part, (path, fields) in quotes if path == "/v1/estimate/video"]
-            smaller = await asyncio.gather(*(read("/v1/estimate/video", {**fields, "resolution": "480p"}) for _, fields in videos),
-                                           return_exceptions=True)
-            if videos and all(isinstance(cost, dict) and isinstance(cost.get("estimated_credits"), int) for cost in smaller):
+            smaller = await prices_for([("/v1/estimate/video", {**fields, "resolution": "480p"}) for _, fields in videos])
+            if smaller:
                 audio = credits - sum(original for original, _ in videos)
-                at_480p = audio + sum(cost["estimated_credits"] for cost in smaller)
+                at_480p = audio + sum(smaller)
     film["cost"] = {"credits": credits, "balance": balance}
     told = f"The film costs {credits} credits and the account has {balance}. "
     if credits <= balance:
