@@ -366,6 +366,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
     ends = {i: starts[group[-1]] + story.beats[group[-1]].seconds for group in groups for i in group}   # beat -> the second its clip ends
     where = {i: (c + 1, starts[i] - starts[group[0]]) for c, group in enumerate(groups) for i in group}   # beat -> its clip, seconds into it
     spoken_captions: list[dict[str, Any]] = []
+    actor_timing_problems: list[int] = []
     for (n, at, says), (_, until, _) in zip(spoken, [*spoken[1:], (0, total, "")]):
         if not story.beats[n - 1].said_by:
             if (lasts := round(narrator_seconds(says) + 0.3, 1)) > until - at:
@@ -379,8 +380,9 @@ def plan(story: FilmStory) -> dict[str, Any]:
             longest = max(beat.seconds, round(words / VOICE_WORDS_PER_SECOND * 1.25, 1))
             spoken_captions.append({"clip": where[n - 1][0], "at": where[n - 1][1], "seconds": min(until - at, longest), "captions": beat.captions})
         if words > (until - at) * VOICE_WORDS_PER_SECOND:   # in testing, 12 words in a 4 s beat ran past the film's end
+            actor_timing_problems.append(len(problems))
             problems.append(f"Beat {n}'s line is about {words:.0f} words: {words / VOICE_WORDS_PER_SECOND:.1f} s at "
-                            f"{VOICE_WORDS_PER_SECOND} words a second, and {until - at} s before the next line or the end. Cut words or make the beats longer.")
+                            f"{VOICE_WORDS_PER_SECOND} words a second, and {until - at} s before the next line or the end.")
     for (n, at, says), (m, until, _) in zip(lines, lines[1:]):   # in testing, pauses of 2 s between an explainer's lines
         quiet = until - at - narrator_seconds(says)
         if quiet > 1.5 and not any(beat.said_by for beat in story.beats[n - 1:m - 1]):
@@ -397,6 +399,22 @@ def plan(story: FilmStory) -> dict[str, Any]:
         if beat.captions and not beat.says:
             problems.append(f"Beat {n + 1} has captions and no line in says. Text of its own goes in words.")
     if problems:
+        if len(actor_timing_problems) == len(problems) and len(groups) == 1 and len(spoken) == len(story.beats) and not lines:
+            minimums = [max(1, math.ceil(spoken_words(says) / VOICE_WORDS_PER_SECOND)) for _, _, says in spoken]
+            if sum(minimums) <= total:
+                suggested = [max(beat.seconds, minimum) for beat, minimum in zip(story.beats, minimums)]
+                extra = sum(suggested) - total
+                # Take only the seconds needed, from beats whose lines still fit after shortening.
+                for i, minimum in enumerate(minimums):
+                    moved = min(extra, suggested[i] - minimum)
+                    suggested[i] -= moved
+                    extra -= moved
+                timing = ", ".join(f"beat {n} at {seconds} s" for n, seconds in enumerate(suggested, 1))
+                problems[-1] += (f" The planner estimates the same lines could fit with {timing} ({total} s total). "
+                                 "Ask the user to approve the timing change before replanning. Keep every line word for word.")
+                return {"ok": False, "problems": problems}
+        for i in actor_timing_problems:
+            problems[i] += " Cut words or make the beats longer."
         return {"ok": False, "problems": problems}
     for n, at, says in lines:
         sound.append({"for": f"the line of beat {n}", "tool": "ai_voice_generator_create_audio", "arguments": {
