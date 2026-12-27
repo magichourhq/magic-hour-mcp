@@ -1347,7 +1347,6 @@ async def _from_project_video(
             key = (one, output)
             if kind == "video" and key in downloads:
                 video, downloaded, declared = downloads[key]
-                # The repeated slot still counts towards the combined source size.
                 if size + max(downloaded, declared) > FRAME_SOURCE_MAX_BYTES:
                     raise ToolError(size_error)
                 size += downloaded

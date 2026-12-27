@@ -240,7 +240,6 @@ def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int]
             graph, _ = frame_filter(info["width"], info["height"], width, height)
             # -t: -shortest alone let the endless sound of a still 1080p card run 15 s past its 3 s picture
             length = ["-t", f"{info['seconds']:.3f}"] if info["seconds"] else []
-            # Only share a part when the source and every normalization option match.
             args = (*sound, *length, "-vf", f"scale=iw*sar:ih,setsar=1,{graph},fps={infos[0]['fps'] or 24:.3f},format=yuv420p",
                     *H264, "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2")
             if args not in normalized:
