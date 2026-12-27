@@ -290,7 +290,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
         for tag, (_, _, who) in zip(earlier, frames):
             same = [*(name for name in names if name in who), *(["place"] if who & {scenes[i] for i in group} else [])]
             shown.append(f"@{tag} is a frame from earlier in this same video: the same {', '.join(same)}, clothes, light and camera. Take nothing else from it, and do not repeat its framing."
-                         + ("" if "place" in same else " The place is another one, the one written in the shots."))
+                         + ("" if "place" in same else " Follow the story and shot descriptions for the setting."))
         held = n + 1 < len(groups) and groups[n + 1][0] not in cut
         # The sentences are the interns' tested wording: without "first frame" a carried clip redrew the people.
         prompt = " ".join([
