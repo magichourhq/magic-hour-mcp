@@ -58,6 +58,8 @@ from .openapi_policies import (
     apply_magic_hour_policies,
     current_tool_replacements,
     image_model_resolutions,
+    video_model_resolutions,
+    video_prompt_models,
     customize_openapi_component,
     VIDEO_CREATE_INVOCATION,
 )
@@ -384,7 +386,12 @@ def create_mcp() -> FastMCP:
     mcp.add_middleware(ToolCallLoggingMiddleware())
     mcp.add_middleware(APIErrorRecoveryMiddleware(client.base_url))
     mcp.add_middleware(MCPToolOAuthMiddleware())
-    mcp.add_middleware(UnsupportedResolutionMiddleware(image_model_resolutions(source_spec)))
+    mcp.add_middleware(
+        UnsupportedResolutionMiddleware(
+            {**image_model_resolutions(source_spec), **video_model_resolutions(source_spec)},
+            video_prompt_models(source_spec),
+        )
+    )
     mcp.add_middleware(_ChatGPTMediaMiddleware())
     mcp.add_middleware(ToolProfileMiddleware())
     install_structured_tool_errors(

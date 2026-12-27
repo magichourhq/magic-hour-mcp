@@ -648,10 +648,20 @@ def apply_magic_hour_policies(openapi_spec: dict[str, Any]) -> dict[str, Any]:
 
 IMAGE_RESOLUTION_TOOLS = {"/v1/ai-image-generator": "generate_image", "/v1/ai-image-editor": "edit_image"}
 IMAGE_DEFAULT_MODELS = {"generate_image": "z-image-turbo", "edit_image": "nano-banana"}
+VIDEO_RESOLUTION_TOOLS = {
+    "/v1/text-to-video": "create_video_from_text",
+    "/v1/image-to-video": "create_video_from_image",
+    "/v1/ai-video-editor": "edit_video",
+    "/v1/character-replace": "replace_character_in_video",
+}
+DEFAULT_MODELS = {**IMAGE_DEFAULT_MODELS, "replace_character_in_video": "wan-animate"}
+_VIDEO_MODEL_RESOLUTIONS_RE = re.compile(
+    r"(?:\*\*)?`([^`]+)`(?:\*\*)?\s*:\s*(?:Supports\s+)?([0-9a-zA-Z,\s]+?)(?=[.;\n]|$)"
+)
 
 
 def sorted_resolutions(resolutions: set[str]) -> list[str]:
-    order = ["640px", "1k", "2k", "4k"]
+    order = ["360p", "480p", "640px", "720p", "1080p", "1k", "2k", "4k"]
     return sorted(resolutions, key=lambda value: order.index(value) if value in order else len(order))
 
 
@@ -677,6 +687,56 @@ def image_model_resolutions(openapi_spec: dict[str, Any]) -> dict[str, dict[str,
             if IMAGE_DEFAULT_MODELS[tool] in models:
                 models["default"] = models[IMAGE_DEFAULT_MODELS[tool]]
             rules[tool] = models
+    return rules
+
+
+def _video_per_model_resolutions(
+    description: str, allowed_models: set[str], allowed_resolutions: set[str],
+) -> dict[str, set[str]]:
+    models: dict[str, set[str]] = {}
+    for match in _VIDEO_MODEL_RESOLUTIONS_RE.finditer(description):
+        model = match.group(1)
+        values = {value.strip() for value in match.group(2).split(",") if value.strip()}
+        if model in allowed_models and values and values <= allowed_resolutions:
+            models[model] = values
+    return models
+
+
+def video_model_resolutions(openapi_spec: dict[str, Any]) -> dict[str, dict[str, set[str]]]:
+    rules: dict[str, dict[str, set[str]]] = {}
+    for path, tool in VIDEO_RESOLUTION_TOOLS.items():
+        properties = (
+            openapi_spec.get("paths", {}).get(path, {}).get("post", {}).get("requestBody", {})
+            .get("content", {}).get("application/json", {}).get("schema", {}).get("properties", {})
+        )
+        allowed_models = set(properties.get("model", {}).get("enum") or ())
+        allowed_resolutions = set(properties.get("resolution", {}).get("enum") or ())
+        models = _video_per_model_resolutions(
+            properties.get("resolution", {}).get("description", ""), allowed_models, allowed_resolutions
+        ) or _video_per_model_resolutions(
+            properties.get("model", {}).get("description", ""), allowed_models, allowed_resolutions
+        )
+        if models:
+            default_model = properties.get("model", {}).get("default")
+            if isinstance(default_model, str) and default_model in models:
+                models["default"] = models[default_model]
+            rules[tool] = models
+    return rules
+
+
+def video_prompt_models(openapi_spec: dict[str, Any]) -> dict[str, list[str]]:
+    rules: dict[str, list[str]] = {}
+    properties = (
+        openapi_spec.get("paths", {}).get("/v1/character-replace", {}).get("post", {}).get("requestBody", {})
+        .get("content", {}).get("application/json", {}).get("schema", {}).get("properties", {})
+    )
+    allowed_models = set(properties.get("model", {}).get("enum") or ())
+    prompt_desc = properties.get("style", {}).get("properties", {}).get("prompt", {}).get("description", "")
+    match = re.search(r"Supported by (.+?)\.(?:\s|$)", prompt_desc)
+    if match:
+        models = [name.strip(" `") for name in match.group(1).split(",") if name.strip(" `") in allowed_models]
+        if models:
+            rules["replace_character_in_video"] = models
     return rules
 
 

@@ -19,11 +19,13 @@ from .chatgpt_media import (
     use_saved_paths, with_curated_voices,
 )
 from .openapi_policies import (
-    IMAGE_DEFAULT_MODELS,
+    DEFAULT_MODELS,
     SHORTER_VIDEO_GUIDANCE,
     VIDEO_QUOTE_TOOLS,
     sorted_resolutions,
 )
+
+_VIDEO_QUOTE_TO_TOOL = {quote: name for name, quote in VIDEO_QUOTE_TOOLS.items()}
 
 
 class APIErrorRecoveryMiddleware(Middleware):
@@ -207,20 +209,35 @@ def _apply_credit_recovery(error: dict, body: dict, *, openai: bool) -> None:
 
 
 class UnsupportedResolutionMiddleware(Middleware):
-    def __init__(self, rules: dict[str, dict[str, set[str]]]) -> None:
+    def __init__(
+        self,
+        rules: dict[str, dict[str, set[str]]],
+        prompt_models: dict[str, list[str]] | None = None,
+    ) -> None:
         self.rules = rules
+        self.prompt_models = prompt_models or {}
 
     async def on_call_tool(
         self,
         context: MiddlewareContext[mt.CallToolRequestParams],
         call_next: CallNext[mt.CallToolRequestParams, ToolResult],
     ) -> ToolResult:
-        models = self.rules.get(context.message.name)
         arguments = context.message.arguments or {}
+        quote_tool = arguments.get("tool")
+        tool = (
+            _VIDEO_QUOTE_TO_TOOL.get(quote_tool, "")
+            if context.message.name == "estimate_video" and isinstance(quote_tool, str)
+            else context.message.name
+        )
+        models = self.rules.get(tool)
         model, resolution = arguments.get("model") or "default", arguments.get("resolution")
         # The API selects the default editor model for the caller's plan.
-        if context.message.name == "edit_image" and model == "default":
+        if tool == "edit_image" and model == "default":
             return await call_next(context)
+        name = model
+        if model == "default":
+            default_name = DEFAULT_MODELS.get(tool)
+            name = f"the default model ({default_name})" if default_name else "the default model"
         if (
             models
             and isinstance(model, str) and model in models
@@ -228,11 +245,9 @@ class UnsupportedResolutionMiddleware(Middleware):
             and resolution not in models[model]
         ):
             supported_by = sorted(
-                name for name, resolutions in models.items() if name != "default" and resolution in resolutions
+                candidate for candidate, resolutions in models.items()
+                if candidate != "default" and resolution in resolutions
             )
-            name = model
-            if model == "default":
-                name = f"the default model ({IMAGE_DEFAULT_MODELS[context.message.name]})"
             order = sorted_resolutions(models[model] | {resolution})
             lower = [value for value in order[:order.index(resolution)] if value in models[model]]
             higher = [value for value in order[order.index(resolution) + 1:] if value in models[model]]
@@ -255,6 +270,30 @@ class UnsupportedResolutionMiddleware(Middleware):
                     "each model at its proposed resolution before offering these choices: "
                     + "; ".join(options)
                     + ". Ask which they want before generating."
+                ),
+            }}
+            return ToolResult(content=json.dumps(payload), structured_content=payload, is_error=True)
+        allowed_prompt_models = self.prompt_models.get(context.message.name)
+        style = arguments.get("style")
+        prompt = style.get("prompt") if isinstance(style, dict) else None
+        effective_model = DEFAULT_MODELS.get(tool) if model == "default" else model
+        if (
+            allowed_prompt_models
+            and isinstance(prompt, str) and prompt.strip()
+            and isinstance(model, str) and models and model in models
+            and effective_model not in allowed_prompt_models
+        ):
+            payload = {"error": {
+                "code": "unsupported_prompt",
+                "message": (
+                    f"{name.replace('the default', 'The default', 1)} does not support style.prompt on "
+                    f"{context.message.name}. Nothing was generated or charged."
+                ),
+                "supported_models": allowed_prompt_models,
+                "next_action": (
+                    f"Tell the user {name} does not support style.prompt. Either remove style.prompt to keep "
+                    f"{effective_model}, or switch to a prompt-capable model ({', '.join(allowed_prompt_models)}). "
+                    "Ask which they want before generating."
                 ),
             }}
             return ToolResult(content=json.dumps(payload), structured_content=payload, is_error=True)
