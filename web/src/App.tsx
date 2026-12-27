@@ -405,7 +405,6 @@ export default function App() {
           await chatGpt.openExternal({ href: url, redirectUrl: false });
           return true;
         }
-        // Claude offers downloadFile but refuses a request that only links to the file.
         const response = hostCapabilities?.openLinks
           ? await app.openLink({ url })
           : await app.downloadFile({ contents: [{ type: "resource_link", uri: url, name }] });
