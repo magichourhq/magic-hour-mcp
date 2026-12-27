@@ -500,7 +500,6 @@ async def priced_plan(story: FilmStory, api: Callable[[], Any]) -> dict[str, Any
         auto_reload = account["auto_reload"]["status"] in ("active", "auto_reload_pending")
         at_480p = None
         if 0 < balance < credits and not auto_reload and not story.free:
-            # Keep the same shots and sound. Only the generated video changes price.
             videos = [(part["credits"], fields) for part, (path, fields) in quotes if path == "/v1/estimate/video"]
             smaller = await asyncio.gather(*(read("/v1/estimate/video", {**fields, "resolution": "480p"}) for _, fields in videos),
                                            return_exceptions=True)
