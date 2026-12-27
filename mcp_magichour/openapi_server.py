@@ -10,7 +10,7 @@ import re
 import subprocess
 import tempfile
 from base64 import b64encode
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager, nullcontext, suppress
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -92,6 +92,7 @@ API_RETRIES = 2
 # Leave room for base64 expansion and metadata below client response limits.
 DEFAULT_MEDIA_FETCH_MAX_BYTES = 8 * 1024 * 1024
 FRAME_SOURCE_MAX_BYTES = 200 * 1024 * 1024
+MEDIA_IO_CONCURRENCY = 6
 ATTACHMENT_MAX_MIB = 20
 ATTACHED_VIDEO_MAX_MIB = 200   # a Free account's limit on the website; streamed to storage or disk, never held in memory
 # Exact observed accounts verified against the Entra tenant for openai.com.
@@ -271,19 +272,45 @@ class _ChatGPTMediaMiddleware(ToolMiddleware):
         if not uploads:
             return await call_next(context)
 
-        uploaded_paths = {}
+        unique: dict[tuple[ProjectType, str, str], tuple[ChatGPTFile, ProjectType]] = {}
+        for _, _, file, media_type in uploads:
+            unique.setdefault((media_type, file.file_id, file.download_url), (file, media_type))
+
+        uploaded_paths: dict[tuple[ProjectType, str, str], str] = {}
         loop = asyncio.get_running_loop()
         deadline = loop.time() + 60
         try:
-            for target, slot, file, media_type in uploads:
-                identity = (media_type, file.file_id, file.download_url)
-                if identity not in uploaded_paths:
-                    result = await asyncio.wait_for(
-                        _upload_chatgpt_file(file, media_type), timeout=deadline - loop.time()
+            items = list(unique.items())
+            if len(items) == 1:
+                (_, (file, media_type)), = items
+                results = [await asyncio.wait_for(_upload_chatgpt_file(file, media_type), timeout=deadline - loop.time())]
+            else:
+                for _, (file, media_type) in items:
+                    _check_chatgpt_file_url(file, media_type)
+                first_media = items[0][1][1]
+                async with _pooled("api", build_api_client) as api, _pooled("files", build_files_client) as files:
+                    try:
+                        account = await asyncio.wait_for(api.get("/v1/account"), timeout=deadline - loop.time())
+                        account.raise_for_status()
+                    except httpx.HTTPStatusError as error:
+                        raise ToolError(
+                            f"{first_media.title()} transfer failed (HTTP {error.response.status_code}). "
+                            f"Check the Magic Hour connection and reattach the {first_media} if its link expired."
+                        ) from None
+                    except httpx.RequestError:
+                        raise ToolError(f"{first_media.title()} transfer failed. Reattach the {first_media} and retry the upload.") from None
+                    results = await asyncio.wait_for(
+                        _run_concurrent([
+                            lambda f=file, m=media_type: _upload_chatgpt_file(f, m, verify_account=False, api_client=api, files_client=files)
+                            for _, (file, media_type) in items
+                        ]),
+                        timeout=max(0.0, deadline - loop.time()),
                     )
-                    uploaded_paths[identity] = result["file_path"]
-                    _require_end_in_clip(context.message.name, arguments, media_type, result)
-                target[slot] = uploaded_paths[identity]
+            for (identity, (_, media_type)), result in zip(items, results):
+                uploaded_paths[identity] = result["file_path"]
+                _require_end_in_clip(context.message.name, arguments, media_type, result)
+            for target, slot, file, media_type in uploads:
+                target[slot] = uploaded_paths[(media_type, file.file_id, file.download_url)]
             attached_files.set({path: file_id for (_, file_id, _), path in uploaded_paths.items()})
         except asyncio.TimeoutError:
             raise ToolError("Attachment upload timed out. Attach the files again and keep the requested settings.") from None
@@ -1191,32 +1218,61 @@ class AttachedFile:
         self.path = Path(self.file.name)
 
 
+async def _run_concurrent(tasks: Sequence[Callable[[], Awaitable[Any]]], limit: int = MEDIA_IO_CONCURRENCY) -> list[Any]:
+    if len(tasks) <= 1:
+        return [await task() for task in tasks]
+    sem = asyncio.Semaphore(limit)
+
+    async def run(task: Callable[[], Awaitable[Any]]) -> Any:
+        async with sem:
+            return await task()
+
+    running = [asyncio.create_task(run(task)) for task in tasks]
+    try:
+        return await asyncio.gather(*running)
+    except BaseException:
+        for task in running:
+            task.cancel()
+        await asyncio.gather(*running, return_exceptions=True)
+        raise
+
+
+def _check_chatgpt_file_url(file: ChatGPTFile, media_type: ProjectType) -> None:
+    if not file.download_url.lower().startswith("https://"):
+        raise ToolError(
+            f"ChatGPT {media_type} source: HTTPS is required. Sandbox paths and file IDs are not download URLs. "
+            f"Ask the user to attach the {media_type} again through the file picker, then use the new attachment."
+        )
+    if file.download_url.startswith(f"{MCP_APP_MEDIA_ORIGIN}/"):
+        raise ToolError(
+            f"ChatGPT {media_type} source: this is already a Magic Hour file, not a ChatGPT attachment. "
+            "Do not upload it again. Use its project ID, or pass this URL in the tool's file path field."
+        )
+    _require_file_host(
+        file.download_url, "oaiusercontent.com",
+        purpose=f"ChatGPT {media_type} source", allow_subdomains=True,
+        additional_hosts=CHATGPT_STORAGE_HOSTS,
+    )
+
+
 async def _upload_chatgpt_file(
     file: ChatGPTFile, media_type: ProjectType, *, keep: bool = False, limit: int | None = None,
+    verify_account: bool = True, api_client: httpx.AsyncClient | None = None, files_client: httpx.AsyncClient | None = None,
 ) -> Any:
     """Uploads the attachment and returns its file_path. With `keep`, returns it as an AttachedFile instead."""
     limit = limit or (ATTACHED_VIDEO_MAX_MIB if media_type == "video" else ATTACHMENT_MAX_MIB)
 
     async def transfer() -> Any:
-        if not file.download_url.lower().startswith("https://"):
-            raise ToolError(
-                f"ChatGPT {media_type} source: HTTPS is required. Sandbox paths and file IDs are not download URLs. "
-                f"Ask the user to attach the {media_type} again through the file picker, then use the new attachment."
-            )
-        if file.download_url.startswith(f"{MCP_APP_MEDIA_ORIGIN}/"):
-            raise ToolError(
-                f"ChatGPT {media_type} source: this is already a Magic Hour file, not a ChatGPT attachment. "
-                "Do not upload it again. Use its project ID, or pass this URL in the tool's file path field."
-            )
-        _require_file_host(
-            file.download_url, "oaiusercontent.com",
-            purpose=f"ChatGPT {media_type} source", allow_subdomains=True,
-            additional_hosts=CHATGPT_STORAGE_HOSTS,
-        )
-        async with _pooled("api", build_api_client) as api, _pooled("files", build_files_client) as files:
-            # Verify the connected account before fetching a third-party file.
-            account = await api.get("/v1/account")
-            account.raise_for_status()
+        _check_chatgpt_file_url(file, media_type)
+        async with (
+            nullcontext(api_client) if api_client is not None else _pooled("api", build_api_client)
+        ) as api, (
+            nullcontext(files_client) if files_client is not None else _pooled("files", build_files_client)
+        ) as files:
+            if verify_account:
+                # Verify the connected account before fetching a third-party file.
+                account = await api.get("/v1/account")
+                account.raise_for_status()
             media = bytearray()
             async with files.stream("GET", file.download_url) as source:
                 if source.status_code in {401, 403, 404, 410}:
@@ -1333,31 +1389,53 @@ async def _from_project_video(
     ids = project_id if isinstance(project_id, list) else [project_id]
     extra = also if isinstance(also, list) else [also] if isinstance(also, tuple) else []   # a list: several such projects
     with tempfile.TemporaryDirectory() as folder:
-        videos, size = [], 0   # the size limit is for all the videos together
+        videos: list[Path] = []
+        unique: dict[tuple[str, str, int], Path] = {}
+        size, pending = 0, 0   # the size limit is for all the videos together
         for kind, one, *at in [("video", one) for one in ids] + extra:
-            videos.append(one.path if isinstance(one, AttachedFile) else Path(folder) / f"video{len(videos)}.mp4")
             if isinstance(one, AttachedFile):
+                videos.append(one.path)
                 size += one.path.stat().st_size
                 if size > FRAME_SOURCE_MAX_BYTES:
                     raise ToolError("The source videos exceed the 200 MiB limit for this tool, which covers all sources together.")
                 continue
+            key = (kind, one, (at or [1])[0])
+            videos.append(unique.setdefault(key, Path(folder) / f"video{len(unique)}.mp4"))
+
+        async def fetch(key: tuple[str, str, int], dest: Path) -> None:
+            nonlocal size, pending
+            kind, one, index = key
             project = await _read_project(api, kind, one)
             urls = _project_download_urls(project)
-            if project.get("status") != "complete" or len(urls) < (at or [1])[0]:
+            if project.get("status") != "complete" or len(urls) < index:
                 raise ToolError(f"{kind.title()} project {one} is {project.get('status')} with {len(urls)} downloads. This needs a completed {kind}.")
-            url = urls[(at or [1])[0] - 1]
+            url = urls[index - 1]
             _require_file_host(url, urlparse(MCP_APP_MEDIA_ORIGIN).hostname, purpose=f"Magic Hour {kind} download")
             async with files.stream("GET", url) as source:
                 if source.status_code >= 400:   # not raise_for_status: its text carries the signed link
                     raise ToolError(f"Video download failed (HTTP {source.status_code}). Read the project again for a fresh link, then retry.")
-                if size + _declared_size(source) > FRAME_SOURCE_MAX_BYTES:
+                remaining = _declared_size(source)
+                if size + pending + remaining > FRAME_SOURCE_MAX_BYTES:
                     raise ToolError("The source video exceeds the 200 MiB limit for this tool, which covers all sources together.")
-                with videos[-1].open("wb") as file:
-                    async for chunk in source.aiter_bytes():
-                        size += len(chunk)
-                        if size > FRAME_SOURCE_MAX_BYTES:
-                            raise ToolError("The source video exceeds the 200 MiB limit for this tool, which covers all sources together.")
-                        file.write(chunk)
+                pending += remaining
+                try:
+                    with dest.open("wb") as file:
+                        async for chunk in source.aiter_bytes():
+                            n = len(chunk)
+                            size += n
+                            used = min(n, remaining)
+                            remaining -= used
+                            pending -= used
+                            if size + pending > FRAME_SOURCE_MAX_BYTES:
+                                raise ToolError("The source video exceeds the 200 MiB limit for this tool, which covers all sources together.")
+                            file.write(chunk)
+                except BaseException:
+                    dest.unlink(missing_ok=True)
+                    raise
+                finally:
+                    pending -= remaining
+
+        await _run_concurrent([lambda k=key, p=dest: fetch(k, p) for key, dest in unique.items()])
         if isinstance(also, AttachedFile):
             videos.append(also.path)
         try:
