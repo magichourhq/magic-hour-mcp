@@ -1005,7 +1005,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
     async def wait_for_video_project(
         id: Annotated[str, Field(description="Existing project ID returned by the matching creation tool. Reuse this ID after a wait timeout.")],
         poll_interval_seconds: Annotated[float, Field(description="Seconds between status checks. Must be finite and nonnegative; values below 0.5 use 0.5 seconds.")] = 2.0,
-        timeout_seconds: Annotated[float, Field(description=f"Maximum seconds for this wait call, greater than zero; a wait ends after {MAX_WAIT_SECONDS:.0f} at the latest. Timeout does not cancel the project or start another generation.")] = MAX_WAIT_SECONDS,
+        timeout_seconds: Annotated[float, Field(description=f"Omit to use the full {MAX_WAIT_SECONDS:.0f} s wait (recommended; video renders commonly take 60-180 s). Only pass a shorter positive value if you explicitly need a quick status check; a wait ends after {MAX_WAIT_SECONDS:.0f} s at the latest. Timeout does not cancel the project or start another generation.")] = MAX_WAIT_SECONDS,
         include_inline_downloads: Annotated[bool, Field(description="Reserved for compatibility. Video waits return download links, never inline video, regardless of this value.")] = False,
         max_inline_downloads: Annotated[int, Field(description="Reserved for compatibility. Video waits do not inline downloads; leave at zero.")] = 0,
     ) -> ToolResult:
@@ -1041,7 +1041,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
     async def wait_for_image_project(
         id: Annotated[str, Field(description="Existing project ID returned by the matching creation tool. Reuse this ID after a wait timeout.")],
         poll_interval_seconds: Annotated[float, Field(description="Seconds between status checks. Must be finite and nonnegative; values below 0.5 use 0.5 seconds.")] = 2.0,
-        timeout_seconds: Annotated[float, Field(description=f"Maximum seconds for this wait call, greater than zero; a wait ends after {MAX_WAIT_SECONDS:.0f} at the latest. Timeout does not cancel the project or start another generation.")] = 180.0,
+        timeout_seconds: Annotated[float, Field(description=f"Omit to use the 180 s default wait unless you explicitly need a quick status check. Must be greater than zero; a wait ends after {MAX_WAIT_SECONDS:.0f} s at the latest. Timeout does not cancel the project or start another generation.")] = 180.0,
         include_inline_downloads: Annotated[bool, Field(description="Whether to include image or audio previews for completed projects. Download URLs remain available if preview fetching fails.")] = True,
         max_inline_downloads: Annotated[int, Field(description="Maximum number of previews to include. Zero or negative disables previews; previews share an 8 MiB total limit.")] = 4,
         max_bytes_per_download: Annotated[int, Field(description="Positive maximum raw bytes per preview, capped by the remaining 8 MiB total budget. Larger outputs remain available by URL.")] = DEFAULT_MEDIA_FETCH_MAX_BYTES,
@@ -1080,7 +1080,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
     async def wait_for_audio_project(
         id: Annotated[str, Field(description="Existing project ID returned by the matching creation tool. Reuse this ID after a wait timeout.")],
         poll_interval_seconds: Annotated[float, Field(description="Seconds between status checks. Must be finite and nonnegative; values below 0.5 use 0.5 seconds.")] = 2.0,
-        timeout_seconds: Annotated[float, Field(description=f"Maximum seconds for this wait call, greater than zero; a wait ends after {MAX_WAIT_SECONDS:.0f} at the latest. Timeout does not cancel the project or start another generation.")] = 180.0,
+        timeout_seconds: Annotated[float, Field(description=f"Omit to use the 180 s default wait unless you explicitly need a quick status check. Must be greater than zero; a wait ends after {MAX_WAIT_SECONDS:.0f} s at the latest. Timeout does not cancel the project or start another generation.")] = 180.0,
         include_inline_downloads: Annotated[bool, Field(description="Whether to include image or audio previews for completed projects. Download URLs remain available if preview fetching fails.")] = True,
         max_inline_downloads: Annotated[int, Field(description="Maximum number of previews to include. Zero or negative disables previews; previews share an 8 MiB total limit.")] = 4,
         max_bytes_per_download: Annotated[int, Field(description="Positive maximum raw bytes per preview, capped by the remaining 8 MiB total budget. Larger outputs remain available by URL.")] = DEFAULT_MEDIA_FETCH_MAX_BYTES,
@@ -1528,13 +1528,20 @@ async def _wait_for_project(
     try:
         return await asyncio.wait_for(poll(), timeout=min(timeout_seconds, MAX_WAIT_SECONDS))
     except asyncio.TimeoutError:
+        message = (
+            f"Timed out waiting for {project_type} project {project_id}. "
+            "Resume waiting with this same id; do not create another generation."
+        )
+        if timeout_seconds < 120:
+            default_wait = MAX_WAIT_SECONDS if project_type == "video" else 180.0
+            message += (
+                f" Omit timeout_seconds on the resume call to use the full {default_wait:.0f} s wait"
+                " instead of timing out repeatedly."
+            )
         result: dict[str, Any] = {
             "id": project_id,
             "status": "timeout",
-            "message": (
-                f"Timed out waiting for {project_type} project {project_id}. "
-                "Resume waiting with this same id; do not create another generation."
-            ),
+            "message": message,
         }
         if last_project is not None:
             result["last_project"] = last_project

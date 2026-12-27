@@ -435,7 +435,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
         "how": (
             ("Make the footage clips first: trim_video keeps only what the video has, so if one comes out shorter than its beat, "
              "plan again with that length before anything is generated. " if any(b.footage for b in story.beats) else "") +
-            "Make the clips: run each clip's steps, then wait_for_video_project, and keep its id. A clip whose steps take a frame "
+            "Make the clips: run each clip's steps, then call wait_for_video_project without timeout_seconds, and keep its id. A clip whose steps take a frame "
             "of another clip needs that clip finished; the others can be made at the same time. Look at that clip first: where someone's clothes, hair or "
             "things came out unlike the prompt's words, change those words in the later clips' prompts to what it shows. "
             f"The clips name {FILM_MODEL}, which makes the cuts inside them; on a paid plan its default is 720p. A model the user chose "
