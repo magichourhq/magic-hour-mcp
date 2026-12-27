@@ -1,5 +1,5 @@
 import { useApp } from "@modelcontextprotocol/ext-apps/react";
-import { useEffect, useEffectEvent, useRef, useState, type MouseEvent, type SyntheticEvent } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type CSSProperties, type MouseEvent, type SyntheticEvent } from "react";
 import { captureUiError, captureUiResult } from "./analytics";
 import { compareWith, followCompared, startComparing, type ComparedOutputs } from "./features/compare/compare";
 import { ComparePane, CompareView } from "./features/compare/compare-view";
@@ -77,6 +77,20 @@ function safeMediaUrl(value: unknown): string | null {
   } catch {
     return null;
   }
+}
+
+type PreviewStyle = CSSProperties & { "--preview-ratio"?: string };
+const MIN_PREVIEW_RATIO = 9 / 16;
+const MAX_PREVIEW_RATIO = 21 / 9;
+
+function aspectRatioOf(width: unknown, height: unknown): number | null {
+  if (typeof width !== "number" || typeof height !== "number") return null;
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
+  return Math.min(MAX_PREVIEW_RATIO, Math.max(MIN_PREVIEW_RATIO, width / height));
+}
+
+function videoPreviewUrl(url: string): string {
+  return url.includes("#") ? url : `${url}#t=0.001`;
 }
 
 function projectUrls(project: Record<string, unknown>): string[] {
@@ -218,9 +232,10 @@ type PreviewProps = {
   recovering: boolean;
   onRecover: () => Promise<boolean>;
   hasFeedback: boolean;
+  onVideoRatio?: (ratio: number) => void;
 };
 
-function Preview({ projectId, type, url, name, status, message, revision, canRecover, recovering, onRecover, hasFeedback }: PreviewProps) {
+function Preview({ projectId, type, url, name, status, message, revision, canRecover, recovering, onRecover, hasFeedback, onVideoRatio }: PreviewProps) {
   const [failedRevision, setFailedRevision] = useState<string | null>(null);
   const automaticRecovery = useRef(false);
   const mediaRevision = `${url}:${revision}`;
@@ -252,7 +267,11 @@ function Preview({ projectId, type, url, name, status, message, revision, canRec
   if (loadFailed) return <Placeholder icon={recovering ? "…" : "!"} heading={recovering ? "Loading your result" : "Preview unavailable"} message={recovering ? "Recovering your existing result." : canRecover ? "Try again, or use Download to get your result." : "Use Download to get your result."}
     onRetry={!recovering && canRecover && !hasFeedback && automaticRecovery.current ? () => { void onRecover(); } : undefined} />;
   if (type === "image") return <img key={mediaRevision} src={url} alt={name} onLoad={loaded} onError={failed} />;
-  if (type === "video") return <video key={mediaRevision} src={url} controls playsInline preload="metadata" aria-label={name} onLoadedData={loaded} onPlaying={playing} onError={failed} />;
+  const metadataLoaded = (event: SyntheticEvent<HTMLVideoElement>) => {
+    const ratio = aspectRatioOf(event.currentTarget.videoWidth, event.currentTarget.videoHeight);
+    if (ratio !== null) onVideoRatio?.(ratio);
+  };
+  if (type === "video") return <video key={mediaRevision} src={videoPreviewUrl(url)} controls playsInline preload="metadata" aria-label={name} onLoadedMetadata={metadataLoaded} onLoadedData={loaded} onPlaying={playing} onError={failed} />;
   if (type === "audio") {
     return (
       <div className="audio-preview">
@@ -275,6 +294,7 @@ export default function App() {
   const [canFullscreen, setCanFullscreen] = useState(false);
   const [openingDraft, setOpeningDraft] = useState(false);
   const [draftFeedback, setDraftFeedback] = useState<string | null>(null);
+  const [measuredVideoRatio, setMeasuredVideoRatio] = useState<{ key: string; ratio: number } | null>(null);
   const { app, error: connectionError } = useApp({
     appInfo: { name: "Magic Hour project result", version: "1.0.0" },
     capabilities: {},
@@ -580,12 +600,25 @@ export default function App() {
 
   const hasImageOutputs = urls.length > 1 && type === "image";
   const compared = hasImageOutputs ? comparedOutputs : null;
+  const mediaKey = `${projectId}:${project.project_type}:${downloadUrl ? new URL(downloadUrl).pathname : ""}`;
+  const projectRatio = aspectRatioOf(project.width, project.height);
+  const measuredRatio = measuredVideoRatio?.key === mediaKey ? measuredVideoRatio.ratio : null;
+  const previewRatio = !compared && status === "complete" && type === "video" && downloadUrl
+    ? (measuredRatio ?? projectRatio)
+    : null;
+  const previewStyle: PreviewStyle | undefined = previewRatio !== null
+    ? { "--preview-ratio": String(previewRatio) }
+    : undefined;
   const previewOf = (url: string | null, label: string) => (
     <Preview
       key={`${projectId}:${project.project_type}:${url ? new URL(url).pathname : ""}`}
       projectId={projectId} type={type} url={url} name={label} status={status} message={message}
       revision={previewRevision} canRecover={canReadProject && status === "complete"} recovering={pendingRead !== null}
       onRecover={() => readProject("preview")} hasFeedback={feedback !== null}
+      onVideoRatio={type === "video" ? (ratio) => {
+        if (projectRatio !== null && Math.abs(projectRatio - ratio) < 0.005) return;
+        setMeasuredVideoRatio((current) => current?.key === mediaKey && current.ratio === ratio ? current : { key: mediaKey, ratio });
+      } : undefined}
     />
   );
 
@@ -758,7 +791,7 @@ export default function App() {
 
   return (
     <main className="card" aria-live="polite">
-      <section className="preview" aria-label="Generated media preview">
+      <section className="preview" style={previewStyle} aria-label="Generated media preview">
         {compared
           ? <CompareView>
             {compared.map((output, position) => (

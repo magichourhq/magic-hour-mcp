@@ -1138,6 +1138,7 @@ def _register_media_fetch_tool(mcp: FastMCP, media_type: ProjectType) -> None:
         project_id: Annotated[str | None, Field(description="Existing completed project ID. Use it to refresh a signed URL with the connected account, including after it expires.")] = None,
         output_index: Annotated[int | None, Field(ge=1, description="One-based output position when starting with a project ID. Defaults to the first output when no earlier URL identifies an output.")] = None,
     ):
+        project: dict[str, Any] | None = None
         urls: list[str] = []
         if project_id:
             async with _pooled("api", build_api_client) as client:
@@ -1173,15 +1174,41 @@ def _register_media_fetch_tool(mcp: FastMCP, media_type: ProjectType) -> None:
             ]
         else:
             content = [_media_content(media_type, data, mime_type, source_uri=download_url)]
-        return ToolResult(
-            content=content,
-            structured_content={
+        structured_content: dict[str, Any] | None = None
+        if media_type == "video":
+            structured_content = {
                 "status": "complete",
                 "project_type": "video",
                 "exact_download_urls": [download_url],
-                **({"library_video_id": project_id} if len(urls) == 1 else {}),
-            } if media_type == "video" else None,
-        )
+            }
+            if project is not None:
+                if resolved_id := project.get("id") or project_id:
+                    structured_content["id"] = resolved_id
+                for field in ("name", "width", "height"):
+                    if project.get(field) is not None:
+                        structured_content[field] = project[field]
+                downloads = project.get("downloads")
+                if isinstance(downloads, list):
+                    expires_at = next(
+                        (
+                            item["expires_at"]
+                            for item in downloads
+                            if isinstance(item, dict) and item.get("url") == download_url
+                            and isinstance(item.get("expires_at"), str) and item["expires_at"]
+                        ),
+                        None,
+                    )
+                    if expires_at is not None:
+                        structured_content["download_expiration_metadata"] = [
+                            {
+                                "download_index": "0",
+                                "expires_at": expires_at,
+                                "note": "Metadata only. Do not append this value to the download URL.",
+                            }
+                        ]
+                if len(urls) == 1:
+                    structured_content["library_video_id"] = project_id
+        return ToolResult(content=content, structured_content=structured_content)
 
 
 class AttachedFile:

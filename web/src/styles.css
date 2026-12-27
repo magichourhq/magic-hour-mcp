@@ -43,7 +43,7 @@ button, a { font: inherit; }
   position: relative;
   display: grid;
   width: 100%;
-  aspect-ratio: 16 / 9;
+  aspect-ratio: var(--preview-ratio, 16 / 9);
   min-height: 330px;
   max-height: 720px;
   overflow: hidden;
@@ -140,5 +140,5 @@ h1 { margin: 0; font-size: 16px; font-weight: 500; line-height: 1.4; overflow-wr
 
 @media (max-width: 560px) {
   .preview, .preview img, .preview video { min-height: 240px; }
-  .preview { max-height: 420px; }
+  .preview { max-height: 520px; }
 }
