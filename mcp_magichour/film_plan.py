@@ -31,7 +31,7 @@ FILM_MODEL = "minimax-h3"  # every clip's: it makes the cuts inside a clip as wr
 # recording to follow, it added made-up words in 7 of 11 clips, so a voice is described in words.
 MUSIC_LONGER = 1.15, 4  # times the film's length, plus seconds: 28 tracks ended by themselves 0 to 7.5 s early, and assembly puts the ending at the film's
 FREE_CLIP_SECONDS = 10  # a Free account's longest video (FREE_DURATION_GUIDANCE in openapi_policies)
-DAILY_CLAIM = 100  # free credits a Free account can claim a day (FREE_DAILY_CREDITS in openapi_server says where)
+DAILY_CLAIM = 100
 REAL_LOOK = ("Real footage shot on a phone, handheld with small natural shake, ordinary daylight and room light, deep focus, true skin with "
              "pores and small flaws, lived-in places with everyday clutter. Not glossy, not cinematic, no slow motion.")
 # The checks below are the interns', each from a paid run that went wrong (their evidence is in the messages).
@@ -510,13 +510,12 @@ async def price(film: dict[str, Any], api: Callable[[], Any], free: bool = False
     elif (fits := film["seconds"] * balance // credits) < CLIP_MIN_SECONDS or any(clip["steps"][0]["tool"] == "trim_video" for clip in film["clips"]):
         # footage costs nothing, so a shorter film with it is not cheaper by its length
         told += "Make nothing: tell the user both, and offer the film once they have the credits. "
-        # ChatGPT cannot show a checkout link: users were told how many days of claims the whole film takes, not what today's claim makes
         if account.get("tier") == "free" and get_http_headers().get("user-agent", "").startswith("openai-mcp/"):
             sound, claimed = sum(part["credits"] for part in film["sound"]), balance + DAILY_CLAIM
             if credits <= claimed:
                 told += f"One claim of {DAILY_CLAIM} free daily credits covers this whole film: say so and where to claim, and make it once they have. "
             elif not any(clip["steps"][0]["tool"] == "trim_video" for clip in film["clips"]) and (
-                    fits := film["seconds"] * (claimed - sound) // (credits - sound)) >= CLIP_MIN_SECONDS:   # the sound at its full price
+                    fits := film["seconds"] * (claimed - sound) // (credits - sound)) >= CLIP_MIN_SECONDS:
                 told += (f"One claim of {DAILY_CLAIM} free daily credits covers about {min(fits, FREE_CLIP_SECONDS)} s: say where to claim, offer the story "
                          "at that length today, and plan it again once they have claimed. ")
     else:
