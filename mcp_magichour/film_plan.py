@@ -435,7 +435,9 @@ def plan(story: FilmStory) -> dict[str, Any]:
         "how": (
             ("Make the footage clips first: trim_video keeps only what the video has, so if one comes out shorter than its beat, "
              "plan again with that length before anything is generated. " if any(b.footage for b in story.beats) else "") +
-            "Make the clips: run each clip's steps, then wait_for_video_project, and keep its id. A clip whose steps take a frame "
+            "Make the clips: run each clip's steps, then wait_for_video_project, and keep its id. "
+            "Do not stop at a single-clip video result card while more clips, audio, or assemble_film remain; finish the whole film in this turn. "
+            "A clip whose steps take a frame "
             "of another clip needs that clip finished; the others can be made at the same time. Look at that clip first: where someone's clothes, hair or "
             "things came out unlike the prompt's words, change those words in the later clips' prompts to what it shows. "
             f"The clips name {FILM_MODEL}, which makes the cuts inside them; on a paid plan its default is 720p. A model the user chose "
@@ -490,6 +492,7 @@ async def price(film: dict[str, Any], api: Callable[[], Any], free: bool = False
     credits, balance = sum(part["credits"] for part, _ in quotes), account["credits"]
     film["cost"] = {"credits": credits, "balance": balance}
     told = f"The film costs {credits} credits and the account has {balance}. "
+    tail = "This is the price as planned: if the user chose a model or resolution, price the clips with estimate_video and use that total instead."
     if credits <= balance:
         film["cost"]["left"] = balance - credits
         told += f"That leaves {balance - credits}. "
@@ -505,17 +508,23 @@ async def price(film: dict[str, Any], api: Callable[[], Any], free: bool = False
         told += "Tell the user these numbers in a line, then make the film in the same turn: they asked for it and it fits, so do not wait for a yes unless they asked to approve it. "
     elif account["auto_reload"]["status"] in ("active", "auto_reload_pending"):
         told += "Auto Reload is on: it adds credits as they run low, charged to the saved card. Tell the user this and both numbers before making anything, then carry on. "
-    elif (fits := film["seconds"] * balance // credits) < CLIP_MIN_SECONDS or any(clip["steps"][0]["tool"] == "trim_video" for clip in film["clips"]):
-        # footage costs nothing, so a shorter film with it is not cheaper by its length
-        told += "Make nothing: tell the user both, and offer the film once they have the credits. "
     else:
-        if free and FREE_CLIP_SECONDS < fits < FREE_CLIP_SECONDS + CLIP_MIN_SECONDS:
-            fits = FREE_CLIP_SECONDS   # one clip, not two: half the wait, and nothing to match up
-        film["cost"]["fits_seconds"] = fits
-        told += (f"Make nothing of this plan: the film would stop part way. The balance covers about {fits} s. If the story is yours and the user named no "
-                 f"length, do not stop to ask: plan it again at {fits} s, with its hook and its close, make that, and tell them what the longer one costs. "
-                 f"If they named a length, or gave the scenes or lines themselves, tell them both numbers and offer {fits} s now, or this film once they have the credits. ")
-    film["how"] = told + "This is the price as planned: if the user chose a model or resolution, price the clips with estimate_video and use that total instead. " + film["how"]
+        if (fits := film["seconds"] * balance // credits) < CLIP_MIN_SECONDS or any(clip["steps"][0]["tool"] == "trim_video" for clip in film["clips"]):
+            # footage costs nothing, so a shorter film with it is not cheaper by its length
+            told += "Make nothing: tell the user both, and offer the film once they have the credits. "
+        else:
+            if free and FREE_CLIP_SECONDS < fits < FREE_CLIP_SECONDS + CLIP_MIN_SECONDS:
+                fits = FREE_CLIP_SECONDS   # one clip, not two: half the wait, and nothing to match up
+            film["cost"]["fits_seconds"] = fits
+            told += (f"Make nothing of this plan: the film would stop part way. The balance covers about {fits} s. If the story is yours and the user named no "
+                     f"length, do not stop to ask: plan it again at {fits} s, with its hook and its close, make that, and tell them what the longer one costs. "
+                     f"If they named a length, or gave the scenes or lines themselves, tell them both numbers and offer {fits} s now, or this film once they have the credits. ")
+        # Omit executable tool calls when the balance cannot finish the film so clip 1 cannot start and stall before assembly.
+        for key in ("clips", "sound", "assemble"):
+            film.pop(key, None)
+        film["how"] = told + tail
+        return
+    film["how"] = told + tail + " " + film["how"]
 
 
 def register_film_plan(mcp: FastMCP, api: Callable[[], Any]) -> None:

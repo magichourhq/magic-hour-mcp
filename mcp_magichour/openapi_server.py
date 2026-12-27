@@ -153,12 +153,13 @@ Choose video from inputs:
 - Reuse references; preserve identity, style, color, lighting, aspect ratio across scenes.
   """.strip()
 VIDEO_ACCEPTED_MESSAGE = "Magic Hour accepted this video request. Rendering has not finished yet."
-# For the model, not the card. In ChatGPT a wait call would replace the live card with its own.
+# For the model, not the card. Lead with film continuation so multi-step plans do not stop at clip 1's card.
 VIDEO_NEXT_STEP = (
-    "The result card tracks this render until Play and Download appear. "
-    "Call wait_for_video_project with this id only if the user asks, no card is shown, or a later step needs "
-    "this video, such as the next clip or assemble_film in a plan_film plan. Once it is complete, carry on with the "
-    "plan as its how text says, without waiting for the user unless the plan says to ask."
+    "If this clip is part of a plan_film plan with more clips, audio, or assemble_film remaining (or another later step "
+    "needs this video), do not stop for the result card: call wait_for_video_project with this id now and finish the "
+    "film in this turn, following the plan's how text without waiting for the user unless the plan says to ask. "
+    "Otherwise, the result card tracks this single render until Play and Download appear; call wait_for_video_project "
+    "only if the user asks or no card is shown."
 )
 # ChatGPT checks the account when someone connects the app, and many chats end there with nothing made.
 ACCOUNT_NEXT_STEP = (
