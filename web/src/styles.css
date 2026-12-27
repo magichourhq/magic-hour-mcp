@@ -81,6 +81,36 @@ button, a { font: inherit; }
 .placeholder p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
 .content { display: flex; min-width: 0; flex-direction: column; gap: 10px; padding: 16px; }
 .preview-fullscreen { position: absolute; right: 12px; bottom: 12px; display: grid; width: 36px; height: 36px; place-items: center; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); cursor: pointer; }
+.preview-status {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 24px);
+  padding: 6px 8px 6px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  background: rgba(9, 10, 16, 0.84);
+  color: #ffffff;
+  font-size: 13px;
+  line-height: 1.2;
+}
+.preview-status button {
+  padding: 4px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.preview-status button:hover { background: rgba(255, 255, 255, 0.22); }
+.preview-status button:disabled { cursor: wait; opacity: .6; }
 .badge {
   display: inline-flex;
   align-items: center;
@@ -136,7 +166,7 @@ h1 { margin: 0; font-size: 16px; font-weight: 500; line-height: 1.4; overflow-wr
 .action-secondary { border-color: var(--line); background: var(--panel); color: var(--text); cursor: pointer; }
 .action:disabled { cursor: wait; opacity: .6; }
 .draft-feedback { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
-.action:focus-visible, .output-thumbnail:focus-visible, .preview-fullscreen:focus-visible, .details summary:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 2px; }
+.action:focus-visible, .output-thumbnail:focus-visible, .preview-fullscreen:focus-visible, .preview-status button:focus-visible, .details summary:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 2px; }
 
 @media (max-width: 560px) {
   .preview, .preview img, .preview video { min-height: 240px; }

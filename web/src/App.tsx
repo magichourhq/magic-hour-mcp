@@ -220,25 +220,129 @@ type PreviewProps = {
   hasFeedback: boolean;
 };
 
+type PlaybackSnapshot = {
+  currentTime: number;
+  muted: boolean;
+  volume: number;
+  playbackRate: number;
+  wasPlaying: boolean;
+};
+
+const MAX_AUTO_RECOVERIES = 2;
+const STALL_NOTICE_DELAY_MS = 8_000;
+
 function Preview({ projectId, type, url, name, status, message, revision, canRecover, recovering, onRecover, hasFeedback }: PreviewProps) {
   const [failedRevision, setFailedRevision] = useState<string | null>(null);
+  const [localRevision, setLocalRevision] = useState(0);
+  const [stalledRevision, setStalledRevision] = useState<string | null>(null);
   const automaticRecovery = useRef(false);
-  const mediaRevision = `${url}:${revision}`;
+  const autoRecoveryCount = useRef(0);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const pendingRestore = useRef<PlaybackSnapshot | null>(null);
+  const wasPlaying = useRef(false);
+  const stallTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mediaRevision = `${url}:${revision}:${localRevision}`;
   const loadFailed = failedRevision === mediaRevision;
+  const stalled = stalledRevision === mediaRevision;
+  const willAutoRecover = canRecover && !automaticRecovery.current && autoRecoveryCount.current < MAX_AUTO_RECOVERIES;
+  const clearStall = () => {
+    if (stallTimer.current !== null) {
+      clearTimeout(stallTimer.current);
+      stallTimer.current = null;
+    }
+    setStalledRevision(null);
+  };
+  const startStallTimer = (event: SyntheticEvent<HTMLVideoElement>) => {
+    if (event.currentTarget.ended || stallTimer.current !== null || stalled) return;
+    const revisionKey = mediaRevision;
+    stallTimer.current = setTimeout(() => {
+      stallTimer.current = null;
+      setStalledRevision(revisionKey);
+    }, STALL_NOTICE_DELAY_MS);
+  };
+  const snapshotVideo = (video: HTMLVideoElement | null) => {
+    if (!video || pendingRestore.current) return;
+    if (video.readyState === 0 && video.currentTime === 0 && !video.muted && video.volume === 1 && video.playbackRate === 1 && video.paused && !wasPlaying.current) return;
+    pendingRestore.current = {
+      currentTime: video.currentTime,
+      muted: video.muted,
+      volume: video.volume,
+      playbackRate: video.playbackRate,
+      wasPlaying: !video.ended && (!video.paused || wasPlaying.current),
+    };
+  };
+  const restorePlayback = (event: SyntheticEvent<HTMLVideoElement>) => {
+    const snapshot = pendingRestore.current;
+    if (!snapshot) return;
+    pendingRestore.current = null;
+    const video = event.currentTarget;
+    video.muted = snapshot.muted;
+    video.volume = Math.min(1, Math.max(0, snapshot.volume));
+    video.playbackRate = snapshot.playbackRate;
+    const targetTime = Number.isFinite(video.duration) && video.duration > 0
+      ? Math.min(snapshot.currentTime, video.duration)
+      : snapshot.currentTime;
+    if (targetTime > 0) video.currentTime = targetTime;
+    if (snapshot.wasPlaying) void video.play().catch(() => { wasPlaying.current = false; });
+  };
+  const retryMedia = () => {
+    clearStall();
+    automaticRecovery.current = false;
+    autoRecoveryCount.current = 0;
+    if (canRecover) {
+      void onRecover().then((started) => { if (!started) pendingRestore.current = null; });
+    } else {
+      setFailedRevision(null);
+      setLocalRevision((count) => count + 1);
+    }
+  };
+  const reloadVideo = () => {
+    snapshotVideo(videoRef.current);
+    retryMedia();
+  };
+  useEffect(() => () => {
+    if (stallTimer.current !== null) {
+      clearTimeout(stallTimer.current);
+      stallTimer.current = null;
+    }
+  }, [mediaRevision]);
   useEffect(() => {
-    if (!loadFailed || !canRecover || recovering || automaticRecovery.current) return;
+    if (!loadFailed || !canRecover || recovering || automaticRecovery.current || autoRecoveryCount.current >= MAX_AUTO_RECOVERIES) return;
     automaticRecovery.current = true;
-    void onRecover().then((started) => { if (!started) automaticRecovery.current = false; });
+    autoRecoveryCount.current += 1;
+    void onRecover().then((started) => {
+      if (!started) {
+        automaticRecovery.current = false;
+        autoRecoveryCount.current = Math.max(0, autoRecoveryCount.current - 1);
+      }
+    });
   }, [loadFailed, canRecover, recovering, onRecover]);
   const loaded = () => {
+    automaticRecovery.current = false;
+    clearStall();
     if (projectId && url && type !== "media") void captureUiResult("preview_loaded", projectId, type, url);
   };
+  const canPlay = () => {
+    automaticRecovery.current = false;
+    clearStall();
+  };
   const playing = () => {
+    wasPlaying.current = true;
+    pendingRestore.current = null;
+    automaticRecovery.current = false;
+    autoRecoveryCount.current = 0;
+    clearStall();
     if (projectId && url && type !== "media") void captureUiResult("playback_started", projectId, type, url);
+  };
+  const pausedOrEnded = () => {
+    wasPlaying.current = false;
+    clearStall();
   };
   const failed = (event: SyntheticEvent<HTMLImageElement | HTMLMediaElement>) => {
     const code = event.currentTarget instanceof HTMLMediaElement ? event.currentTarget.error?.code : undefined;
     if (code !== 1) {
+      clearStall();
+      if (event.currentTarget instanceof HTMLVideoElement) snapshotVideo(event.currentTarget);
       captureUiError(code === 2 ? "media_network" : code === 3 ? "media_decode" : code === 4 ? "media_unsupported" : "media_load");
       setFailedRevision(mediaRevision);
     }
@@ -249,10 +353,26 @@ function Preview({ projectId, type, url, name, status, message, revision, canRec
     const heading = failed ? "Project unavailable" : waitingHeading;
     return <Placeholder icon={failed ? "!" : "…"} heading={heading} message={message} />;
   }
-  if (loadFailed) return <Placeholder icon={recovering ? "…" : "!"} heading={recovering ? "Loading your result" : "Preview unavailable"} message={recovering ? "Recovering your existing result." : canRecover ? "Try again, or use Download to get your result." : "Use Download to get your result."}
-    onRetry={!recovering && canRecover && !hasFeedback && automaticRecovery.current ? () => { void onRecover(); } : undefined} />;
+  if (loadFailed) return <Placeholder icon={recovering ? "…" : "!"} heading={recovering ? "Loading your result" : "Preview unavailable"} message={recovering ? "Recovering your existing result." : "Try again, or use Download to get your result."}
+    onRetry={!recovering && !hasFeedback && !willAutoRecover ? retryMedia : undefined} />;
   if (type === "image") return <img key={mediaRevision} src={url} alt={name} onLoad={loaded} onError={failed} />;
-  if (type === "video") return <video key={mediaRevision} src={url} controls playsInline preload="metadata" aria-label={name} onLoadedData={loaded} onPlaying={playing} onError={failed} />;
+  if (type === "video") {
+    return (
+      <>
+        <video
+          key={mediaRevision} ref={videoRef} src={url} controls playsInline preload="metadata" aria-label={name}
+          onLoadedMetadata={restorePlayback} onLoadedData={loaded} onCanPlay={canPlay} onPlaying={playing}
+          onPause={pausedOrEnded} onEnded={pausedOrEnded} onWaiting={startStallTimer} onStalled={startStallTimer} onError={failed}
+        />
+        {stalled && (
+          <div className="preview-status" role="status">
+            <span>Buffering…</span>
+            <button type="button" disabled={recovering} onClick={reloadVideo}>Reload video</button>
+          </div>
+        )}
+      </>
+    );
+  }
   if (type === "audio") {
     return (
       <div className="audio-preview">
