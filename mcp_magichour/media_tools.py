@@ -542,7 +542,6 @@ def _text_font(text: str, points: int, others: str, allow_emoji: bool):
         if allow_emoji and all(unicodedata.category(c)[0] in "PS" for c in missing):
             symbol_gaps.append((font, missing))
     if symbol_gaps:
-        # Noto Emoji has taller glyphs than the lettering at the same point size.
         emoji = ImageFont.truetype(str(FONT_DIR / "NotoEmoji[wght].ttf"), round(points * 0.8))
         emoji.set_variation_by_axes([700])
         for font, missing in symbol_gaps:
@@ -631,8 +630,7 @@ def text_lines(text: str, size: tuple[int, int], share: float, others: str = "")
     points = round(min(width, height) * share)
     # é as one letter, not e and an accent. The old forms of characters in Japanese names stay: NFC makes them the new ones
     text = re.sub("[^\uf900-\ufaff\U0002f800-\U0002fa1f]+", lambda part: unicodedata.normalize("NFC", part[0]), text)
-    text = re.sub("[\ufe00-\ufe0f\U000e0100-\U000e01ef]", "", text)   # marks that choose a form of the letter before, as in ™️
-    # This fallback draws single pictographs. Keep rejecting unsupported joined emoji, keycaps, tones and flags.
+    text = re.sub("[\ufe00-\ufe0f\U000e0100-\U000e01ef]", "", text)
     allow_emoji = not re.search("[\u200d\u20e3\U0001f3fb-\U0001f3ff\U000e0020-\U000e007f]|[\U0001f1e6-\U0001f1ff]{2}", text)
     text = "".join(c for c in text if unicodedata.category(c) != "Cf")   # invisible marks in pasted text, which some fonts draw
     font = _text_font(text, points, others, allow_emoji)
