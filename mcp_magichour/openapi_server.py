@@ -1479,12 +1479,10 @@ async def _saved_film(saved: dict[str, Any]) -> dict[str, Any]:
         return saved
 
     try:
-        # Do not retry a refused connection just to skip a later status check.
         async with build_api_client(retries=0) as api:
             project = await asyncio.wait_for(_read_project(api, "video", project_id), timeout=0.75)
         return _film_with_download(saved, project)
     except Exception:
-        # The import already succeeded. The result card can still poll this id.
         return saved
 
 
@@ -1503,7 +1501,6 @@ def _film_with_download(saved: dict[str, Any], project: dict[str, Any]) -> dict[
         if not parsed.path.strip("/") or not parsed.query or any(char.isspace() for char in url):
             return saved
 
-    # Pass through only the checked downloads. The import owns the id and charge.
     downloads = _project_structured_content_for_agent({"downloads": project["downloads"]})
     ready = {**saved, **downloads, "status": "complete"}
     ready.pop("next_step", None)
