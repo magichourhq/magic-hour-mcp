@@ -154,7 +154,7 @@ class FilmStory(BaseModel, extra="forbid"):
         "The narrator's spoken language, as in ai_voice_generator_create_audio (e.g. 'spanish'). Omit to detect it from each line. "
         "Write the lines in that language. This does not translate them or change characters' dialogue."))
     voice_speed: float = Field(1.0, ge=0.75, le=1.3, description=(
-        "The narrator's speaking rate, e.g. 0.9 for a slower read. Use the user's choice, otherwise leave at 1."))
+        "The narrator's speaking rate, e.g. 0.9 for a slower read. Omit unless the user chose a pace."))
     music: str | None = Field(None, max_length=300, description=(
         "The music under the film: genre, tempo, two or three instruments; under a narrator also \"sparse, no lead melody, the beat in from the first second\", or it fights the voice or starts too late. A reel, an ad or a social post gets music unless the user says "
         "otherwise; omit for none. Choose what people who post about this subject put under it: a light, upbeat funk bass line for a trade, a trap or "
@@ -372,12 +372,15 @@ def plan(story: FilmStory) -> dict[str, Any]:
     ends = {i: starts[group[-1]] + story.beats[group[-1]].seconds for group in groups for i in group}   # beat -> the second its clip ends
     where = {i: (c + 1, starts[i] - starts[group[0]]) for c, group in enumerate(groups) for i in group}   # beat -> its clip, seconds into it
     spoken_captions: list[dict[str, Any]] = []
-    for (n, at, says), (_, until, _) in zip(spoken, [*spoken[1:], (0, total, "")]):
+    next_spoken = [*spoken[1:], (0, total, "")]
+    narrator_buffer = 0.3
+    narrator_fixes: dict[int, str] = {}
+    for (n, at, says), (_, until, _) in zip(spoken, next_spoken):
         if not story.beats[n - 1].said_by:
-            if (lasts := round(narrator_seconds(says, story.voice_speed) + 0.3, 1)) > until - at:
+            if (lasts := round(narrator_seconds(says, story.voice_speed) + narrator_buffer, 1)) > until - at:
                 parts, unit = (says, "characters") if any(re.search(letters, says) for letters, _ in SLOW_LETTERS) else (says.split(), "words")
-                problems.append(f"Beat {n}'s line takes the narrator about {lasts:.1f} s, and there are {until - at} s before the next line or the end. "
-                                f"Cut {math.ceil((lasts - until + at) / lasts * len(parts) + 0.5)} or more {unit}, or make the beats longer.")
+                narrator_fixes[len(problems)] = f" Cut {math.ceil((lasts - until + at) / lasts * len(parts) + 0.5)} or more {unit}, or make the beats longer."
+                problems.append(f"Beat {n}'s line takes the narrator about {lasts:.1f} s, and there are {until - at} s before the next line or the end.")
             continue
         until = min(until, ends[n - 1])   # a character cannot talk on into the next clip, as the narrator can
         words = spoken_words(says)
@@ -403,6 +406,19 @@ def plan(story: FilmStory) -> dict[str, Any]:
         if beat.captions and not beat.says:
             problems.append(f"Beat {n + 1} has captions and no line in says. Text of its own goes in words.")
     if problems:
+        if len(narrator_fixes) == len(problems) and "voice_speed" not in story.model_fields_set:
+            slots = [(narrator_seconds(says, story.voice_speed), until - at)
+                     for (n, at, says), (_, until, _) in zip(spoken, next_spoken) if not story.beats[n - 1].said_by]
+            for percent in range(101, 116):
+                speed = percent / 100
+                if all(seconds / speed + narrator_buffer <= slot for seconds, slot in slots):
+                    return {"ok": False, "problems": [
+                        *problems,
+                        f"At {speed:.2f}× speed, the narrator is estimated to fit the submitted script and beat timings. "
+                        f"Ask the user for approval, then replan with voice_speed={speed:.2f} only if they agree.",
+                    ]}
+        for i, fix in narrator_fixes.items():
+            problems[i] += fix
         return {"ok": False, "problems": problems}
     narrator: dict[str, Any] = {"voice_name": story.voice or f"<the id of one voice, the same for every line. {VOICES}>"}
     if story.voice_language:
