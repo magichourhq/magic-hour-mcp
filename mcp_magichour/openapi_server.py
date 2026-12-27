@@ -1107,10 +1107,12 @@ def register_custom_tools(mcp: FastMCP) -> None:
                     narration_slot_seconds is not None
                     and Decimal(str(seconds)) > Decimal(str(narration_slot_seconds)) + Decimal("0.60")
                 ):
-                    result.content.append(TextContent(type="text", text=(
+                    warning = (
                         f"The recording runs longer than its planned narration slot of {narration_slot_seconds:g} s. "
                         "Check the end for trailing silence and preserve every spoken word. Ask the user before changing the timing or script."
-                    )))
+                    )
+                    result.structured_content["narration_warning"] = warning
+                    result.content.append(TextContent(type="text", text=warning))
         return result
 
     _register_media_fetch_tool(mcp, "image")
