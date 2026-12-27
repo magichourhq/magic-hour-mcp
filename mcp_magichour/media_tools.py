@@ -5,6 +5,7 @@ ffmpeg comes from the PATH, else from the imageio-ffmpeg package (a server with 
 
 from __future__ import annotations
 
+import functools
 import itertools
 import json
 import math
@@ -497,13 +498,18 @@ def _no_letter(missing: list[str]) -> ValueError:
                       "with one of: Greek and Cyrillic; Armenian; Arabic, Persian and Urdu; Hindi; Bengali; Gujarati; Tamil; Kannada; Chinese, Japanese and Korean.")
 
 
-def _text_font(text: str, points: int, others: str):
-    """The first of TEXT_FONTS with every letter of `text`. ValueError if there is none. others: the video's other texts."""
+@functools.lru_cache(maxsize=64)
+def _font(name: str, points: int, index: int = 0):
     from PIL import ImageFont
 
+    return ImageFont.truetype(str(FONT_DIR / name), points, index=index)
+
+
+def _text_font(text: str, points: int, others: str):
+    """The first of TEXT_FONTS with every letter of `text`. ValueError if there is none. others: the video's other texts."""
     lacks = []
     for name in TEXT_FONTS:
-        font = ImageFont.truetype(str(FONT_DIR / name), points, index=_cjk_face(text, others) if name.endswith(".ttc") else 0)
+        font = _font(name, points, _cjk_face(text, others) if name.endswith(".ttc") else 0)
         missing = sorted({*_missing(font, text), *filter(unicodedata.combining, text)})   # Pillow draws a loose accent beside its letter
         if not missing:
             return font
@@ -515,7 +521,7 @@ def _joined_lines(text: str, size: tuple[int, int], share: float) -> tuple[list,
     """If `text` has letters that join: a picture of each line it wraps to, where the baseline is in it, and the line
     height. The same look, wrapping and errors as text_lines and _text_png."""
     import imageio_ffmpeg
-    from PIL import Image, ImageFont
+    from PIL import Image
 
     text = "".join(c for c in unicodedata.normalize("NFC", text.strip()) if unicodedata.category(c) != "Cf" or c in "\u200c\u200d\u06dd\u0600\u0601\u0602\u0603\u0604\u0605")   # two that say which letters join, and visible signs
     text = re.sub("[\ufe00-\ufe0f]", "", text)
@@ -525,7 +531,7 @@ def _joined_lines(text: str, size: tuple[int, int], share: float) -> tuple[list,
     letters, file, name = script
     width, height = size
     points = round(min(width, height) * share)
-    if missing := _missing(ImageFont.truetype(str(FONT_DIR / file), points), re.sub("[\u200c\u200d]", "", text)):
+    if missing := _missing(_font(file, points), re.sub("[\u200c\u200d]", "", text)):
         raise _no_letter(missing)
     words = text.replace("\\", "\\\u2060").replace("{", "\\{").replace("}", "\\}")   # else a typed \N or {...} is a command
     lines = [line.strip() or "\u200c" for line in words.splitlines()]   # an empty line would be half as high
@@ -617,37 +623,95 @@ def text_lines(text: str, size: tuple[int, int], share: float, others: str = "")
     return font, points, lines
 
 
-def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: float, others: str = "", lit: int | None = None) -> Path:
-    """`text` on a clear picture of `size`: white letters with a black outline, centred, wrapped to the width. lit: the word, from 0, in yellow."""
-    from PIL import Image, ImageDraw
-
-    width, height = size
+def _text_layout(text: str, size: tuple[int, int], share: float, others: str = "") -> tuple:
     joined = _joined_lines(text, size, share)
     if joined:
         lines, baseline, line_height = joined
-        points = round(min(size) * share)
-    else:
-        font, points, lines = text_lines(text, size, share, others)
-        line_height = round(points * 1.3)
-    image = Image.new("RGBA", size, (0, 0, 0, 0))
-    draw = ImageDraw.Draw(image)
+        return True, round(min(size) * share), lines, baseline, line_height
+    font, points, lines = text_lines(text, size, share, others)
+    return False, points, lines, font, round(points * 1.3)
+
+
+def _text_placement(layout: tuple, size: tuple[int, int], at: float):
+    from PIL import Image, ImageDraw
+
+    is_joined, points, lines, extra, line_height = layout
+    width, height = size
     top = round(height * at) - line_height * len(lines) // 2
-    above = baseline - math.ceil(points * 0.878) if joined else 0   # marks higher than Latin letters
+    above = extra - math.ceil(points * 0.878) if is_joined else 0   # marks higher than Latin letters
     top = max(round(points * 0.5), above, min(top, height - line_height * len(lines) - round(points * 0.5)))   # the text stays inside the frame
+    stroke = max(2, round(points * 0.09))
+    measure = None if is_joined else ImageDraw.Draw(Image.new("RGBA", (1, 1)))
+    placed, boxes = [], []
     for i, line in enumerate(lines):   # placed by the baseline: the fonts leave different room above their letters
         base = top + i * line_height + math.ceil(points * 0.878)
-        if joined:
-            whole = Image.new("RGBA", size, (0, 0, 0, 0))
-            whole.paste(line, (0, base - baseline))
-            image.alpha_composite(whole)
+        if is_joined:
+            y = base - extra
+            placed.append((line, 0, y))
+            if box := line.getbbox():
+                boxes.append((box[0], y + box[1], box[2], y + box[3]))
         else:
-            left, stroke = (width - draw.textlength(line, font=font)) / 2, {"stroke_width": max(2, round(points * 0.09)), "stroke_fill": "black"}
-            draw.text((left, base), line, font=font, anchor="ls", fill="white", **stroke)
-            words, before = line.split(" "), sum(len(line.split(" ")) for line in lines[:i])
-            if lit is not None and before <= lit < before + len(words) and not re.search(f"[{NO_SPACES}]", line):   # these have no words to tell apart
-                left += draw.textlength(" ".join([*words[:lit - before], ""]) if lit > before else "", font=font)
-                draw.text((left, base), words[lit - before], font=font, anchor="ls", fill="#ffe14d", **stroke)
-    image.save(out)
+            left = (width - measure.textlength(line, font=extra)) / 2
+            placed.append((line, left, base))
+            if line:
+                boxes.append(measure.textbbox((left, base), line, font=extra, anchor="ls", stroke_width=stroke))
+    # 4 px clear margin around ink keeps swscale chroma downsampling identical to a full-frame overlay
+    box = ((max(0, math.floor(min(b[0] for b in boxes)) - 4), max(0, math.floor(min(b[1] for b in boxes)) - 4),
+            min(width, math.ceil(max(b[2] for b in boxes)) + 4), min(height, math.ceil(max(b[3] for b in boxes)) + 4))
+           if boxes else (0, 0, 0, 0))
+    if box[2] <= box[0] or box[3] <= box[1]:
+        box = (0, 0, min(2, width), min(2, height))
+    return placed, box, stroke
+
+
+def _draw_base(layout: tuple, placed: list, box: tuple[int, int, int, int], stroke: int):
+    from PIL import Image, ImageDraw
+
+    is_joined, _, _, extra, _ = layout
+    x0, y0, x1, y1 = box
+    image = Image.new("RGBA", (x1 - x0, y1 - y0), (0, 0, 0, 0))
+    if is_joined:
+        for line, _, y in placed:
+            cy0, cy1 = max(y0, y), min(y1, y + line.height)
+            if cy0 < cy1:
+                image.alpha_composite(line.crop((x0, cy0 - y, x1, cy1 - y)), (0, cy0 - y0))
+    else:
+        draw = ImageDraw.Draw(image)
+        style = {"font": extra, "anchor": "ls", "stroke_width": stroke, "stroke_fill": "black"}
+        for line, left, base in placed:
+            draw.text((left - x0, base - y0), line, fill="white", **style)
+    return image
+
+
+def _draw_lit(base_img, layout: tuple, placed: list, box: tuple[int, int, int, int], stroke: int, lit: int | None):
+    from PIL import ImageDraw
+
+    is_joined, _, _, font, _ = layout
+    if lit is None or is_joined:
+        return base_img
+    x0, y0, _, _ = box
+    before = 0
+    for line, left, base in placed:
+        words = line.split(" ")
+        if before <= lit < before + len(words):
+            if re.search(f"[{NO_SPACES}]", line):   # these have no words to tell apart
+                return base_img
+            image = base_img.copy()
+            draw = ImageDraw.Draw(image)
+            word_left = left + draw.textlength(" ".join([*words[:lit - before], ""]) if lit > before else "", font=font)
+            draw.text((word_left - x0, base - y0), words[lit - before], font=font, anchor="ls", fill="#ffe14d",
+                      stroke_width=stroke, stroke_fill="black")
+            return image
+        before += len(words)
+    return base_img
+
+
+def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: float, others: str = "", lit: int | None = None) -> Path:
+    """`text` on a clear picture of `size`: white letters with a black outline, centred, wrapped to the width. lit: the word, from 0, in yellow."""
+    layout = _text_layout(text, size, share, others)
+    placed, _, stroke = _text_placement(layout, size, at)
+    box = (0, 0, size[0], size[1])
+    _draw_lit(_draw_base(layout, placed, box, stroke), layout, placed, box, stroke, lit).save(out)
     return out
 
 
@@ -661,32 +725,65 @@ def add_text(video: Path, texts: list[dict], out: Path, short_side: int = 0) -> 
         raise ValueError("This file has no picture.")
     grow = max(1.0, short_side / min(info["width"], info["height"]))
     info |= {side: round(info[side] * grow / 8) * 8 if grow > 1 else info[side] for side in ("width", "height")}   # 480x854 gives 1080x1920
-    others, tracks = " ".join(t["text"] for t in texts), {}
+    if not texts and grow <= 1.0 and info["width"] % 2 == 0 and info["height"] % 2 == 0 and video.suffix.lower() == out.suffix.lower():
+        if video.resolve() != out.resolve():
+            shutil.copyfile(video, out)
+        return out
+    frame = (info["width"], info["height"])
+    others, tracks, layouts, placements = " ".join(t["text"] for t in texts), {}, {}, {}
     for i, t in enumerate(texts):
         start, end = round(t["start_seconds"], 2), round(t["end_seconds"], 2) if t["end_seconds"] is not None else 1e5
         if start >= end or (info["seconds"] and start >= info["seconds"]):
             raise ValueError(f"A text from {start} s is never on screen: it must start before it ends and before the {info['seconds']} s video ends.")
         track = tracks.setdefault(t["place"], [])
-        if any(start < b and a < end for a, b, _ in track):
+        if any(start < b and a < end for a, b, *_ in track):
             raise ValueError(f"Two texts are at the {t['place']} at the same time. Give them different places or times.")
-        track.append((start, end, _text_png(t["text"], (info["width"], info["height"]), out.with_name(f"text{i}.png"), TEXT_PLACES[t["place"]],
-                                            text_share(t["text"], (info["width"], info["height"]), t["size"]), others, t.get("lit"))))
-    # one input for each place, its texts one after the other with a clear picture between: an input for each text took 2 GB for 20 at 1080p
-    Image.new("RGBA", (info["width"], info["height"]), (0, 0, 0, 0)).save(clear := out.with_name("clear.png"))
+        lkey = (t["text"], t["size"])
+        if lkey not in layouts:
+            try:
+                layouts[lkey] = _text_layout(t["text"], frame, TEXT_SIZES[t["size"]], others)
+            except ValueError:
+                if t["size"] != "large":
+                    raise
+                layouts[lkey] = _text_layout(t["text"], frame, TEXT_SIZES["normal"], others)
+        pkey = (t["text"], t["place"], t["size"])
+        if pkey not in placements:
+            placements[pkey] = _text_placement(layouts[lkey], frame, TEXT_PLACES[t["place"]])
+        track.append((start, end, i, lkey, pkey, t.get("lit")))
     # not started again at a cut where the clips' colour tags differ: ffmpeg 9 then drops the pictures it has already read.
     # The scale keeps a video that changes size part way, as a screen recording can, at its first size
     sharp = ",unsharp=7:7:0.8:7:7:0" if grow > 1 else ""   # what scaling up softens
     inputs, chain = ["-reinit_filter", "0", "-i", str(video)], [f"[0:v]scale={info['width']}:{info['height']}:flags=lanczos{sharp}[v]"]
     for n, (place, track) in enumerate(tracks.items()):
+        boxes = [placements[pkey][1] for _, _, _, _, pkey, _ in track]
+        x0, y0 = min(b[0] for b in boxes) & ~1, min(b[1] for b in boxes) & ~1   # even offsets match yuv420 chroma grid
+        x1, y1 = min(frame[0], (max(b[2] for b in boxes) + 1) & ~1), min(frame[1], (max(b[3] for b in boxes) + 1) & ~1)
+        band = (x0, y0, max(x0 + 2, x1) if x0 + 2 <= frame[0] else frame[0], max(y0 + 2, y1) if y0 + 2 <= frame[1] else frame[1])
+        bases, saved, timed = {}, {}, []
+        for start, end, i, lkey, pkey, lit in sorted(track):
+            skey = (pkey, lit)
+            if skey not in saved:
+                placed, _, stroke = placements[pkey]
+                if pkey not in bases:
+                    bases[pkey] = _draw_base(layouts[lkey], placed, band, stroke)
+                png = out.with_name(f"text{i}.png")
+                _draw_lit(bases[pkey], layouts[lkey], placed, band, stroke, lit).save(png, compress_level=1)
+                saved[skey] = png
+            timed.append((start, end, saved[skey]))
+        # one input for each place, cropped to its tight band with a matching clear picture between
+        clear = out.with_name(f"clear_{place}.png")
+        Image.new("RGBA", (band[2] - band[0], band[3] - band[1]), (0, 0, 0, 0)).save(clear, compress_level=1)
+        finite = timed[-1][1] < 1e5
         shown, at = [], 0.0
-        for start, end, png in [*sorted(track), (1e5, 1e5 + 1, clear)]:   # to past the video's end, where shortest=1 stops
+        for start, end, png in [*timed, (timed[-1][1], timed[-1][1] + 0.01, clear) if finite else (1e5, 1e5 + 1, clear)]:
             shown += [(clear, start - at)] if start > at else []
             shown.append((png, end - start))
             at = end
         listed = out.with_name(f"{place}.txt")
         listed.write_text("ffconcat version 1.0\n" + "".join(f"file {png.name}\noption framerate 100\nduration {seconds:.2f}\n" for png, seconds in shown))
         inputs += ["-f", "concat", "-safe", "0", "-i", str(listed)]
-        chain.append(f"[{f'v{n - 1}' if n else 'v'}][{n + 1}:v]overlay=shortest=1[v{n}]")
+        mode = "eof_action=pass:shortest=0" if finite else "shortest=1"
+        chain.append(f"[{f'v{n - 1}' if n else 'v'}][{n + 1}:v]overlay={band[0]}:{band[1]}:{mode}[v{n}]")
     chain.append(f"[{f'v{len(tracks) - 1}' if tracks else 'v'}]scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p[out]")   # x264 needs even sides
     _ffmpeg([*inputs, "-filter_complex", ";".join(chain), "-map", "[out]", "-map", "0:a:0?", *H264, "-c:a", "aac", str(out)])
     return out
