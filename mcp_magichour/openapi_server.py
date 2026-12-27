@@ -1333,7 +1333,6 @@ async def _put_file_from_disk(files: httpx.AsyncClient, url: str, path: Path) ->
             while chunk := await to_thread.run_sync(file.read, 256 * 1024):
                 yield chunk
 
-        # Preserve the length sent for a bytes body, even with a streaming upload.
         headers = {"Content-Length": str(os.fstat(file.fileno()).st_size)}
         return await files.put(url, content=chunks(), headers=headers)
 
@@ -1461,7 +1460,6 @@ async def _edit_video(project_id: str | list[str | AttachedFile] | None, attache
         if seconds < 0.1:   # the shortest video the import accepts
             raise ValueError(f"The kept part is {seconds:.2f} s long. Choose a range of at least 0.1 s.")
         poster = media_tools.first_frame(part, folder / "poster.jpg").read_bytes()
-        # Only the finished MP4 outlives the source and render scratch files.
         return part.replace(output), poster, seconds
 
     async def save(api: httpx.AsyncClient, files: httpx.AsyncClient, made: tuple[Path, bytes, float]) -> dict[str, Any]:
