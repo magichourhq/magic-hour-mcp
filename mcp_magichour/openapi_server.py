@@ -867,7 +867,6 @@ def register_custom_tools(mcp: FastMCP) -> None:
                 continue
             start = max(first.at, second.at)
             end = min(first.at + first.seconds, second.at + second.seconds)
-            # Adding the clip offset and rounding can erase a centisecond of overlap. Leave room for float error too.
             if end - start > 0.01 + max(1e-9, 2 * math.ulp(end)):
                 raise ToolError(
                     f"Titles {i} and {j} in texts overlap at the {first.place} of clip {first.clip} "
