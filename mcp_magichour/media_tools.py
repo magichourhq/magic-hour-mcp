@@ -688,7 +688,7 @@ def add_text(video: Path, texts: list[dict], out: Path, short_side: int = 0) -> 
         inputs += ["-f", "concat", "-safe", "0", "-i", str(listed)]
         chain.append(f"[{f'v{n - 1}' if n else 'v'}][{n + 1}:v]overlay=shortest=1[v{n}]")
     chain.append(f"[{f'v{len(tracks) - 1}' if tracks else 'v'}]scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p[out]")   # x264 needs even sides
-    _ffmpeg([*inputs, "-filter_complex", ";".join(chain), "-map", "[out]", "-map", "0:a:0?", *H264, "-c:a", "aac", str(out)])
+    _ffmpeg([*inputs, "-filter_complex", ";".join(chain), "-map", "[out]", "-map", "0:a:0?", *H264, "-c:a", "aac", "-movflags", "+faststart", str(out)])
     return out
 
 
