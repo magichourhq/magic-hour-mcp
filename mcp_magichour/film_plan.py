@@ -568,18 +568,18 @@ async def price(film: dict[str, Any], api: Callable[[], Any], story: FilmStory) 
         # footage costs nothing, so a shorter film with it is not cheaper by its length
         told += "Make nothing: tell the user both, and offer the film once they have the credits. "
         photo_budget = balance - sum(part["credits"] for part in film["sound"])
-        if (fits < CLIP_MIN_SECONDS and photo_budget > 0 and len(story.beats) <= 5
+        if (fits < CLIP_MIN_SECONDS and photo_budget > 0 and len(story.beats) <= 10
                 and not story.own_music and not any(subject.picture for subject in story.subjects)
-                and all(not (beat.said_by or beat.sounds or beat.footage or beat.footage_start or beat.photo)
+                and all(not (beat.continues or beat.said_by or beat.sounds or beat.footage or beat.footage_start or beat.photo)
                         and len(beat.subjects) <= 2 for beat in story.beats)):
             told += (
-                f"Also offer a separate {film['seconds']} s photo version only if every beat works as a still and the user's request "
-                "does not depend on moving subjects, effects or supplied media. Explain that the subjects stay still and only the camera moves. "
-                f"After the quoted sound, {photo_budget} credits are available for {len(story.beats)} images. The photo version still needs a price. "
-                "Only if the user explicitly agrees, call plan_film again with one generated photo per beat. Describe one still moment per beat, "
-                "leave out continues, and keep the beat order and durations, aspect ratio, on-screen words, captions, narration lines and voice, and music. "
-                "Make nothing and do not say it fits unless the new plan is valid and its new quote shows the full price is within the balance. "
-                "Keep any plan-only or approval instructions from the original request. "
+                f"Only if the request works without action, offer to price a {film['seconds']} s photo story. "
+                "Explain that only the camera moves and the subjects stay still. "
+                f"After sound, {photo_budget} credits remain for the pictures. "
+                "Only if the user agrees, call plan_film with one generated photo per beat. Describe one still moment per beat. "
+                "Keep the order, timing, aspect ratio, words, captions, narration, voice and music. "
+                "Do not say it fits or make anything unless the new plan is valid and its full quote fits the balance. "
+                "Respect any request to stop at a plan or wait for approval. "
             )
     elif any(clip["steps"][-1]["tool"] == "create_photo_clip" for clip in film["clips"]):
         told += ("Make nothing yet. A shorter photo shot costs the same. Offer to use photos the user already has, "
