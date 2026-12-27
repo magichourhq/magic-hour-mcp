@@ -404,7 +404,6 @@ def plan(story: FilmStory) -> dict[str, Any]:
             if sum(minimums) <= total:
                 suggested = [max(beat.seconds, minimum) for beat, minimum in zip(story.beats, minimums)]
                 extra = sum(suggested) - total
-                # Take only the seconds needed, from beats whose lines still fit after shortening.
                 for i, minimum in enumerate(minimums):
                     moved = min(extra, suggested[i] - minimum)
                     suggested[i] -= moved
