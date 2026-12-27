@@ -13,6 +13,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import threading
 import unicodedata
 from pathlib import Path
 
@@ -511,35 +512,65 @@ def _text_font(text: str, points: int, others: str):
     raise _no_letter(min(lacks, key=len))
 
 
-def _joined_lines(text: str, size: tuple[int, int], share: float) -> tuple[list, int, int] | None:
-    """If `text` has letters that join: a picture of each line it wraps to, where the baseline is in it, and the line
-    height. The same look, wrapping and errors as text_lines and _text_png."""
-    import imageio_ffmpeg
+def _ass_ffmpeg() -> str | None:
+    # the ffmpeg on the PATH can be built without the subtitle renderer; fall back to ffmpeg_exe() if imageio_ffmpeg is absent
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return ffmpeg_exe()
+
+
+def _joined_batch(items: list[tuple[str, float]], size: tuple[int, int]) -> dict[tuple[str, float], tuple[list, int, int] | ValueError]:
+    """Render unique joined-script `(text, share)` items in one libass pass per script."""
+    groups: dict[tuple[str, str, str], list[tuple[str, float, str]]] = {}
+    for raw, share in dict.fromkeys(items):
+        text = "".join(c for c in unicodedata.normalize("NFC", raw.strip()) if unicodedata.category(c) != "Cf" or c in "\u200c\u200d\u06dd\u0600\u0601\u0602\u0603\u0604\u0605")   # two that say which letters join, and visible signs
+        text = re.sub("[\ufe00-\ufe0f]", "", text)
+        if script := next((s for s in JOINED_FONTS if re.search(s[0], text)), None):
+            groups.setdefault(script, []).append((raw, share, text))
+    if not groups:
+        return {}
     from PIL import Image, ImageFont
 
-    text = "".join(c for c in unicodedata.normalize("NFC", text.strip()) if unicodedata.category(c) != "Cf" or c in "\u200c\u200d\u06dd\u0600\u0601\u0602\u0603\u0604\u0605")   # two that say which letters join, and visible signs
-    text = re.sub("[\ufe00-\ufe0f]", "", text)
-    script = next((s for s in JOINED_FONTS if re.search(s[0], text)), None)
-    if script is None:
-        return None
-    letters, file, name = script
+    exe = _ass_ffmpeg()
+    if exe is None:
+        raise RuntimeError("ffmpeg is not available")
     width, height = size
-    points = round(min(width, height) * share)
-    if missing := _missing(ImageFont.truetype(str(FONT_DIR / file), points), re.sub("[\u200c\u200d]", "", text)):
-        raise _no_letter(missing)
-    words = text.replace("\\", "\\\u2060").replace("{", "\\{").replace("}", "\\}")   # else a typed \N or {...} is a command
-    lines = [line.strip() or "\u200c" for line in words.splitlines()]   # an empty line would be half as high
-    if "Arabic" in name:   # each reads from the right if it starts in Arabic, or has mostly Arabic after an English name
-        lines = [("\u200f" if re.match(f"[^A-Za-z]*?{letters}", line) or len(re.findall(letters, line)) >= len(re.findall("[A-Za-z]", line)) else "\u200e") + line
-                 for line in lines]
-    joined = "\\N".join(lines)
-    row, margin = round(points * (ABOVE + BELOW)), round(width * 0.08)
-    font = bytearray((FONT_DIR / file).read_bytes())
-    metrics = struct.unpack_from(">I", font, font.index(b"OS/2") + 8)[0]   # the renderer takes a line's room from this table
-    struct.pack_into(">HH", font, metrics + 74, round(ABOVE * 1000), round(BELOW * 1000))   # these fonts have 1000 units to a letter size
-    with tempfile.TemporaryDirectory() as folder:   # with the one font: the renderer reads every font of its folder
-        (Path(folder) / file).write_bytes(font)
-        (Path(folder) / "text.ass").write_text(f"""[Script Info]
+    margin, frame_bytes = round(width * 0.08), width * height * 2 * 4
+    out: dict[tuple[str, float], tuple[list, int, int] | ValueError] = {}
+    for (letters, file, name), entries in groups.items():
+        fonts, ready = {}, []
+        for raw, share, text in entries:
+            points = round(min(width, height) * share)
+            if points not in fonts:
+                fonts[points] = ImageFont.truetype(str(FONT_DIR / file), points)
+            if missing := _missing(fonts[points], re.sub("[\u200c\u200d]", "", text)):
+                out[(raw, share)] = _no_letter(missing)
+            else:
+                ready.append((raw, share, text))
+        if not ready:
+            continue
+        styles, events = {}, []
+        for k, (_, share, text) in enumerate(ready):
+            if share not in styles:
+                points = round(min(width, height) * share)
+                styles[share] = (f"S{len(styles)}", points, round(points * (ABOVE + BELOW)), max(2, round(points * 0.09)))
+            words = text.replace("\\", "\\\u2060").replace("{", "\\{").replace("}", "\\}")   # else a typed \N or {...} is a command
+            lines = [line.strip() or "\u200c" for line in words.splitlines()]   # an empty line would be half as high
+            if "Arabic" in name:   # each reads from the right if it starts in Arabic, or has mostly Arabic after an English name
+                lines = [("\u200f" if re.match(f"[^A-Za-z]*?{letters}", line) or len(re.findall(letters, line)) >= len(re.findall("[A-Za-z]", line)) else "\u200e") + line
+                         for line in lines]
+            ts = lambda s: f"{s // 3600}:{(s % 3600) // 60:02d}:{s % 60:02d}.00"
+            events.append(f"Dialogue: {ts(k)},{ts(k + 1)},{styles[share][0]},{'\\N'.join(lines)}")
+        style_lines = "\n".join(f"Style: {sid},{name},{row},&H00FFFFFF,&H00000000,1,{outline},0,8,{margin},{margin},0,-1"
+                                 for sid, _, row, outline in styles.values())
+        font = bytearray((FONT_DIR / file).read_bytes())
+        metrics = struct.unpack_from(">I", font, font.index(b"OS/2") + 8)[0]   # the renderer takes a line's room from this table
+        struct.pack_into(">HH", font, metrics + 74, round(ABOVE * 1000), round(BELOW * 1000))   # these fonts have 1000 units to a letter size
+        with tempfile.TemporaryDirectory() as folder:   # with the one font: the renderer reads every font of its folder
+            (Path(folder) / file).write_bytes(font)
+            (Path(folder) / "text.ass").write_text(f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {width}
 PlayResY: {height * 2}
@@ -548,25 +579,64 @@ YCbCr Matrix: None
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Text,{name},{row},&H00FFFFFF,&H00000000,1,{max(2, round(points * 0.09))},0,8,{margin},{margin},0,-1
+{style_lines}
 
 [Events]
 Format: Start, End, Style, Text
-Dialogue: 0:00:00.00,0:00:09.00,Text,{joined}
-""", encoding="utf-8")
-        # the ffmpeg on the PATH can be built without the subtitle renderer
-        _ffmpeg(["-f", "lavfi", "-i", f"color=black@0:s={width}x{height * 2},format=rgba", "-vf", f"ass='{folder}/text.ass':fontsdir='{folder}':alpha=1",
-                 "-frames:v", "1", f"{folder}/text.png"], exe=imageio_ffmpeg.get_ffmpeg_exe())
-        with Image.open(f"{folder}/text.png") as picture:
-            image = picture.convert("RGBA")
-    left, _, right, bottom = image.getbbox() or (0, 0, 0, 0)
-    lines = [image.crop((0, i * row, width, (i + 1) * row)) for i in range(math.ceil(bottom / row))]
-    inks = [box for line in lines if (box := line.getbbox())]
-    first, last = min((box[1] for box in inks), default=1) - 1, max((box[3] for box in inks), default=0) + 1
-    line_height = max(round(points * 1.6), last - first)   # so the marks of one line are not over those of the next
-    if line_height * len(lines) > height - points or right - left > width * 0.96:
-        raise ValueError(NO_FIT)
-    return [line.crop((0, first, width, last)) for line in lines], round(points * ABOVE) - first, line_height
+""" + "\n".join(events) + "\n", encoding="utf-8")
+            err_path = Path(folder) / "err"
+            cmd = [exe, "-v", "error", "-y", "-f", "lavfi", "-i", f"color=black@0:s={width}x{height * 2}:r=1,format=rgba",
+                   "-vf", f"ass='{folder}/text.ass':fontsdir='{folder}':alpha=1",
+                   "-frames:v", str(len(ready)), "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"]
+            timed_out, short = False, False
+            with err_path.open("wb") as err_file:
+                proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err_file, stdin=subprocess.DEVNULL)
+                def _stop():
+                    nonlocal timed_out
+                    timed_out = True
+                    proc.kill()
+                timer = threading.Timer(FFMPEG_TIMEOUT, _stop)
+                timer.start()
+                try:
+                    assert proc.stdout is not None
+                    for raw, share, _ in ready:
+                        buf = proc.stdout.read(frame_bytes)
+                        if len(buf) != frame_bytes:
+                            short = True
+                            break
+                        _, points, row, _ = styles[share]
+                        image = Image.frombytes("RGBA", (width, height * 2), buf)
+                        left, _, right, bottom = image.getbbox() or (0, 0, 0, 0)
+                        lines = [image.crop((0, i * row, width, (i + 1) * row)) for i in range(math.ceil(bottom / row))]
+                        inks = [box for line in lines if (box := line.getbbox())]
+                        first, last = min((box[1] for box in inks), default=1) - 1, max((box[3] for box in inks), default=0) + 1
+                        line_height = max(round(points * 1.6), last - first)   # so the marks of one line are not over those of the next
+                        if line_height * len(lines) > height - points or right - left > width * 0.96:
+                            out[(raw, share)] = ValueError(NO_FIT)
+                        else:
+                            out[(raw, share)] = ([line.crop((0, first, width, last)) for line in lines], round(points * ABOVE) - first, line_height)
+                    proc.stdout.close()
+                    proc.wait()
+                finally:
+                    timer.cancel()
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait()
+            if timed_out:
+                raise RuntimeError(f"{Path(exe).name} ran longer than {FFMPEG_TIMEOUT} s and was stopped")
+            if proc.returncode or short:
+                err = err_path.read_text("utf-8", "replace").strip()
+                raise RuntimeError(f"ffmpeg failed: {(err or str(proc.returncode or 'short output')).splitlines()[0]}")
+    return out
+
+
+def _joined_lines(text: str, size: tuple[int, int], share: float) -> tuple[list, int, int] | None:
+    """If `text` has letters that join: a picture of each line it wraps to, where the baseline is in it, and the line
+    height. The same look, wrapping and errors as text_lines and _text_png."""
+    got = _joined_batch([(text, share)], size).get((text, share))
+    if isinstance(got, ValueError):
+        raise got
+    return got
 
 
 def check_text(text: str, size: tuple[int, int], share: float) -> None:
@@ -617,12 +687,13 @@ def text_lines(text: str, size: tuple[int, int], share: float, others: str = "")
     return font, points, lines
 
 
-def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: float, others: str = "", lit: int | None = None) -> Path:
+def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: float, others: str = "", lit: int | None = None,
+              joined: tuple[list, int, int] | None = None) -> Path:
     """`text` on a clear picture of `size`: white letters with a black outline, centred, wrapped to the width. lit: the word, from 0, in yellow."""
     from PIL import Image, ImageDraw
 
     width, height = size
-    joined = _joined_lines(text, size, share)
+    joined = _joined_lines(text, size, share) if joined is None else joined
     if joined:
         lines, baseline, line_height = joined
         points = round(min(size) * share)
@@ -661,7 +732,8 @@ def add_text(video: Path, texts: list[dict], out: Path, short_side: int = 0) -> 
         raise ValueError("This file has no picture.")
     grow = max(1.0, short_side / min(info["width"], info["height"]))
     info |= {side: round(info[side] * grow / 8) * 8 if grow > 1 else info[side] for side in ("width", "height")}   # 480x854 gives 1080x1920
-    others, tracks = " ".join(t["text"] for t in texts), {}
+    size = (info["width"], info["height"])
+    others, tracks, planned = " ".join(t["text"] for t in texts), {}, []
     for i, t in enumerate(texts):
         start, end = round(t["start_seconds"], 2), round(t["end_seconds"], 2) if t["end_seconds"] is not None else 1e5
         if start >= end or (info["seconds"] and start >= info["seconds"]):
@@ -669,8 +741,28 @@ def add_text(video: Path, texts: list[dict], out: Path, short_side: int = 0) -> 
         track = tracks.setdefault(t["place"], [])
         if any(start < b and a < end for a, b, _ in track):
             raise ValueError(f"Two texts are at the {t['place']} at the same time. Give them different places or times.")
-        track.append((start, end, _text_png(t["text"], (info["width"], info["height"]), out.with_name(f"text{i}.png"), TEXT_PLACES[t["place"]],
-                                            text_share(t["text"], (info["width"], info["height"]), t["size"]), others, t.get("lit"))))
+        png = out.with_name(f"text{i}.png")
+        track.append((start, end, png))
+        planned.append((t, png))
+    joined = _joined_batch([(t["text"], TEXT_SIZES[t["size"]]) for t in texts], size)
+    retry = [(t["text"], TEXT_SIZES["normal"]) for t in texts
+             if t["size"] == "large" and (t["text"], TEXT_SIZES["normal"]) not in joined
+             and isinstance(err := joined.get((t["text"], TEXT_SIZES["large"])), ValueError) and err.args == (NO_FIT,)]
+    if retry:
+        joined.update(_joined_batch(retry, size))
+    for t, png in planned:
+        key = (t["text"], TEXT_SIZES[t["size"]])
+        if key in joined:
+            got = joined[key]
+            if isinstance(got, ValueError) and t["size"] == "large" and got.args == (NO_FIT,):
+                key = (t["text"], TEXT_SIZES["normal"])
+                got = joined[key]
+            if isinstance(got, ValueError):
+                raise got
+            share, pre = key[1], got
+        else:
+            share, pre = text_share(t["text"], size, t["size"]), None
+        _text_png(t["text"], size, png, TEXT_PLACES[t["place"]], share, others, t.get("lit"), pre)
     # one input for each place, its texts one after the other with a clear picture between: an input for each text took 2 GB for 20 at 1080p
     Image.new("RGBA", (info["width"], info["height"]), (0, 0, 0, 0)).save(clear := out.with_name("clear.png"))
     # not started again at a cut where the clips' colour tags differ: ffmpeg 9 then drops the pictures it has already read.
