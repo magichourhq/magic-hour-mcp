@@ -429,9 +429,14 @@ def plan(story: FilmStory) -> dict[str, Any]:
         sound.append({"for": "music_id", "tool": "generate_music", "arguments": {
             "duration": min(300, max(15, round(total * MUSIC_LONGER[0]) + MUSIC_LONGER[1])), "style": {"prompt": story.music, "instrumental": True}}})
         last["music_id"] = "<id from generate_music>"
+    assembled = len(clips) > 1 or sound or texts or story.own_music or talkers
+    for clip in clips if assembled else []:
+        for step in clip["steps"]:
+            if step["tool"].startswith("create_video_"):
+                step["arguments"]["name"] = f"Film clip {clip['clip']} of {len(clips)}"
     return {
         "ok": True, "seconds": total, "clips": clips, "sound": sound, "warnings": warnings,
-        "assemble": {"tool": "assemble_film", "arguments": last} if len(clips) > 1 or sound or texts or story.own_music or talkers else None,
+        "assemble": {"tool": "assemble_film", "arguments": last} if assembled else None,
         "how": (
             ("Make the footage clips first: trim_video keeps only what the video has, so if one comes out shorter than its beat, "
              "plan again with that length before anything is generated. " if any(b.footage for b in story.beats) else "") +

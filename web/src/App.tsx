@@ -576,7 +576,16 @@ export default function App() {
     openDraft: canOpenDraft ? openDraft : undefined,
     openInMagicHour: canOpenInMagicHour ? openInMagicHour : undefined,
   });
-  const showFollowUps = followUps.visible.length > 0 || followUps.more.length > 0;
+  const canFinishFilm = /^Film clip \d+ of \d+$/.test(name) && type === "video" && status === "complete" && Boolean(hostCapabilities?.message?.text);
+  const finishFilm = async () => {
+    if (!app || openingDraft) return;
+    setOpeningDraft(true);
+    setDraftFeedback(null);
+    const sent = await app.sendMessage({ role: "user", content: [{ type: "text", text: `${name} is ready (project ${projectId}). Finish the film from the plan: make only what is still missing, then put it together. If the film is already finished, show it and make nothing.` }] }).catch(() => null);
+    setDraftFeedback(sent && !sent.isError ? null : "Could not continue. Ask in the chat to finish the film.");
+    setOpeningDraft(false);
+  };
+  const showFollowUps = canFinishFilm || followUps.visible.length > 0 || followUps.more.length > 0;
 
   const hasImageOutputs = urls.length > 1 && type === "image";
   const compared = hasImageOutputs ? comparedOutputs : null;
@@ -837,6 +846,7 @@ export default function App() {
           </div>
         </div>
         {showFollowUps && <div className="media-actions" role="group" aria-label="Follow-up actions">
+          {canFinishFilm && <button className="action" type="button" disabled={openingDraft} onClick={finishFilm}>Finish the Film</button>}
           {followUps.visible.map((action) => (
             <button key={action.id} className="action action-secondary" type="button" disabled={openingDraft} onClick={action.onClick}>{action.label}</button>
           ))}
