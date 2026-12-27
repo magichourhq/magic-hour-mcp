@@ -576,16 +576,16 @@ export default function App() {
     openDraft: canOpenDraft ? openDraft : undefined,
     openInMagicHour: canOpenInMagicHour ? openInMagicHour : undefined,
   });
-  const canFinishVideo = /^Clip \d+ of \d+$/.test(name) && type === "video" && status === "complete" && Boolean(hostCapabilities?.message?.text);
-  const finishVideo = async () => {
+  const canMakeFullVideo = /^(Part \d+ of \d+|Unfinished video)$/.test(name) && type === "video" && status === "complete" && Boolean(hostCapabilities?.message?.text);
+  const makeFullVideo = async () => {
     if (!app || openingDraft) return;
     setOpeningDraft(true);
     setDraftFeedback(null);
-    const sent = await app.sendMessage({ role: "user", content: [{ type: "text", text: `${name} is ready (project ${projectId}). Finish the full video from the plan: make only what is still missing, then put it together. If the full video is already finished, show it and make nothing.` }] }).catch(() => null);
-    setDraftFeedback(sent && !sent.isError ? null : "Could not continue. Ask in the chat to finish the video.");
+    const sent = await app.sendMessage({ role: "user", content: [{ type: "text", text: `This clip is ready (project ${projectId}). Make the full video from the plan: make only what is still missing, then put it together. If the full video is already finished, show it and make nothing.` }] }).catch(() => null);
+    setDraftFeedback(sent && !sent.isError ? null : "Could not continue. Ask in the chat for the full video.");
     setOpeningDraft(false);
   };
-  const showFollowUps = canFinishVideo || followUps.visible.length > 0 || followUps.more.length > 0;
+  const showFollowUps = canMakeFullVideo || followUps.visible.length > 0 || followUps.more.length > 0;
 
   const hasImageOutputs = urls.length > 1 && type === "image";
   const compared = hasImageOutputs ? comparedOutputs : null;
@@ -786,6 +786,7 @@ export default function App() {
       <section className="content">
         {status !== "complete" && <span className="badge" data-tone={tone}>{statusLabel(liveStatus)}</span>}
         <h1>{name}</h1>
+        {canMakeFullVideo && <p className="draft-feedback">This is only part of your video, not the finished one.</p>}
         {canReadProject && status !== "complete" && !waitingForResult && <button className="action action-secondary check-status" type="button" disabled={pendingRead !== null} onClick={() => setTrackingRevision((revision) => revision + 1)}>
           {pendingRead ? readBusyLabel : "Check status"}
         </button>}
@@ -846,7 +847,7 @@ export default function App() {
           </div>
         </div>
         {showFollowUps && <div className="media-actions" role="group" aria-label="Follow-up actions">
-          {canFinishVideo && <button className="action" type="button" disabled={openingDraft} onClick={finishVideo}>Finish the Video</button>}
+          {canMakeFullVideo && <button className="action" type="button" disabled={openingDraft} onClick={makeFullVideo}>Make the Full Video</button>}
           {followUps.visible.map((action) => (
             <button key={action.id} className="action action-secondary" type="button" disabled={openingDraft} onClick={action.onClick}>{action.label}</button>
           ))}
