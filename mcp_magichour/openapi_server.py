@@ -18,6 +18,7 @@ from urllib.parse import quote, urlparse
 
 import httpx
 import mcp.types as mt
+from anyio import to_thread
 from fastmcp import FastMCP
 from fastmcp.apps import AppConfig, ResourceCSP
 from fastmcp.exceptions import ToolError
@@ -1309,7 +1310,8 @@ async def _upload_chatgpt_file(
         raise ToolError(f"{media_type.title()} transfer failed. Reattach the {media_type} and retry the upload.") from None
 
 
-async def _upload_file(api: httpx.AsyncClient, files: httpx.AsyncClient, media_type: ProjectType, extension: str, data: bytes | AsyncIterator[bytes]) -> str:
+async def _upload_file(api: httpx.AsyncClient, files: httpx.AsyncClient, media_type: ProjectType, extension: str,
+                       data: bytes | AsyncIterator[bytes] | Path) -> str:
     response = await api.post("/v1/files/upload-urls", json={"items": [{"type": media_type, "extension": extension}]})
     response.raise_for_status()
     item = response.json()["items"][0]
@@ -1317,9 +1319,23 @@ async def _upload_file(api: httpx.AsyncClient, files: httpx.AsyncClient, media_t
         item["upload_url"], urlparse(MCP_APP_MEDIA_ORIGIN).hostname,
         purpose="Magic Hour upload destination",
     )
-    uploaded = await files.put(item["upload_url"], content=data)
+    if isinstance(data, Path):
+        uploaded = await _put_file_from_disk(files, item["upload_url"], data)
+    else:
+        uploaded = await files.put(item["upload_url"], content=data)
     uploaded.raise_for_status()
     return item["file_path"]
+
+
+async def _put_file_from_disk(files: httpx.AsyncClient, url: str, path: Path) -> httpx.Response:
+    with path.open("rb") as file:
+        async def chunks() -> AsyncIterator[bytes]:
+            while chunk := await to_thread.run_sync(file.read, 256 * 1024):
+                yield chunk
+
+        # Preserve the length sent for a bytes body, even with a streaming upload.
+        headers = {"Content-Length": str(os.fstat(file.fileno()).st_size)}
+        return await files.put(url, content=chunks(), headers=headers)
 
 
 async def _from_project_video(
@@ -1438,15 +1454,17 @@ async def _edit_video(project_id: str | list[str | AttachedFile] | None, attache
     if project_id != []:   # a title card has no source
         _one_video(project_id, attached)
 
-    def make(video: Any, folder: Path) -> tuple[bytes, bytes, float]:
+    def make(video: Any, folder: Path) -> tuple[Path, bytes, float]:
         part = folder / "part.mp4"
         edit(video, part)
         seconds = media_tools.probe(part)["seconds"]
         if seconds < 0.1:   # the shortest video the import accepts
             raise ValueError(f"The kept part is {seconds:.2f} s long. Choose a range of at least 0.1 s.")
-        return part.read_bytes(), media_tools.first_frame(part, folder / "poster.jpg").read_bytes(), seconds
+        poster = media_tools.first_frame(part, folder / "poster.jpg").read_bytes()
+        # Only the finished MP4 outlives the source and render scratch files.
+        return part.replace(output), poster, seconds
 
-    async def save(api: httpx.AsyncClient, files: httpx.AsyncClient, made: tuple[bytes, bytes, float]) -> dict[str, Any]:
+    async def save(api: httpx.AsyncClient, files: httpx.AsyncClient, made: tuple[Path, bytes, float]) -> dict[str, Any]:
         part, poster, seconds = made
         try:
             assets = {
@@ -1464,7 +1482,9 @@ async def _edit_video(project_id: str | list[str | AttachedFile] | None, attache
     source = await _attachment(attached, "video") if attached else project_id
     try:
         async with _pooled("api", build_api_client) as api, _pooled("files", build_files_client) as files:
-            return await save(api, files, await _from_project_video(api, files, source, make, also))
+            with tempfile.TemporaryDirectory() as folder:
+                output = Path(folder) / "part.mp4"
+                return await save(api, files, await _from_project_video(api, files, source, make, also))
     except ValueError as error:   # a start and end that select nothing
         raise ToolError(str(error)) from None
 
