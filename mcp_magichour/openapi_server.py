@@ -1111,7 +1111,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
                 and type(duration) in (float, int) and math.isfinite(duration)
             ):
                 over = Decimal(str(duration)) - Decimal(str(narration_slot_seconds))
-                if over > Decimal("0.60"):   # up to 0.5 s of trailing silence and 0.1 s of leeway in the mix
+                if over > Decimal("0.60"):
                     warning = (
                         f"The {duration:g} s recording runs {over:g} s past its {narration_slot_seconds:g} s narration slot. "
                         "Check the end for trailing silence and preserve every spoken word. Ask the user before changing the timing or script."
