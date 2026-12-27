@@ -862,6 +862,18 @@ def register_custom_tools(mcp: FastMCP) -> None:
         talking = clips_talk if isinstance(clips_talk, list) else []
         if any(clip > len(ids) for clip in [*(line.clip for line in [*narration, *texts, *spoken]), *talking]):
             raise ToolError(f"A narration line, a text, a spoken line or clips_talk names a clip after the last one; there are {len(ids)}.")
+        for (i, first), (j, second) in itertools.combinations(enumerate(texts, 1), 2):
+            if first.clip != second.clip or first.place != second.place:
+                continue
+            start = max(first.at, second.at)
+            end = min(first.at + first.seconds, second.at + second.seconds)
+            # Adding the clip offset and rounding can erase a centisecond of overlap. Leave room for float error too.
+            if end - start > 0.01 + max(1e-9, 2 * math.ulp(end)):
+                raise ToolError(
+                    f"Titles {i} and {j} in texts overlap at the {first.place} of clip {first.clip} "
+                    f"from {start:g} to {end:g} seconds into the clip. Move one title to a different place or change its "
+                    "start time (at) or duration (seconds) so the titles do not overlap."
+                )
         if music_id and music:
             raise ToolError("Give either music_id, for a Magic Hour audio project, or music, for a ChatGPT attachment.")
         under = music_id or await _attachment(music, "audio")   # the attachment's bytes stand in for a project's file
