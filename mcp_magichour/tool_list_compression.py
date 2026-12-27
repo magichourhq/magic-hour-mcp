@@ -1,5 +1,3 @@
-"""Gzip the tool list, the largest reply every client downloads when it connects."""
-
 import zlib
 
 from starlette.datastructures import Headers, MutableHeaders
@@ -10,8 +8,6 @@ GZIP_LEVEL = 4
 
 
 class ToolListCompressionMiddleware:
-    """Starlette's GZipMiddleware skips event streams, which is how MCP sends the tool list."""
-
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
@@ -39,7 +35,6 @@ class ToolListCompressionMiddleware:
                     headers.add_vary_header("Accept-Encoding")
                     del headers["Content-Length"]
             elif message["type"] == "http.response.body" and compressor is not None:
-                # Flush every event so the client never waits for a later one.
                 flush = zlib.Z_SYNC_FLUSH if message.get("more_body", False) else zlib.Z_FINISH
                 body = compressor.compress(message.get("body", b"")) + compressor.flush(flush)
                 message = {**message, "body": body}
