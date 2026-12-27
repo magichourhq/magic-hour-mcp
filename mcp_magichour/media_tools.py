@@ -651,9 +651,10 @@ def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: flo
     return out
 
 
-def add_text(video: Path, texts: list[dict], out: Path, short_side: int = 0) -> Path:
+def add_text(video: Path, texts: list[dict], out: Path, short_side: int = 0, *, copy_audio: bool = False) -> Path:
     """Exact words drawn on a video. texts: [{text, place (TEXT_PLACES), size (TEXT_SIZES), start_seconds, end_seconds
-    (None: to the end)}]. Keeps the sound. short_side: a video with a shorter one is scaled up to it first, so the letters are drawn sharp."""
+    (None: to the end)}]. Keeps the sound. short_side: a video with a shorter one is scaled up to it first, so the letters are drawn sharp.
+    copy_audio: the input already has AAC from the film join or mix."""
     from PIL import Image
 
     info = probe(video)
@@ -688,7 +689,7 @@ def add_text(video: Path, texts: list[dict], out: Path, short_side: int = 0) -> 
         inputs += ["-f", "concat", "-safe", "0", "-i", str(listed)]
         chain.append(f"[{f'v{n - 1}' if n else 'v'}][{n + 1}:v]overlay=shortest=1[v{n}]")
     chain.append(f"[{f'v{len(tracks) - 1}' if tracks else 'v'}]scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p[out]")   # x264 needs even sides
-    _ffmpeg([*inputs, "-filter_complex", ";".join(chain), "-map", "[out]", "-map", "0:a:0?", *H264, "-c:a", "aac", str(out)])
+    _ffmpeg([*inputs, "-filter_complex", ";".join(chain), "-map", "[out]", "-map", "0:a:0?", *H264, "-c:a", "copy" if copy_audio else "aac", str(out)])
     return out
 
 
