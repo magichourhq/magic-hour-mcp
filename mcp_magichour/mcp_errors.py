@@ -375,6 +375,16 @@ def install_structured_tool_errors(
                     error,
                 )
             detail, data = _validation_detail(detail_error)
+            if "source_face" in file_fields and detail_error.validator == "required":
+                source = ASSET_FIELDS["image"][request.params.name]["source_face"]
+                target_attached = "target_image" in detail_error.instance or "video" in detail_error.instance
+                if data["field_path"] == ["assets", source] or (data["field_path"] == ["assets"] and target_attached):
+                    detail = (
+                        f"To swap every face, supply assets.{source} or attach source_face in ChatGPT. "
+                        "To change only selected faces, set assets.face_swap_mode to individual-faces "
+                        "and supply assets.face_mappings. Never switch to all-faces to fix a missing mapping."
+                    )
+                    data["next_action"] = detail
             if request.params.name in {"upload_chatgpt_image", "upload_chatgpt_media"}:
                 field = file_fields[0]
                 args = request.params.arguments or {}

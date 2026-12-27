@@ -124,6 +124,15 @@ These examples cover the most-used Magic Hour endpoints. For inputs, use uploade
 
 Direct public media URLs can work, but uploaded Magic Hour `file_path` inputs are more reliable.
 
+### Swap a face in a photo
+
+Give `swap_face_in_photo` the photo to edit in `assets.target_file_path` and say whose face to change.
+
+- **Everyone or a single-person photo.** Supply the replacement portrait in `assets.source_file_path`. The default, `all-faces`, uses it for every face. In ChatGPT you can attach the photo as `target_image` and the portrait as `source_face` instead.
+- **One person in a group.** Run `detect_faces` on the same photo, then use `get_face_detection_results` to inspect the previews. Set `assets.face_swap_mode` to `individual-faces`. In `assets.face_mappings`, pair the selected face’s exact `path` as `original_face` with the replacement portrait’s file path as `new_face`. Leave everyone else out.
+
+Keep the project ID from `swap_face_in_photo`. Pass it as `id` to `wait_for_image_project`. Download the finished photo from the result card or pass the same ID as `project_id` to `fetch_image_download`. Compare the other faces with the original photo, as in this [two-person example](https://github.com/magichourhq/skills/tree/main/examples/scene-remixes#select-one-face-in-a-group).
+
 ## Files and download links
 
 Magic Hour returns signed download URLs. Use the full URL exactly as returned.
