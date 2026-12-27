@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-import json
+import json, math, time
+from datetime import timezone
 from difflib import get_close_matches
+from email.utils import parsedate_to_datetime
 
 import httpx
 import jsonschema
@@ -26,12 +28,74 @@ from .openapi_policies import (
 )
 
 
+_TRANSIENT_HTTP_ERRORS: dict[int, tuple[str, str]] = {
+    429: ("rate_limit_exceeded", "Rate limit exceeded."),
+    502: ("bad_gateway", "Magic Hour API returned HTTP 502 Bad Gateway."),
+    503: ("service_unavailable", "Magic Hour API is temporarily unavailable (HTTP 503)."),
+    504: ("gateway_timeout", "Magic Hour API gateway timed out (HTTP 504)."),
+}
+_UNCERTAIN_CREATION_ACTION = (
+    "Check list_video_projects (or list_saved_items) to recover any existing project ID before retrying "
+    "so you do not double-charge credits. Do not automatically retry creation without checking."
+)
+
+
+def parse_retry_after(headers: httpx.Headers) -> float | None:
+    raw = (headers.get("retry-after") or "").strip()
+    if not raw:
+        return None
+    try:
+        seconds = float(raw)
+    except ValueError:
+        try:
+            when = parsedate_to_datetime(raw)
+        except (TypeError, ValueError):
+            return None
+        seconds = (when.replace(tzinfo=timezone.utc) if when.tzinfo is None else when).timestamp() - time.time()
+    return max(0.0, seconds) if math.isfinite(seconds) else None
+
+
 class APIErrorRecoveryMiddleware(Middleware):
     """Give canonical API rejections a recovery action without retrying requests."""
 
     def __init__(self, api_base_url: httpx.URL) -> None:
         self.api_origin = api_base_url.copy_with(path="/", query=None, fragment=None)
         self.api_path = api_base_url.path.rstrip("/") + "/v1/"
+
+    def _transient_recovery(self, cause: BaseException, tool_name: str) -> ToolResult | None:
+        if isinstance(cause, (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError)):
+            request = getattr(cause, "_request", None)
+        elif isinstance(cause, httpx.HTTPStatusError) and cause.response.status_code in _TRANSIENT_HTTP_ERRORS:
+            request = cause.request
+        else:
+            return None
+        if request is None or request.url.copy_with(path="/", query=None, fragment=None) != self.api_origin or not request.url.path.startswith(self.api_path):
+            return None
+        read_only = request.method.upper() in {"GET", "HEAD", "OPTIONS"} or request.url.path.endswith("/estimate") or request.url.path == "/v1/files/upload-urls" or tool_name.startswith(("get_", "list_", "estimate_", "wait_"))
+        if isinstance(cause, httpx.HTTPStatusError):
+            status = cause.response.status_code
+            code, default_msg = _TRANSIENT_HTTP_ERRORS[status]
+            try:
+                body = cause.response.json()
+            except ValueError:
+                body = None
+            raw_msg = body.get("message") if isinstance(body, dict) else None
+            retry_after = parse_retry_after(cause.response.headers) if status == 429 else None
+            wait = f"Wait {retry_after:g} seconds" if retry_after is not None else "Wait briefly"
+            lead = f"Rate limit exceeded. {wait}, then " if status == 429 and read_only else (f"Rate limit exceeded. {wait}. " if status == 429 else ("Magic Hour API had a temporary gateway or server error. " if read_only else "Acceptance of this creation request is uncertain. "))
+            next_action = f"{lead}{'this' if status == 429 else 'This'} read-only request is safe to retry." if read_only else f"{lead}{_UNCERTAIN_CREATION_ACTION}"
+            err: dict[str, object] = {"code": code, "message": raw_msg if isinstance(raw_msg, str) and raw_msg.strip() else default_msg, "http_status": status, "next_action": next_action}
+            if retry_after is not None:
+                err["retry_after_seconds"] = int(retry_after) if retry_after.is_integer() else round(retry_after, 3)
+        else:
+            is_timeout, kind = isinstance(cause, httpx.TimeoutException), type(cause).__name__
+            err = {
+                "code": "request_timeout" if is_timeout else "network_error",
+                "message": f"Magic Hour API request timed out ({kind})." if is_timeout else f"Connection to Magic Hour API was interrupted ({kind}).",
+                "next_action": "Transient network error reaching the Magic Hour API. This read-only request is safe to retry after a short pause." if read_only else f"The request may have reached Magic Hour before the connection dropped or timed out. {_UNCERTAIN_CREATION_ACTION}",
+            }
+        payload = {"error": err}
+        return ToolResult(content=json.dumps(payload), structured_content=payload, is_error=True)
 
     async def on_call_tool(
         self,
@@ -43,6 +107,8 @@ class APIErrorRecoveryMiddleware(Middleware):
         except Exception as error:
             cause = error
             while cause is not None:
+                if (transient := self._transient_recovery(cause, context.message.name)) is not None:
+                    return transient
                 if isinstance(cause, httpx.HTTPStatusError):
                     request = cause.request
                     if (

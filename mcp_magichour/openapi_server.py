@@ -10,7 +10,7 @@ import re
 import subprocess
 import tempfile
 from base64 import b64encode
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager, nullcontext, suppress
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -50,7 +50,7 @@ from .chatgpt_media import (
 )
 from .helper_schemas import AUDIO_WAIT_OUTPUT_SCHEMA, PROJECT_WAIT_OUTPUT_SCHEMA
 from .openapi_auth import BearerPassthroughAuth, BearerPassthroughMiddleware, attached_files, current_authorization_header
-from .mcp_errors import APIErrorRecoveryMiddleware, UnsupportedResolutionMiddleware, install_structured_tool_errors
+from .mcp_errors import APIErrorRecoveryMiddleware, UnsupportedResolutionMiddleware, install_structured_tool_errors, parse_retry_after
 from .oauth_compat import MCPToolOAuthMiddleware, create_oauth_compatibility_app, install_oauth_list_tools
 from .openapi_policies import (
     GENERATION_ESTIMATE_PATHS,
@@ -89,6 +89,8 @@ LOGO_PATH = Path(__file__).with_name("logo.png")
 API_TIMEOUT = httpx.Timeout(60.0, connect=10.0, read=60.0, write=60.0, pool=10.0)
 API_LIMITS = httpx.Limits(max_connections=20, max_keepalive_connections=10)
 API_RETRIES = 2
+TRANSIENT_HTTP_STATUSES = frozenset({429, 500, 502, 503, 504})
+TRANSFER_RETRY_DELAYS = (0.25, 0.75)
 # Leave room for base64 expansion and metadata below client response limits.
 DEFAULT_MEDIA_FETCH_MAX_BYTES = 8 * 1024 * 1024
 FRAME_SOURCE_MAX_BYTES = 200 * 1024 * 1024
@@ -320,7 +322,7 @@ def build_api_client() -> httpx.AsyncClient:
 
 def build_files_client() -> httpx.AsyncClient:
     """For media hosts: no Magic Hour credentials, no redirects."""
-    return httpx.AsyncClient(timeout=API_TIMEOUT, follow_redirects=False, headers={"User-Agent": MCP_USER_AGENT})
+    return httpx.AsyncClient(timeout=API_TIMEOUT, follow_redirects=False, headers={"User-Agent": MCP_USER_AGENT}, transport=httpx.AsyncHTTPTransport(retries=API_RETRIES, limits=API_LIMITS))
 
 
 _POOLED: dict[str, httpx.AsyncClient] = {}   # the open lifespan's clients, by name
@@ -1309,16 +1311,67 @@ async def _upload_chatgpt_file(
         raise ToolError(f"{media_type.title()} transfer failed. Reattach the {media_type} and retry the upload.") from None
 
 
+def _retry_delay(attempt: int, response: httpx.Response | None = None) -> float:
+    hint = parse_retry_after(response.headers) if response is not None and response.status_code == 429 else None
+    return min(hint, 5.0) if hint is not None else TRANSFER_RETRY_DELAYS[attempt]
+
+
+async def _retry_transient(op: Callable[[], Awaitable[Any]], *, retries: int = len(TRANSFER_RETRY_DELAYS)) -> Any:
+    for attempt in range(retries + 1):
+        try:
+            result = await op()
+        except (httpx.HTTPStatusError, httpx.RequestError) as error:
+            resp = error.response if isinstance(error, httpx.HTTPStatusError) else None
+            if attempt == retries or (resp is not None and resp.status_code not in TRANSIENT_HTTP_STATUSES):
+                raise
+            delay = _retry_delay(attempt, resp)
+        else:
+            if not (isinstance(result, httpx.Response) and result.status_code in TRANSIENT_HTTP_STATUSES and attempt < retries):
+                return result
+            delay = _retry_delay(attempt, result)
+        await asyncio.sleep(delay)
+
+
+async def _download_to_path(files: httpx.AsyncClient, url: str, target: Path, remaining_bytes: int) -> int:
+    for attempt in range(len(TRANSFER_RETRY_DELAYS) + 1):
+        target.unlink(missing_ok=True)
+        try:
+            async with files.stream("GET", url) as source:
+                if source.status_code >= 400:   # not raise_for_status: its text carries the signed link
+                    if source.status_code not in TRANSIENT_HTTP_STATUSES or attempt == len(TRANSFER_RETRY_DELAYS):
+                        raise ToolError(f"Video download failed (HTTP {source.status_code}). Read the project again for a fresh link, then retry.")
+                    delay = _retry_delay(attempt, source)
+                else:
+                    if _declared_size(source) > remaining_bytes:
+                        raise ToolError("The source video exceeds the 200 MiB limit for this tool, which covers all sources together.")
+                    written = 0
+                    with target.open("wb") as file:
+                        async for chunk in source.aiter_bytes():
+                            written += len(chunk)
+                            if written > remaining_bytes:
+                                raise ToolError("The source video exceeds the 200 MiB limit for this tool, which covers all sources together.")
+                            file.write(chunk)
+                    return written
+        except httpx.RequestError:
+            target.unlink(missing_ok=True)
+            if attempt == len(TRANSFER_RETRY_DELAYS):
+                raise ToolError("Video download failed due to a transient network error. Read the project again for a fresh link, then retry.") from None
+            delay = _retry_delay(attempt)
+        await asyncio.sleep(delay)
+
+
 async def _upload_file(api: httpx.AsyncClient, files: httpx.AsyncClient, media_type: ProjectType, extension: str, data: bytes | AsyncIterator[bytes]) -> str:
-    response = await api.post("/v1/files/upload-urls", json={"items": [{"type": media_type, "extension": extension}]})
-    response.raise_for_status()
-    item = response.json()["items"][0]
-    _require_file_host(
-        item["upload_url"], urlparse(MCP_APP_MEDIA_ORIGIN).hostname,
-        purpose="Magic Hour upload destination",
-    )
-    uploaded = await files.put(item["upload_url"], content=data)
-    uploaded.raise_for_status()
+    try:
+        response = await _retry_transient(lambda: api.post("/v1/files/upload-urls", json={"items": [{"type": media_type, "extension": extension}]}))
+        response.raise_for_status()
+        item = response.json()["items"][0]
+        _require_file_host(item["upload_url"], urlparse(MCP_APP_MEDIA_ORIGIN).hostname, purpose="Magic Hour upload destination")
+        retries = len(TRANSFER_RETRY_DELAYS) if isinstance(data, (bytes, bytearray, memoryview)) else 0
+        uploaded = await _retry_transient(lambda: files.put(item["upload_url"], content=data), retries=retries)
+    except httpx.RequestError:
+        raise ToolError(f"{media_type.title()} upload failed due to a transient network error. Check the Magic Hour connection, then retry.") from None
+    if uploaded.status_code >= 400:
+        raise ToolError(f"{media_type.title()} upload failed (HTTP {uploaded.status_code}). Check the Magic Hour connection, then retry.")
     return item["file_path"]
 
 
@@ -1341,23 +1394,17 @@ async def _from_project_video(
                 if size > FRAME_SOURCE_MAX_BYTES:
                     raise ToolError("The source videos exceed the 200 MiB limit for this tool, which covers all sources together.")
                 continue
-            project = await _read_project(api, kind, one)
+            try:
+                project = await _retry_transient(lambda: _read_project(api, kind, one))
+            except httpx.HTTPError as error:
+                detail = f"(HTTP {error.response.status_code})" if isinstance(error, httpx.HTTPStatusError) else "due to a transient network error"
+                raise ToolError(f"Could not read {kind} project {one} {detail}. Check the Magic Hour connection, then retry.") from None
             urls = _project_download_urls(project)
             if project.get("status") != "complete" or len(urls) < (at or [1])[0]:
                 raise ToolError(f"{kind.title()} project {one} is {project.get('status')} with {len(urls)} downloads. This needs a completed {kind}.")
             url = urls[(at or [1])[0] - 1]
             _require_file_host(url, urlparse(MCP_APP_MEDIA_ORIGIN).hostname, purpose=f"Magic Hour {kind} download")
-            async with files.stream("GET", url) as source:
-                if source.status_code >= 400:   # not raise_for_status: its text carries the signed link
-                    raise ToolError(f"Video download failed (HTTP {source.status_code}). Read the project again for a fresh link, then retry.")
-                if size + _declared_size(source) > FRAME_SOURCE_MAX_BYTES:
-                    raise ToolError("The source video exceeds the 200 MiB limit for this tool, which covers all sources together.")
-                with videos[-1].open("wb") as file:
-                    async for chunk in source.aiter_bytes():
-                        size += len(chunk)
-                        if size > FRAME_SOURCE_MAX_BYTES:
-                            raise ToolError("The source video exceeds the 200 MiB limit for this tool, which covers all sources together.")
-                        file.write(chunk)
+            size += await _download_to_path(files, url, videos[-1], FRAME_SOURCE_MAX_BYTES - size)
         if isinstance(also, AttachedFile):
             videos.append(also.path)
         try:
@@ -1453,9 +1500,11 @@ async def _edit_video(project_id: str | list[str | AttachedFile] | None, attache
                 "video_file_path": await _upload_file(api, files, "video", "mp4", part),
                 "image_file_path": await _upload_file(api, files, "image", "jpg", poster),
             }
+            saved = await api.post("/v1/video-import", json={"name": name, "end_seconds": seconds, "assets": assets})   # unnamed, the project is titled by its file path
         except httpx.HTTPStatusError as error:
             raise ToolError(f"Edited video upload failed (HTTP {error.response.status_code}). Check the Magic Hour connection, then retry.") from None
-        saved = await api.post("/v1/video-import", json={"name": name, "end_seconds": seconds, "assets": assets})   # unnamed, the project is titled by its file path
+        except httpx.RequestError:
+            raise ToolError("Edited video save failed due to a transient network error. Check list_video_projects before retrying.") from None
         if saved.status_code >= 400:   # the API's own reason, e.g. a release without this route
             raise ToolError(f"Magic Hour did not save the edited video (HTTP {saved.status_code}): {saved.text[:300]}")
         # "queued" starts the result card, which polls the id; an import completes within seconds.
@@ -1472,8 +1521,12 @@ async def _edit_video(project_id: str | list[str | AttachedFile] | None, attache
 async def _import_video(path: str, name: str) -> dict[str, Any]:
     async with _pooled("api", build_api_client) as api, _pooled("files", build_files_client) as files:
         async def save(extension: str, poster: bytes, seconds: float) -> dict[str, Any]:
-            assets = {"video_file_path": path, "image_file_path": await _upload_file(api, files, "image", extension, poster)}
-            saved = await api.post("/v1/video-import", json={"name": name, "end_seconds": seconds, "assets": assets})
+            try:
+                assets = {"video_file_path": path, "image_file_path": await _upload_file(api, files, "image", extension, poster)}
+                saved = await api.post("/v1/video-import", json={"name": name, "end_seconds": seconds, "assets": assets})
+            except httpx.HTTPError as error:
+                detail = f"(HTTP {error.response.status_code})" if isinstance(error, httpx.HTTPStatusError) else "due to a transient network error"
+                raise ToolError(f"Video import failed {detail}. Check list_video_projects before retrying.") from None
             if saved.status_code >= 400:
                 raise ToolError(f"Magic Hour did not import the video (HTTP {saved.status_code}): {saved.text[:300]}")
             return saved.json()
@@ -1508,25 +1561,32 @@ async def _wait_for_project(
         raise ValueError("poll_interval_seconds must be finite and nonnegative.")
     last_project: dict[str, Any] | None = None
 
+    budget, base_delay = min(timeout_seconds, MAX_WAIT_SECONDS), max(poll_interval_seconds, 0.5)
+    deadline = asyncio.get_running_loop().time() + budget
+
     async def poll() -> dict[str, Any]:
         nonlocal last_project
+        transient_errors = 0
         async with _pooled("api", build_api_client) as client:
             while True:
+                retry_after = None
                 try:
                     last_project = await _read_project(client, project_type, project_id)
                 except httpx.HTTPStatusError as error:
-                    if error.response.status_code not in {500, 502, 503, 504}:
+                    if error.response.status_code not in TRANSIENT_HTTP_STATUSES:
                         raise
-                except (httpx.NetworkError, httpx.TimeoutException, httpx.RemoteProtocolError):
-                    pass
+                    transient_errors, retry_after = transient_errors + 1, parse_retry_after(error.response.headers)
+                except httpx.RequestError:
+                    transient_errors += 1
                 else:
+                    transient_errors = 0
                     if last_project.get("status") in TERMINAL_PROJECT_STATUSES:
                         return last_project
-
-                await asyncio.sleep(max(poll_interval_seconds, 0.5))
+                delay = retry_after if retry_after is not None else (min(base_delay * (2 ** min(transient_errors - 1, 5)), 15.0) if transient_errors else base_delay)
+                await asyncio.sleep(max(0.0, min(delay, deadline - asyncio.get_running_loop().time())))
 
     try:
-        return await asyncio.wait_for(poll(), timeout=min(timeout_seconds, MAX_WAIT_SECONDS))
+        return await asyncio.wait_for(poll(), timeout=budget)
     except asyncio.TimeoutError:
         result: dict[str, Any] = {
             "id": project_id,
