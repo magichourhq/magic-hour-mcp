@@ -1334,30 +1334,48 @@ async def _from_project_video(
     extra = also if isinstance(also, list) else [also] if isinstance(also, tuple) else []   # a list: several such projects
     with tempfile.TemporaryDirectory() as folder:
         videos, size = [], 0   # the size limit is for all the videos together
+        downloads: dict[tuple[str, int], tuple[Path, int, int]] = {}
+        size_error = "The source video exceeds the 200 MiB limit for this tool, which covers all sources together."
         for kind, one, *at in [("video", one) for one in ids] + extra:
-            videos.append(one.path if isinstance(one, AttachedFile) else Path(folder) / f"video{len(videos)}.mp4")
             if isinstance(one, AttachedFile):
+                videos.append(one.path)
                 size += one.path.stat().st_size
                 if size > FRAME_SOURCE_MAX_BYTES:
                     raise ToolError("The source videos exceed the 200 MiB limit for this tool, which covers all sources together.")
                 continue
+            output = (at or [1])[0]
+            key = (one, output)
+            if kind == "video" and key in downloads:
+                video, downloaded, declared = downloads[key]
+                # The repeated slot still counts towards the combined source size.
+                if size + max(downloaded, declared) > FRAME_SOURCE_MAX_BYTES:
+                    raise ToolError(size_error)
+                size += downloaded
+                videos.append(video)
+                continue
+            video = Path(folder) / f"video{len(videos)}.mp4"
             project = await _read_project(api, kind, one)
             urls = _project_download_urls(project)
-            if project.get("status") != "complete" or len(urls) < (at or [1])[0]:
+            if project.get("status") != "complete" or len(urls) < output:
                 raise ToolError(f"{kind.title()} project {one} is {project.get('status')} with {len(urls)} downloads. This needs a completed {kind}.")
-            url = urls[(at or [1])[0] - 1]
+            url = urls[output - 1]
             _require_file_host(url, urlparse(MCP_APP_MEDIA_ORIGIN).hostname, purpose=f"Magic Hour {kind} download")
+            before = size
             async with files.stream("GET", url) as source:
                 if source.status_code >= 400:   # not raise_for_status: its text carries the signed link
                     raise ToolError(f"Video download failed (HTTP {source.status_code}). Read the project again for a fresh link, then retry.")
-                if size + _declared_size(source) > FRAME_SOURCE_MAX_BYTES:
-                    raise ToolError("The source video exceeds the 200 MiB limit for this tool, which covers all sources together.")
-                with videos[-1].open("wb") as file:
+                declared = _declared_size(source)
+                if size + declared > FRAME_SOURCE_MAX_BYTES:
+                    raise ToolError(size_error)
+                with video.open("wb") as file:
                     async for chunk in source.aiter_bytes():
                         size += len(chunk)
                         if size > FRAME_SOURCE_MAX_BYTES:
-                            raise ToolError("The source video exceeds the 200 MiB limit for this tool, which covers all sources together.")
+                            raise ToolError(size_error)
                         file.write(chunk)
+            videos.append(video)
+            if kind == "video":
+                downloads[key] = (video, size - before, declared)
         if isinstance(also, AttachedFile):
             videos.append(also.path)
         try:

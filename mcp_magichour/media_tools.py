@@ -219,11 +219,12 @@ def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int]
     clip's long side, stopping at a long side of up_to and a short side of 9/16 of it (1280: 720p).
     audio=False: every clip is made silent. gains: dB for each clip's sound. lengths: gets the seconds each clip lasts in the film: a generated
     clip's file is up to 0.13 s longer than its picture, which put the later lines and words of a film half a second late."""
-    infos = [probe(f) for f in files]
-    if any(not i["width"] for i in infos):
+    sources = {file: probe(file) for file in dict.fromkeys(files)}
+    if any(not i["width"] for i in sources.values()):
         raise ValueError("Some files have no picture.")
-    for info in infos:   # as shown: an attached camera file can have pixels that are not square, and each clip's graph makes them square
+    for info in sources.values():   # as shown: an attached camera file can have pixels that are not square, and each clip's graph makes them square
         info["width"] = round(info["width"] * info["sar"])
+    infos = [sources[file] for file in files]
     width, height = size or (infos[0]["width"] - infos[0]["width"] % 2, infos[0]["height"] - infos[0]["height"] % 2)
     if up_to and not size:
         longest = min(up_to, max(max(i["width"], i["height"]) for i in infos))
@@ -231,19 +232,25 @@ def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int]
         width, height = round(width * grow / 2) * 2, round(height * grow / 2) * 2
     with tempfile.TemporaryDirectory() as folder:   # the working files go even when a step fails
         parts = []
+        normalized: dict[tuple[str, ...], tuple[Path, float]] = {}
         for i, (file, info) in enumerate(zip(files, infos)):
-            part = Path(folder) / f"part{i}.mov"
             silent = ["-i", str(file), "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-map", "0:v:0", "-map", "1:a:0", "-shortest"]
             # apad + -shortest: the sound ends with the picture, or the next clip would start late and the picture freeze
             sound = ["-i", str(file), "-af", f"volume={gains[i] if gains else 0:.2f}dB,apad", "-shortest"] if audio and info["audio"] else silent
             graph, _ = frame_filter(info["width"], info["height"], width, height)
             # -t: -shortest alone let the endless sound of a still 1080p card run 15 s past its 3 s picture
             length = ["-t", f"{info['seconds']:.3f}"] if info["seconds"] else []
-            _ffmpeg([*sound, *length, "-vf", f"scale=iw*sar:ih,setsar=1,{graph},fps={infos[0]['fps'] or 24:.3f},format=yuv420p",
-                     *H264, "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", str(part)])
+            # Only share a part when the source and every normalization option match.
+            args = (*sound, *length, "-vf", f"scale=iw*sar:ih,setsar=1,{graph},fps={infos[0]['fps'] or 24:.3f},format=yuv420p",
+                    *H264, "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2")
+            if args not in normalized:
+                part = Path(folder) / f"part{i}.mov"
+                _ffmpeg([*args, str(part)])
+                normalized[args] = part, probe(part)["seconds"] if lengths is not None else 0.0
+            part, part_seconds = normalized[args]
             parts.append(part)
             if lengths is not None:
-                lengths.append(probe(part)["seconds"])
+                lengths.append(part_seconds)
         listing = Path(folder) / "parts.txt"
         listing.write_text("".join(f"file '{p}'\n" for p in parts))
         # the sound is encoded once, here: copying each part's AAC added some 30 ms of delay at every cut, and lips fell behind
