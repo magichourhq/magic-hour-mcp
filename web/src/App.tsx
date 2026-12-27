@@ -580,6 +580,10 @@ export default function App() {
 
   const hasImageOutputs = urls.length > 1 && type === "image";
   const compared = hasImageOutputs ? comparedOutputs : null;
+  // A vertical video gets a tall frame, up to the frame's maximum height, instead of a strip in a wide one.
+  const { width, height } = project;
+  const videoRatio = type === "video" && status === "complete" && typeof width === "number" && typeof height === "number" && width > 0 && height > width
+    ? width / height : undefined;
   const previewOf = (url: string | null, label: string) => (
     <Preview
       key={`${projectId}:${project.project_type}:${url ? new URL(url).pathname : ""}`}
@@ -758,7 +762,7 @@ export default function App() {
 
   return (
     <main className="card" aria-live="polite">
-      <section className="preview" aria-label="Generated media preview">
+      <section className="preview" style={{ aspectRatio: videoRatio }} aria-label="Generated media preview">
         {compared
           ? <CompareView>
             {compared.map((output, position) => (
