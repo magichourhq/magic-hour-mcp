@@ -433,7 +433,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
     for clip in clips if assembled else []:
         for step in clip["steps"]:
             if step["tool"].startswith("create_video_"):
-                step["arguments"]["name"] = f"Film clip {clip['clip']} of {len(clips)}"
+                step["arguments"]["name"] = f"Clip {clip['clip']} of {len(clips)}"
     return {
         "ok": True, "seconds": total, "clips": clips, "sound": sound, "warnings": warnings,
         "assemble": {"tool": "assemble_film", "arguments": last} if assembled else None,
