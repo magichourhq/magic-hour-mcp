@@ -9,7 +9,7 @@ import os
 import re
 import subprocess
 import tempfile
-from base64 import b64encode
+from base64 import b64decode, b64encode
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager, nullcontext, suppress
 from pathlib import Path
@@ -91,6 +91,7 @@ API_LIMITS = httpx.Limits(max_connections=20, max_keepalive_connections=10)
 API_RETRIES = 2
 # Leave room for base64 expansion and metadata below client response limits.
 DEFAULT_MEDIA_FETCH_MAX_BYTES = 8 * 1024 * 1024
+WAV_DURATION_HEADER_BYTES = 4096
 FRAME_SOURCE_MAX_BYTES = 200 * 1024 * 1024
 ATTACHMENT_MAX_MIB = 20
 ATTACHED_VIDEO_MAX_MIB = 200   # a Free account's limit on the website; streamed to storage or disk, never held in memory
@@ -1094,10 +1095,14 @@ def register_custom_tools(mcp: FastMCP) -> None:
             max_inline_downloads=max_inline_downloads,
             max_bytes_per_download=max_bytes_per_download,
         )
-        urls = _project_download_urls(result.structured_content or {})
-        if result.structured_content and result.structured_content.get("status") == "complete" and urls:
-            if seconds := await _recording_seconds(urls[0]):
-                result.structured_content["duration_seconds"] = seconds
+        project = result.structured_content or {}
+        urls = _project_download_urls(project)
+        if project.get("status") == "complete" and urls:
+            seconds = _available_recording_seconds(result, urls[0]) if len(urls) == 1 else None
+            if seconds is None:
+                seconds = await _recording_seconds(urls[0])
+            if seconds:
+                project["duration_seconds"] = seconds
                 result.content.append(TextContent(type="text", text=f"The recording is {seconds} s long."))
         return result
 
@@ -1618,20 +1623,51 @@ def _declared_size(response: httpx.Response) -> int:
     return int(value) if value.isascii() and value.isdigit() and not encoded else 0
 
 
+def _available_recording_seconds(result: ToolResult, download_url: str) -> float | None:
+    preview = next((item for item in result.content if isinstance(item, mt.AudioContent)), None)
+    if preview is not None:
+        # A base64 quartet decodes to up to three bytes; read only the WAV header.
+        header_chars = (WAV_DURATION_HEADER_BYTES + 2) // 3 * 4
+        return _wav_clip_seconds(b64decode(preview.data[:header_chars])[:WAV_DURATION_HEADER_BYTES])
+
+    project = result.structured_content or {}
+    measured = project.get("duration_seconds")
+    if (
+        project.get("type") in ("VOICE_GENERATOR", "VOICE_CLONER")
+        and download_url.startswith(f"{MCP_APP_MEDIA_ORIGIN}/")
+        and download_url.split("?", 1)[0].endswith(".wav")
+        and isinstance(measured, float)
+        and math.isfinite(measured)
+        and measured >= 0.01
+        and measured == round(measured, 3)
+        and measured != round(measured, 2)
+    ):
+        # The worker rounds to milliseconds. On a centisecond boundary, read the WAV
+        # so the clipping time cannot exceed the actual duration.
+        return math.floor(measured * 100) / 100
+    return None
+
+
 async def _recording_seconds(download_url: str) -> float | None:
     """A WAV recording's length, rounded down so that a clip made to it does not run past its end; None when it cannot be read."""
     try:
         _require_file_host(download_url, urlparse(MCP_APP_MEDIA_ORIGIN).hostname or "", purpose="Download")
         async with _pooled("files", build_files_client) as client:
-            async with client.stream("GET", download_url, headers={"Range": "bytes=0-4095"}) as response:
+            async with client.stream(
+                "GET", download_url, headers={"Range": f"bytes=0-{WAV_DURATION_HEADER_BYTES - 1}"}
+            ) as response:
                 response.raise_for_status()
                 head = b""
                 async for chunk in response.aiter_bytes():
                     head += chunk
-                    if len(head) >= 4096:
+                    if len(head) >= WAV_DURATION_HEADER_BYTES:
                         break
     except (ToolError, httpx.HTTPError):
         return None
+    return _wav_clip_seconds(head)
+
+
+def _wav_clip_seconds(head: bytes) -> float | None:
     seconds = media_tools.wav_seconds(head)
     return math.floor(seconds * 100) / 100 if seconds else None
 
