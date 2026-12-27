@@ -448,6 +448,7 @@ Estimate video credits
 - `model` (query, optional): The `model` of the create request. Used by `image-to-video`, `text-to-video`, `ai-ugc-ad`, `ai-video-editor`, `character-replace`. `image-to-video` and `text-to-video` default to `default`, the model the create request picks for your plan, resolution and duration. For `ai-video-editor`, omit the...
 - `resolution` (query, optional): The `resolution` of the create request. Used by `image-to-video`, `text-to-video`, `ai-ugc-ad`, `ai-video-editor`, `character-replace`, `audio-to-video`, `ai-video-translator`, `ai-video-upscaler`, `face-swap`. `image-to-video`, `text-to-video`, `ai-video-editor` and `character-replace` default to...
 - `audio` (query, optional): The `audio` of the create request. Used by `image-to-video`, `text-to-video`. Defaults to `false`.
+- `has_references` (query, optional): Whether the create request sends `references`. If any is a video, set `has_video_reference` instead, which implies this and prices the video input. Used by `text-to-video`, where it can change the model that `default` selects. Defaults to `false`.
 - `mode` (query, optional): The `style.mode` of the create request. Used by `character-replace`. Defaults to `replace`.
 - `has_video_reference` (query, optional): Whether any of the create request's `references` is a video. Used by `text-to-video`. Defaults to `false`.
 
@@ -466,7 +467,7 @@ Face Swap Video
 - `name` (string, optional) default=Face Swap - dateTime: Give your video a custom name for easy identification.
 - `resolution` (string, optional) enum=['480p', '720p', '1080p', '4k'] default=480p: Defaults to 480p. 720p and higher require a paid plan, a qualifying credit pack purchase or a successful Auto Reload. Each started second is billed at the selected resolution. The source video limits output resolution.
 - `start_seconds` (number, required) range=[0,None]: Start time of your clip (seconds). Must be ≥ 0.
-- `end_seconds` (number, required) range=[0.1,None]: End time of your clip (seconds). Must be greater than start_seconds.
+- `end_seconds` (number, required) range=[0.1,None]: End time of your clip (seconds). Must be greater than start_seconds and no later than the end of the video.
 - `style` (object, optional): Style of the face swap video.
   - `version` (string, optional) enum=['v1', 'v2', 'default']: * `v1` - May preserve skin detail and texture better, but weaker identity preservation. * `v2` - Faster, sharper, better handling of hair and glasses. stronger identity preservation. * `default` - Use the version we...
 - `assets` (object, required): Provide the assets for face swap. For video, The `video_source` field determines whether `video_file_path` or `youtube_url` field is used
