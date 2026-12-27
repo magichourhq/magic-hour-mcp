@@ -555,9 +555,9 @@ Format: Start, End, Style, Text
 Dialogue: 0:00:00.00,0:00:09.00,Text,{joined}
 """, encoding="utf-8")
         # the ffmpeg on the PATH can be built without the subtitle renderer
-        _ffmpeg(["-f", "lavfi", "-i", f"color=black@0:s={width}x{height * 2},format=rgba", "-vf", f"ass='{folder}/text.ass':fontsdir='{folder}':alpha=1",
-                 "-frames:v", "1", f"{folder}/text.png"], exe=imageio_ffmpeg.get_ffmpeg_exe())
-        with Image.open(f"{folder}/text.png") as picture:
+        _ffmpeg(["-f", "lavfi", "-i", f"color=black@0:s={width}x{height * 2},format=bgra", "-vf", f"ass='{folder}/text.ass':fontsdir='{folder}':alpha=1",
+                 "-frames:v", "1", f"{folder}/text.tga"], exe=imageio_ffmpeg.get_ffmpeg_exe())
+        with Image.open(f"{folder}/text.tga") as picture:
             image = picture.convert("RGBA")
     left, _, right, bottom = image.getbbox() or (0, 0, 0, 0)
     lines = [image.crop((0, i * row, width, (i + 1) * row)) for i in range(math.ceil(bottom / row))]
