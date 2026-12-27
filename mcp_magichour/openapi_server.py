@@ -12,6 +12,7 @@ import tempfile
 from base64 import b64encode
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager, nullcontext, suppress
+from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import quote, urlparse
@@ -1084,6 +1085,9 @@ def register_custom_tools(mcp: FastMCP) -> None:
         include_inline_downloads: Annotated[bool, Field(description="Whether to include image or audio previews for completed projects. Download URLs remain available if preview fetching fails.")] = True,
         max_inline_downloads: Annotated[int, Field(description="Maximum number of previews to include. Zero or negative disables previews; previews share an 8 MiB total limit.")] = 4,
         max_bytes_per_download: Annotated[int, Field(description="Positive maximum raw bytes per preview, capped by the remaining 8 MiB total budget. Larger outputs remain available by URL.")] = DEFAULT_MEDIA_FETCH_MAX_BYTES,
+        narration_slot_seconds: Annotated[float | None, Field(gt=0, allow_inf_nan=False, description=(
+            "For a planned narration line, seconds from its start to the next spoken beat or film end. Omit for music and other audio."
+        ))] = None,
     ) -> ToolResult:
         result = await _wait_for_project_result(
             "audio",
@@ -1099,6 +1103,14 @@ def register_custom_tools(mcp: FastMCP) -> None:
             if seconds := await _recording_seconds(urls[0]):
                 result.structured_content["duration_seconds"] = seconds
                 result.content.append(TextContent(type="text", text=f"The recording is {seconds} s long."))
+                if (
+                    narration_slot_seconds is not None
+                    and Decimal(str(seconds)) > Decimal(str(narration_slot_seconds)) + Decimal("0.60")
+                ):
+                    result.content.append(TextContent(type="text", text=(
+                        f"The recording runs longer than its planned narration slot of {narration_slot_seconds:g} s. "
+                        "Check the end for trailing silence and preserve every spoken word. Ask the user before changing the timing or script."
+                    )))
         return result
 
     _register_media_fetch_tool(mcp, "image")
