@@ -310,7 +310,7 @@ MUSIC_RISE_DB = 6            # how much it comes up while the narrator is silent
 MUSIC_EVEN = "acompressor=threshold=0.01:ratio=4:attack=300:release=1500:detection=rms:knee=6"   # one generated track was 25 dB quieter for its first 13 s: nobody heard it under the voice
 MUSIC_SPARE_SECONDS = 20     # a track no more than this longer than the film was made for it, so it ends with it; a whole song plays from its start
 EFFECTS_UNDER_DB = 10        # the clips' own sound under narration or music
-MATCH_DB = 10                # the most the narrator is turned down to the level of people speaking in the clips
+MATCH_DB = 10                # the most the narrator is turned down or up to match people speaking in the clips
 TARGET_LUFS = -16.0          # the whole film: social video
 SPEECH_RAISE_DB = 15         # the most a clip in which people speak is raised: more brings up the noise of one where nobody is heard
 DUCK_RAMP = 0.3              # seconds to go down or up
@@ -372,8 +372,10 @@ def speech_gains(clips: list[Path], talking: list[int], music: bool) -> list[flo
     """dB for each clip of a film, for join. A video model's voices came out 23 dB apart from clip to clip, so each clip in which
     people speak (`talking`, numbers from 1) goes to TARGET_LUFS. Any other goes under the music, or is at most as loud as they are."""
     def gain(clip: Path, talks: bool) -> float:
+        if not talks and music:
+            return -EFFECTS_UNDER_DB
         to_target = TARGET_LUFS - (loudness(clip) or TARGET_LUFS)
-        return min(SPEECH_RAISE_DB, to_target) if talks else -EFFECTS_UNDER_DB if music else min(0.0, to_target)
+        return min(SPEECH_RAISE_DB, to_target) if talks else min(0.0, to_target)
     return [gain(clip, n in talking) for n, clip in enumerate(clips, 1)]
 
 
@@ -396,9 +398,12 @@ def film_sound(film: Path, lines: list[tuple[Path, float]], music: Path | None, 
         under = "max(" * (len(spans) - 1) + ",".join(   # 1 while a line plays, 0 elsewhere, a linear ramp at each edge
             f"clip(min((t-{a - DUCK_RAMP:.3f})/{DUCK_RAMP},({b + DUCK_RAMP:.3f}-t)/{DUCK_RAMP}),0,1)" + (")" if n else "") for n, (a, b) in enumerate(spans))
         voice = loudness(speech)
+        match = max(-MATCH_DB, min(MATCH_DB, said - voice)) if said is not None and voice is not None else 0.0
         inputs += ["-i", str(speech)]
-        chain.append(f"[1:a]{fit},volume={said - voice if said is not None and voice is not None else 0:.2f}dB[l0]")
-    if said is not None:
+        chain.append(f"[1:a]{fit},volume={match:.2f}dB[l0]")
+        if voice is not None:
+            voice += match
+    if voice is None and said is not None:
         voice = said
     if music:
         # Tracks end by themselves, up to 7 s before the length that was asked for. That ending is put at the film's end: a track cut
