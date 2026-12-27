@@ -65,7 +65,7 @@ class APIErrorRecoveryMiddleware(Middleware):
                                 "Nothing was generated or charged. Explain that the connected account lacks credits. "
                                 "State the shortfall if the API reports it. "
                                 "Call create_credit_checkout with the reported shortfall, if any, and lead with its checkout_url as [Add credits]. "
-                                "If that call fails, link https://magichour.ai/pricing#credit-pack. "
+                                "If that call fails, link https://magichour.ai/pricing?section=credit-pack#credit-pack. "
                                 "If the user asks about a subscription, show https://magichour.ai/pricing. "
                                 "Ask them to use the same Magic Hour account and return here to continue. "
                                 "On Free, a qualifying pack purchase or successful Auto Reload also gives Creator-level model and resolution access on supported MCP tools. "
