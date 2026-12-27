@@ -1099,16 +1099,15 @@ def register_custom_tools(mcp: FastMCP) -> None:
             max_inline_downloads=max_inline_downloads,
             max_bytes_per_download=max_bytes_per_download,
         )
-        project = result.structured_content or {}
-        urls = _project_download_urls(project)
-        if project.get("status") == "complete" and urls:
+        urls = _project_download_urls(result.structured_content or {})
+        if result.structured_content and result.structured_content.get("status") == "complete" and urls:
             if seconds := await _recording_seconds(urls[0]):
-                project["duration_seconds"] = seconds
+                result.structured_content["duration_seconds"] = seconds
                 result.content.append(TextContent(type="text", text=f"The recording is {seconds} s long."))
-            duration = project.get("duration_seconds")
+            duration = result.structured_content.get("duration_seconds")
             if (
                 narration_slot_seconds and len(urls) == 1
-                and project.get("type") in ("VOICE_GENERATOR", "VOICE_CLONER")
+                and result.structured_content.get("type") in ("VOICE_GENERATOR", "VOICE_CLONER")
                 and type(duration) in (float, int) and math.isfinite(duration)
             ):
                 over = Decimal(str(duration)) - Decimal(str(narration_slot_seconds))
@@ -1117,7 +1116,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
                         f"The {duration:g} s recording runs {over:g} s past its {narration_slot_seconds:g} s narration slot. "
                         "Check the end for trailing silence and preserve every spoken word. Ask the user before changing the timing or script."
                     )
-                    project["narration_warning"] = warning
+                    result.structured_content["narration_warning"] = warning
                     result.content.append(TextContent(type="text", text=warning))
         return result
 
