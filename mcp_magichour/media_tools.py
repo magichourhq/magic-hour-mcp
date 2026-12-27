@@ -93,8 +93,10 @@ SHOWN = "scale='min(iw*sar,8192)':ih"
 
 
 def last_frame(video: Path, out: Path) -> Path:
-    # no -frames:v 1: each frame of the last second overwrites `out`, so the true last frame is the one kept
-    grab = ["-i", str(video), "-vf", SHOWN, "-update", "1", "-q:v", "2", str(out)]
+    # Give every frame and EOF the same 1 µs timestamp. fps keeps the last frame at tick 0
+    # and rounds EOF up to tick 1, so only that frame reaches the scaler and JPEG encoder.
+    last_only = f"settb=AVTB,setpts=1,fps=1:round=down:eof_action=pass,{SHOWN}"
+    grab = ["-i", str(video), "-vf", last_only, "-frames:v", "1", "-update", "1", "-q:v", "2", str(out)]
     try:
         _ffmpeg(["-sseof", "-1", *grab])
     except RuntimeError:
