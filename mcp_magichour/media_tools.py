@@ -92,13 +92,13 @@ def probe(file: Path) -> dict:
 SHOWN = "scale='min(iw*sar,8192)':ih"
 
 
-# Keep a single inline preview at most 1920 px on the long side. Frames saved for another tool stay at source size.
 PREVIEW = SHOWN + ",scale='min(iw,1920)':'min(ih,1920)':force_original_aspect_ratio=decrease,setsar=1"
 
 
 def last_frame(video: Path, out: Path, *, preview: bool = False) -> Path:
-    # no -frames:v 1: each frame of the last second overwrites `out`, so the true last frame is the one kept
-    grab = ["-i", str(video), "-vf", PREVIEW if preview else SHOWN, "-update", "1", "-q:v", "2", str(out)]
+    display = PREVIEW if preview else SHOWN
+    last_only = f"settb=AVTB,setpts=1,fps=1:round=down:eof_action=pass,{display}"
+    grab = ["-i", str(video), "-vf", last_only, "-frames:v", "1", "-update", "1", "-q:v", "2", str(out)]
     try:
         _ffmpeg(["-sseof", "-1", *grab])
     except RuntimeError:
