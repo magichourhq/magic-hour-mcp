@@ -224,7 +224,6 @@ def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int]
     if any(not i["width"] for i in infos):
         raise ValueError("Some files have no picture.")
     for i, info in enumerate(infos):
-        # As shown: an attached camera file can have pixels that are not square, and each clip's graph makes them square
         info["width"] = round(info["width"] * info["sar"])
         if clip_seconds and (target := clip_seconds[i]) is not None and not 0.8 <= info["seconds"] / target <= 1.2:
             raise ValueError(f"Clip {i + 1} lasts {info['seconds']:g} s. Fitting it to {target:g} s would change its speed by more than 20%. "
@@ -242,7 +241,6 @@ def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int]
             timing = tempo = ""
             if clip_seconds and (target := clip_seconds[i]) is not None and target != seconds:
                 speed = seconds / target
-                # Cover the small gap when the audio track is longer than the picture. -t stops both at the cut.
                 timing = f"settb=AVTB,setpts=(PTS-STARTPTS)/{speed:.8f},tpad=stop_mode=clone:stop_duration=0.2,"
                 tempo = f"atempo={speed:.8f},"
                 seconds = target

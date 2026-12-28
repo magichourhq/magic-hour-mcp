@@ -402,7 +402,6 @@ def plan(story: FilmStory) -> dict[str, Any]:
         sound.append({"for": f"the line of beat {n}", "tool": "ai_voice_generator_create_audio", "arguments": {
             "style": {"prompt": says, "voice_name": story.voice or f"<the id of one voice, the same for every line. {VOICES}>"}}})
     last: dict[str, Any] = {"ids": [f"<id of clip {clip['clip']}>" for clip in clips]}
-    # A six-second generated shot came back 6.58 s long. Keep the cuts where the narrator expects them.
     targets = [c["seconds"] if c["steps"][-1]["tool"] in VIDEO_QUOTE_TOOLS else None for c in clips]
     if any(targets):
         last["clip_seconds"] = targets

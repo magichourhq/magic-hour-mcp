@@ -890,7 +890,6 @@ def register_custom_tools(mcp: FastMCP) -> None:
                 at = sum(lengths[:line.clip - 1]) + line.at
                 try:
                     if clip_seconds and clip_seconds[line.clip - 1] is not None:
-                        # Follow the voice at its new speed, before adding music and narration. Stop at this cut.
                         voice = media_tools.voice_in_clip(film, out.with_name("voice.wav"), at, min(line.seconds, lasts - line.at))
                     else:
                         voice = media_tools.voice_in_clip(clips[line.clip - 1], out.with_name("voice.wav"), line.at, line.seconds)
