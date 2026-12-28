@@ -236,13 +236,10 @@ def _curated_voice_page(result: ToolResult, allowed: list[str]) -> ToolResult:
     page = result.structured_content
     if result.is_error or not page or "voices" not in page:
         return result
-    # The API lists the curated presets in generator order, then the legacy voices.
-    # Stop even when the last preset lands exactly at the end of a page.
     ids = set(allowed)
     voices = [voice for voice in page["voices"] if voice["id"] in ids]
     if voices and len(voices) == len(page["voices"]) and voices[-1]["id"] != allowed[-1]:
         return result
-    # Rebuild both the text and structured result so neither offers an unusable choice.
     return ToolResult(structured_content={**page, "voices": voices, "next_cursor": None}, meta=result.meta)
 
 
