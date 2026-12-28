@@ -585,7 +585,8 @@ export default function App() {
     setDraftFeedback(sent && !sent.isError ? null : "Could not continue. Ask in the chat for the full video.");
     setOpeningDraft(false);
   };
-  const showFollowUps = canMakeFullVideo || followUps.visible.length > 0 || followUps.more.length > 0;
+  const moreFollowUps = canMakeFullVideo ? [...followUps.visible, ...followUps.more] : followUps.more;
+  const moreMenu = <MoreMenu key={`${projectId}:${downloadUrl ? new URL(downloadUrl).pathname : ""}`} items={moreFollowUps} disabled={openingDraft} />;
 
   const hasImageOutputs = urls.length > 1 && type === "image";
   const compared = hasImageOutputs ? comparedOutputs : null;
@@ -786,7 +787,10 @@ export default function App() {
       <section className="content">
         {status !== "complete" && <span className="badge" data-tone={tone}>{statusLabel(liveStatus)}</span>}
         <h1>{name}</h1>
-        {canMakeFullVideo && <p className="draft-feedback">This is only part of your video, not the finished one.</p>}
+        {canMakeFullVideo && <div className="clip-continuation">
+          <p className="draft-feedback">This is only part of your video, not the finished one.</p>
+          <button className="action" type="button" disabled={openingDraft} onClick={makeFullVideo}>Make the Full Video</button>
+        </div>}
         {canReadProject && status !== "complete" && !waitingForResult && <button className="action action-secondary check-status" type="button" disabled={pendingRead !== null} onClick={() => setTrackingRevision((revision) => revision + 1)}>
           {pendingRead ? readBusyLabel : "Check status"}
         </button>}
@@ -827,7 +831,7 @@ export default function App() {
             </select>
           </label>
         )}
-        <div className="toolbar">
+        <div className={canMakeFullVideo ? "toolbar clip-toolbar" : "toolbar"}>
           <details className="details">
             <summary>Details</summary>
             <dl className="detail-list">
@@ -839,20 +843,19 @@ export default function App() {
               <div className="detail"><dt>Outputs</dt><dd>{urls.length}</dd></div>
             </dl>
           </details>
+          {canMakeFullVideo && moreMenu}
           <div className="actions">
-            {downloadUrl && <a className="action" href={downloadUrl} target="_blank" rel="noopener noreferrer" onClick={openDownload}>
+            {downloadUrl && <a className={canMakeFullVideo ? "action action-secondary" : "action"} href={downloadUrl} target="_blank" rel="noopener noreferrer" onClick={openDownload}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5" /></svg>
               Download
             </a>}
           </div>
         </div>
-        {showFollowUps && <div className="media-actions" role="group" aria-label="Follow-up actions">
-          {canMakeFullVideo && <button className="action" type="button" disabled={openingDraft} onClick={makeFullVideo}>Make the Full Video</button>}
+        {!canMakeFullVideo && (followUps.visible.length > 0 || moreFollowUps.length > 0) && <div className="media-actions" role="group" aria-label="Follow-up actions">
           {followUps.visible.map((action) => (
             <button key={action.id} className="action action-secondary" type="button" disabled={openingDraft} onClick={action.onClick}>{action.label}</button>
           ))}
-          {/** Keyed by the selected output's path, so picking another output closes the menu but a re-signed URL doesn't. */}
-          <MoreMenu key={`${projectId}:${downloadUrl ? new URL(downloadUrl).pathname : ""}`} items={followUps.more} disabled={openingDraft} />
+          {moreMenu}
         </div>}
         {draftFeedback && <p className="draft-feedback" role="status">{draftFeedback}</p>}
       </section>
