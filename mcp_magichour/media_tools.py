@@ -112,10 +112,20 @@ def last_frame(video: Path, out: Path, *, preview: bool = False) -> Path:
 
 def first_frame(video: Path, out: Path, at: float = 0.0, *, preview: bool = False) -> Path:
     """The end frame of a clip made to fit before this one; or the frame at a later second."""
-    _ffmpeg(["-ss", str(at), "-i", str(video), "-vf", PREVIEW if preview else SHOWN, "-frames:v", "1", "-q:v", "2", str(out)])
-    if not out.exists():   # `at` is past the last frame
+    display = PREVIEW + ",format=pix_fmts=yuvj420p|yuvj422p|yuvj444p|yuvj440p" if preview else SHOWN
+    no_picture = f'No picture at {at:g} s. Use at_seconds="last" to see the final frame.'
+    try:
+        _ffmpeg(["-ss", str(at), "-i", str(video), "-vf", display, "-frames:v", "1", "-q:v", "2", str(out)])
+    except RuntimeError as error:
+        if preview and (
+            "Output file is empty, nothing was encoded" in str(error)
+            or "Nothing was written into output file, because at least one of its streams received no packets" in str(error)
+        ):
+            raise ValueError(no_picture) from None
+        raise
+    if not out.exists():
         if preview:
-            raise ValueError(f'No picture at {at:g} s. Use at_seconds="last" to see the final frame.')
+            raise ValueError(no_picture)
         raise RuntimeError("ffmpeg found no video frame")
     return out
 
