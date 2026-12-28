@@ -177,8 +177,9 @@ WORKFLOWS = {
             "the presenter a subject, said_by on the lines said to camera, and shots of the product in use between them.",
             "Reuse an approved prepared image directly. Use Image Editor only for a requested visual change or a source problem that prevents the shot; wait for that image result before creating the video.",
             "For a quote, call estimate_video with tool=ai-ugc-ad, an explicit model and resolution, and end_seconds. "
-            "For creation, pass those same settings and the approved script to create_spoken_ad_video. Pass a ChatGPT attachment in image "
-            "or an existing upload in assets.image_file_path.",
+            "For creation, pass the approved script and end_seconds to create_spoken_ad_video. Include a model or resolution if the user "
+            "chose that setting or accepted a quote with it. Otherwise omit that field so the API uses its default. "
+            "Pass a ChatGPT attachment in image or an existing upload in assets.image_file_path.",
             "Use wait_for_video_project with the returned id if no video card appears. Review speech timing, identity and any spoken claims before reuse.",
         ],
         "example_request": "Use this prepared presenter image and my approved script to announce the new release. Let the complete sentence finish.",
