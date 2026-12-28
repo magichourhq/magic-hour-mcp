@@ -721,7 +721,6 @@ def caption_times(file: Path, phrases: list[str]) -> list[tuple[float, float]]:
     best = {(0, 0): (0.0, (0, 0))}   # the likeliest way to have said so many parts by a pause: its cost, and the pause before it
     last_stop = 0
     for j in range(1, len(parts) + 1):
-        # A clause can run longer than WAYS words without a pause. Keep its start in reach.
         previous = {0, last_stop, *range(max(0, j - WAYS), j)}
         for b in range(1, len(spoken)) if j < len(parts) else [len(spoken)]:
             best[j, b] = min((best[i, a][0] + stops[j - 1] - stops[i] + breaks[b - 1] - breaks[a]
