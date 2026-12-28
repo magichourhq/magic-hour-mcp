@@ -38,7 +38,7 @@ from pydantic import BaseModel, Field
 from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
-from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
@@ -2065,9 +2065,22 @@ async def glama_verification(_: Request) -> JSONResponse:
 
 
 class _AppAssets(StaticFiles):
+    async def get_response(self, path: str, scope) -> Response:
+        # ChatGPT can reopen saved widget HTML that references an earlier Vite build.
+        legacy_entry = re.fullmatch(r"assets/index-[A-Za-z0-9_-]{8}\.(js|css)", path)
+        if legacy_entry and scope["method"] in {"GET", "HEAD"}:
+            return RedirectResponse(
+                f"{MCP_APP_ASSET_PATH}/assets/project-result.{legacy_entry[1]}",
+                headers={"Cache-Control": "no-store"},
+            )
+        return await super().get_response(path, scope)
+
     def file_response(self, full_path, *args, **kwargs) -> Response:
         response = super().file_response(full_path, *args, **kwargs)
-        if Path(full_path).parent.name == "assets":  # Vite content-hashed filenames
+        asset = Path(full_path)
+        if asset.name in {"project-result.js", "project-result.css"}:
+            response.headers["Cache-Control"] = "no-cache"
+        elif asset.parent.name == "assets":  # Vite content-hashed filenames
             response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         return response
 

@@ -135,8 +135,28 @@ class ChatGPTDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNotNone(script_url)
             self.assertIsNotNone(style_url)
             asset_headers = {"Origin": "https://chatgpt.com"}
-            script_response = await client.get(urlparse(script_url.group(1)).path, headers=asset_headers)
-            style_response = await client.get(urlparse(style_url.group(1)).path, headers=asset_headers)
+            script_path = f"{MCP_APP_ASSET_PATH}/assets/project-result.js"
+            style_path = f"{MCP_APP_ASSET_PATH}/assets/project-result.css"
+            self.assertEqual(urlparse(script_url.group(1)).path, script_path)
+            self.assertEqual(urlparse(style_url.group(1)).path, style_path)
+            script_response = await client.get(script_path, headers=asset_headers)
+            style_response = await client.get(style_path, headers=asset_headers)
+            for extension, current_path, current_response in (
+                ("js", script_path, script_response),
+                ("css", style_path, style_response),
+            ):
+                legacy = await client.get(
+                    f"{MCP_APP_ASSET_PATH}/assets/index-Abcd1234.{extension}",
+                    headers=asset_headers,
+                    follow_redirects=True,
+                )
+                self.assertEqual(legacy.history[0].status_code, 307)
+                self.assertEqual(legacy.history[0].headers["cache-control"], "no-store")
+                self.assertEqual(legacy.history[0].headers["access-control-allow-origin"], "*")
+                self.assertEqual(legacy.url.path, current_path)
+                self.assertEqual(legacy.content, current_response.content)
+            missing = await client.get(f"{MCP_APP_ASSET_PATH}/assets/unrelated.js")
+            self.assertEqual(missing.status_code, 404)
 
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.headers["content-type"].startswith(MCP_APP_MIME_TYPE))
@@ -159,7 +179,8 @@ class ChatGPTDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(style_response.status_code, 200)
         self.assertEqual(script_response.headers["access-control-allow-origin"], "*")
         self.assertEqual(style_response.headers["access-control-allow-origin"], "*")
-        self.assertEqual(script_response.headers["cache-control"], "public, max-age=31536000, immutable")
+        self.assertEqual(script_response.headers["cache-control"], "no-cache")
+        self.assertEqual(style_response.headers["cache-control"], "no-cache")
         self.assertIn("ui/notifications/tool-result", script_response.text)
         self.assertIn("ui/download-file", script_response.text)
         self.assertIn("ui/request-display-mode", script_response.text)
