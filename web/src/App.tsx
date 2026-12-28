@@ -703,7 +703,7 @@ export default function App() {
       const checkoutUrl = checkout?.isError ? null : optionalText(record(checkout?.structuredContent).checkout_url);
       const prefilled = Boolean(checkoutUrl?.startsWith("https://pay.magichour.ai/"));
       if (!prefilled) captureUiError("checkout_fallback");
-      const href = prefilled && checkoutUrl ? checkoutUrl : "https://magichour.ai/pricing#credit-pack";
+      const href = prefilled && checkoutUrl ? checkoutUrl : "https://magichour.ai/pricing?section=credit-pack#credit-pack";
       try {
         await app?.openLink({ url: href });
       } finally {
