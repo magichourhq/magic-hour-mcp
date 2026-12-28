@@ -905,7 +905,6 @@ def register_custom_tools(mcp: FastMCP) -> None:
             titles = [(sum(lengths[:t.clip - 1]) + t.at, t.seconds, letters(line)) for t in texts for line in t.text.split("\n")]
             cuts = list(itertools.accumulate(lengths))
             for n, (start, end, words, times) in enumerate(captions):   # one at a time, if a line runs into the next
-                # Give a quick reply time to be read in the pause, without carrying it across a cut or onto its matching title.
                 cut = next((at for at in cuts if at > start), shape["seconds"])
                 hold = min([start + 1.25, cut, *(at for at, _, title in titles if at > start and title == letters(words))])
                 end = max(end, hold)
