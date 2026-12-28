@@ -408,7 +408,9 @@ export default function App() {
         const response = hostCapabilities?.openLinks
           ? await app.openLink({ url })
           : await app.downloadFile({ contents: [{ type: "resource_link", uri: url, name }] });
-        if (!response.isError) return true;
+        if (!response.isError) {
+          return true;
+        }
         declined = true;
         captureUiError("download_rejected");
       } catch {
@@ -423,7 +425,9 @@ export default function App() {
           .map(record).find((item) => String(item.download_index) === String(index))?.expires_at;
         const expired = typeof expiration === "string" && Date.parse(expiration) <= Date.now() + 30_000;
         if ((!expired || !canReadProject) && await download(downloadUrl)) return true;
-        if (declined) throw new Error("Download declined");
+        if (declined) {
+          throw new Error("Download declined");
+        }
       }
       if (activeRead.current !== request) return true;
       if (!canReadProject) throw new Error("Project recovery unavailable");
