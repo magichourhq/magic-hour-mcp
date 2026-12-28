@@ -357,8 +357,11 @@ export default function App() {
   const message = cardMessage({ project, status, tone, showVideoHint: type === "video" && waitingForResult && canReadProject });
 
   const openExternalLink = async (href: string) => {
-    if (chatGpt?.openExternal) await chatGpt.openExternal({ href, redirectUrl: false });
-    else if ((await app?.openLink({ url: href }))?.isError) throw new Error("External link rejected");
+    if (chatGpt?.openExternal) {
+      await chatGpt.openExternal({ href, redirectUrl: false });
+    } else if (!app || (await app.openLink({ url: href })).isError) {
+      throw new Error("External link rejected");
+    }
   };
 
   const openInMagicHour = async () => {
@@ -658,11 +661,14 @@ export default function App() {
     const showPlans = checkOnly && !reason;
     const showBalance = checkOnly || paymentFailed;
     const creditMessage = result.creditStatus?.heading ?? creditShortfall(shortfall);
-    const creditFeedback = showBalance ? result.creditStatus?.feedback : draftFeedback;
+    const creditFeedback = result.creditStatus?.feedback;
 
-    function updateCreditStatus(update: { available: number } | { error: string }) {
+    function updateCreditStatus(update: { available: number } | { error: string } | null) {
       setResult(current => {
         if (current.contextRevision !== result.contextRevision) return current;
+        if (update === null) {
+          return { ...current, creditStatus: undefined };
+        }
         const creditStatus = "error" in update
           ? { ...current.creditStatus, feedback: update.error }
           : checkedBalance(apiError.credits_required, update.available);
@@ -697,6 +703,7 @@ export default function App() {
 
     const addCredits = async () => {
       if (openingDraft) return;
+      updateCreditStatus(null);
       setOpeningDraft(true);
       // Stamped like the wait reads so a host echo of this result cannot replace the card.
       const checkout = await app?.callServerTool({ name: "create_credit_checkout", arguments: shortfall ? { credit_shortfall: shortfall } : {}, _meta: { [UI_READ_ORIGIN]: readOrigin } }).catch(() => null);
@@ -705,14 +712,16 @@ export default function App() {
       if (!prefilled) captureUiError("checkout_fallback");
       const href = prefilled && checkoutUrl ? checkoutUrl : "https://magichour.ai/pricing?section=credit-pack#credit-pack";
       try {
-        await app?.openLink({ url: href });
+        await openExternalLink(href);
+      } catch {
+        updateCreditStatus({ error: "Could not open checkout. Check whether your app allows external links." });
       } finally {
         setOpeningDraft(false);
       }
     };
     const resume = async () => {
       const sent = await app?.sendMessage({ role: "user", content: [{ type: "text", text: "Check the connected account's balance and eligibility for the same request. Keep the same inputs and settings." }] }).catch(() => null);
-      setDraftFeedback(sent && !sent.isError ? null : "Could not continue. Ask ChatGPT to continue with the same request.");
+      updateCreditStatus(sent && !sent.isError ? null : { error: "Could not check eligibility. Ask in chat to check the same request." });
     };
     return (
       <main className="card" aria-live="polite">
