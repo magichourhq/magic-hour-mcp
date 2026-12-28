@@ -498,9 +498,9 @@ Image-to-Video
 - `end_seconds` (number, required) range=[1,60]: Output duration in seconds. On Free, choose up to 10 seconds unless you've bought a qualifying credit pack or completed an Auto Reload. The selected model must also support the duration.
 - `model` (string, optional) enum=[27 values, e.g. ['default', 'minimax-h3', 'kling-4.5-preview', 'kling-4.0', 'kling-3.0', 'ltx-2.5'], ...] default=default: The AI model to use for video generation.
 - `resolution` (string, optional) enum=['360p', '480p', '720p', '1080p', '4k']: If you omit the resolution and legacy quality settings, the API uses `720p` for models that support it and the lowest supported resolution for other models. On Free before a qualifying credit pack purchase or successful...
-- `audio` (boolean, optional): Whether to include audio in the video. Defaults to `false` if not specified.
+- `audio` (boolean, optional): Set to `true` to generate sound. For current model names, audio defaults to `false` even if `style.prompt` includes dialogue.
 - `style` (object, optional): Attributed used to dictate the style of the output
-  - `prompt` (string, optional): The prompt used for the video. Maximum length depends on the model that runs, in characters:
+  - `prompt` (string, optional): Describe the scene. For dialogue or narration, choose a model that supports audio and set `"audio": true` at the top level. The model determines the character limit.
 - `assets` (object, required): Provide the assets for image-to-video.
   - `image_file_path` (string, required): The path of the image file. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
   - `end_image_file_path` (string, optional): The image to use as the last frame of the video.
@@ -549,9 +549,9 @@ Text-to-Video
 - `aspect_ratio` (string, optional) enum=['16:9', '9:16', '1:1']: Determines the aspect ratio of the output video.
 - `resolution` (string, optional) enum=['360p', '480p', '720p', '1080p', '4k']: If you omit the resolution and legacy quality settings, the API uses `720p` for models that support it and the lowest supported resolution for other models. On Free before a qualifying credit pack purchase or successful...
 - `model` (string, optional) enum=[27 values, e.g. ['default', 'minimax-h3', 'kling-4.5-preview', 'kling-4.0', 'kling-3.0', 'ltx-2.5'], ...] default=default: The AI model to use for video generation.
-- `audio` (boolean, optional): Whether to include audio in the video. Defaults to `false` if not specified.
+- `audio` (boolean, optional): Set to `true` to generate sound. For current model names, audio defaults to `false` even if `style.prompt` includes dialogue.
 - `style` (object, required):
-  - `prompt` (string, required): The prompt used for the video. Maximum length depends on the model that runs, in characters:
+  - `prompt` (string, required): Describe the scene. For dialogue or narration, choose a model that supports audio and set `"audio": true` at the top level. The model determines the character limit.
 - `references` (array, optional): Name references without @ and refer to them as @name in style.prompt. Names must be unique, ignoring case. Maximum 50 references total. Omit for no references.
   items:
     - `name` (string, required):
