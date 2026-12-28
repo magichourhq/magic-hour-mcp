@@ -429,13 +429,18 @@ def plan(story: FilmStory) -> dict[str, Any]:
         sound.append({"for": "music_id", "tool": "generate_music", "arguments": {
             "duration": min(300, max(15, round(total * MUSIC_LONGER[0]) + MUSIC_LONGER[1])), "style": {"prompt": story.music, "instrumental": True}}})
         last["music_id"] = "<id from generate_music>"
+    assembled = len(clips) > 1 or sound or texts or story.own_music or talkers
+    for clip in clips if assembled else []:
+        for step in clip["steps"]:
+            if step["tool"].startswith("create_video_"):
+                step["arguments"]["name"] = f"Part {clip['clip']} of {len(clips)}" if len(clips) > 1 else "Source clip"
     return {
         "ok": True, "seconds": total, "clips": clips, "sound": sound, "warnings": warnings,
-        "assemble": {"tool": "assemble_film", "arguments": last} if len(clips) > 1 or sound or texts or story.own_music or talkers else None,
+        "assemble": {"tool": "assemble_film", "arguments": last} if assembled else None,
         "how": (
             ("Make the footage clips first: trim_video keeps only what the video has, so if one comes out shorter than its beat, "
              "plan again with that length before anything is generated. " if any(b.footage for b in story.beats) else "") +
-            "Make the clips: run each clip's steps, then wait_for_video_project, and keep its id. A clip whose steps take a frame "
+            "Make the clips: run each clip's steps with the supplied clip name, then wait_for_video_project, and keep its id. A clip whose steps take a frame "
             "of another clip needs that clip finished; the others can be made at the same time. Look at that clip first: where someone's clothes, hair or "
             "things came out unlike the prompt's words, change those words in the later clips' prompts to what it shows. "
             f"The clips name {FILM_MODEL}, which makes the cuts inside them; on a paid plan its default is 720p. A model the user chose "

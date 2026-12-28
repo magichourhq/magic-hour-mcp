@@ -576,7 +576,9 @@ export default function App() {
     openDraft: canOpenDraft ? openDraft : undefined,
     openInMagicHour: canOpenInMagicHour ? openInMagicHour : undefined,
   });
-  const showFollowUps = followUps.visible.length > 0 || followUps.more.length > 0;
+  const isPlannedClip = type === "video" && status === "complete" && /^(Part \d+ of \d+|Source clip)$/.test(name);
+  const moreFollowUps = isPlannedClip ? [...followUps.visible, ...followUps.more] : followUps.more;
+  const moreMenu = <MoreMenu key={`${projectId}:${downloadUrl ? new URL(downloadUrl).pathname : ""}`} items={moreFollowUps} disabled={openingDraft} />;
 
   const hasImageOutputs = urls.length > 1 && type === "image";
   const compared = hasImageOutputs ? comparedOutputs : null;
@@ -817,7 +819,7 @@ export default function App() {
             </select>
           </label>
         )}
-        <div className="toolbar">
+        <div className={isPlannedClip ? "toolbar clip-toolbar" : "toolbar"}>
           <details className="details">
             <summary>Details</summary>
             <dl className="detail-list">
@@ -829,19 +831,19 @@ export default function App() {
               <div className="detail"><dt>Outputs</dt><dd>{urls.length}</dd></div>
             </dl>
           </details>
+          {isPlannedClip && moreMenu}
           <div className="actions">
             {downloadUrl && <a className="action" href={downloadUrl} target="_blank" rel="noopener noreferrer" onClick={openDownload}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5" /></svg>
-              Download
+              {isPlannedClip ? "Download clip" : "Download"}
             </a>}
           </div>
         </div>
-        {showFollowUps && <div className="media-actions" role="group" aria-label="Follow-up actions">
+        {!isPlannedClip && (followUps.visible.length > 0 || moreFollowUps.length > 0) && <div className="media-actions" role="group" aria-label="Follow-up actions">
           {followUps.visible.map((action) => (
             <button key={action.id} className="action action-secondary" type="button" disabled={openingDraft} onClick={action.onClick}>{action.label}</button>
           ))}
-          {/** Keyed by the selected output's path, so picking another output closes the menu but a re-signed URL doesn't. */}
-          <MoreMenu key={`${projectId}:${downloadUrl ? new URL(downloadUrl).pathname : ""}`} items={followUps.more} disabled={openingDraft} />
+          {moreMenu}
         </div>}
         {draftFeedback && <p className="draft-feedback" role="status">{draftFeedback}</p>}
       </section>
