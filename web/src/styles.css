@@ -135,8 +135,6 @@ h1 { margin: 0; font-size: 16px; font-weight: 500; line-height: 1.4; overflow-wr
 .media-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .clip-continuation { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .clip-continuation p { flex: 1 1 250px; min-width: 0; }
-.clip-continuation .action { cursor: pointer; }
-.clip-continuation .action:disabled { cursor: wait; }
 .clip-toolbar { grid-template-columns: minmax(0, 1fr) auto auto; gap: 0 8px; }
 .clip-toolbar .actions { grid-column: 3; }
 .clip-toolbar > .more { grid-column: 2; grid-row: 1; }

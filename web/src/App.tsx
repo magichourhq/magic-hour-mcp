@@ -788,8 +788,12 @@ export default function App() {
         {status !== "complete" && <span className="badge" data-tone={tone}>{statusLabel(liveStatus)}</span>}
         <h1>{name}</h1>
         {canMakeFullVideo && <div className="clip-continuation">
-          <p className="draft-feedback">This is only part of your video, not the finished one.</p>
-          <button className="action" type="button" disabled={openingDraft} onClick={makeFullVideo}>Make the Full Video</button>
+          <p id="clip-continuation-description" className="draft-feedback">
+            {name === "Unfinished video"
+              ? "Sends a message to finish the planned sound or text and assemble the video."
+              : "Sends a message to make the remaining clips and put the video together."}
+          </p>
+          <button className="action action-secondary" type="button" aria-describedby="clip-continuation-description" disabled={openingDraft} onClick={makeFullVideo}>Continue in chat</button>
         </div>}
         {canReadProject && status !== "complete" && !waitingForResult && <button className="action action-secondary check-status" type="button" disabled={pendingRead !== null} onClick={() => setTrackingRevision((revision) => revision + 1)}>
           {pendingRead ? readBusyLabel : "Check status"}
@@ -845,7 +849,7 @@ export default function App() {
           </details>
           {canMakeFullVideo && moreMenu}
           <div className="actions">
-            {downloadUrl && <a className={canMakeFullVideo ? "action action-secondary" : "action"} href={downloadUrl} target="_blank" rel="noopener noreferrer" onClick={openDownload}>
+            {downloadUrl && <a className="action" href={downloadUrl} target="_blank" rel="noopener noreferrer" onClick={openDownload}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5" /></svg>
               Download
             </a>}
