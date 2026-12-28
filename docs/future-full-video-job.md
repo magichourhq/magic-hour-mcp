@@ -27,15 +27,22 @@ Every operation authenticates the connected account and checks ownership on the 
 
 - Persist the exact approved plan, references, scope, quote, and stable step IDs before submitting work. Save the accepted project ID for a step before moving on.
 - Use the existing upstream account-scoped idempotency mechanism where supported. Bind each submission to its job, its step, and the exact approved request. Reconcile a timed-out submission with the original key before attempting another request. If an accepted result cannot be ruled out, pause for recovery instead of resubmitting a paid step.
-- Claim the next runnable step atomically. After a disconnect or restart, read the saved project IDs and check those projects. Assembly starts only when the required clips and audio are complete. Give the final save its own stable identity so repeating delivery cannot create a second library result.
+- Claim the next runnable step atomically. After a disconnect or restart, read the saved project IDs and check those projects. Give the final save its own stable identity so repeating delivery cannot create a second library result.
 - Keep the agreed credit amount attached to the job. Pause before a new charge when the amount or eligibility changes. Existing paid clips remain available. Continue only the steps that still need to run.
 - Give the card one stable job ID. It reads job status and, once complete, uses the existing project result path for playback and download. Until there is an owned job, the clip card offers **Download clip** and its ordinary edit actions.
+
+## Clip quality review
+
+- Carry forward `plan_film`'s checks. Fix blocking plan problems and address or disclose its warnings before starting paid work. Review each finished clip using `look_at_video` before assembly. When another clip depends on its frames, review the source first and update the dependent prompt to match what actually rendered, including details such as clothing or props.
+- Save the review decision with the clip's project ID, along with any changes to pending prompts or trim ranges. After a restart, review completed clips with no saved decision and reuse decisions already recorded. Assembly starts after the required clips have been reviewed and the audio is ready.
+- Trim a bad shot if the story still works and adjust the affected narration and on-screen text timing. If the story needs the shot, keep it and flag its timestamp and estimated redo cost with the final video. Any paid redo requires a separate user request.
 
 ## First implementation and release proof
 
 Start with the existing planned text-to-video path and its current supported audio and assembly steps. Keep the existing single-clip workflow. Prove this through the regular MCP entry point:
 
 - Start once and receive one progress card. Reconnect while a clip is rendering and recover the same job. Complete assembly and reopen or download the same final project.
+- Disconnect after a clip renders but before review, then reconnect and verify the same clip is reviewed before dependent work or assembly. Reconnect again after the decision is saved and verify it is reused without submitting another render.
 - Reuse the original inputs for a duplicate start, an ambiguous submit result, concurrent resume attempts and a restart after a completed clip. Verify a single accepted submission per step and the final charge against the quote.
 - Check another account cannot read the job. Verify insufficient credits and a missing reference pause on the specific required action. Verify an abandoned or failed job keeps its completed clips available.
 - Use existing QA projects or recorded responses to prove recovery without repeat generation. Record three matched normal-entry cases before requesting human review.
