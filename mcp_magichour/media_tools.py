@@ -92,9 +92,13 @@ def probe(file: Path) -> dict:
 SHOWN = "scale='min(iw*sar,8192)':ih"
 
 
-def last_frame(video: Path, out: Path) -> Path:
+# Keep a single inline preview at most 1920 px on the long side. Frames saved for another tool stay at source size.
+PREVIEW = SHOWN + ",scale='min(iw,1920)':'min(ih,1920)':force_original_aspect_ratio=decrease,setsar=1"
+
+
+def last_frame(video: Path, out: Path, *, preview: bool = False) -> Path:
     # no -frames:v 1: each frame of the last second overwrites `out`, so the true last frame is the one kept
-    grab = ["-i", str(video), "-vf", SHOWN, "-update", "1", "-q:v", "2", str(out)]
+    grab = ["-i", str(video), "-vf", PREVIEW if preview else SHOWN, "-update", "1", "-q:v", "2", str(out)]
     try:
         _ffmpeg(["-sseof", "-1", *grab])
     except RuntimeError:
@@ -106,12 +110,23 @@ def last_frame(video: Path, out: Path) -> Path:
     return out
 
 
-def first_frame(video: Path, out: Path, at: float = 0.0) -> Path:
+def first_frame(video: Path, out: Path, at: float = 0.0, *, preview: bool = False) -> Path:
     """The end frame of a clip made to fit before this one; or the frame at a later second."""
-    _ffmpeg(["-ss", str(at), "-i", str(video), "-vf", SHOWN, "-frames:v", "1", "-q:v", "2", str(out)])
+    _ffmpeg(["-ss", str(at), "-i", str(video), "-vf", PREVIEW if preview else SHOWN, "-frames:v", "1", "-q:v", "2", str(out)])
     if not out.exists():   # `at` is past the last frame
+        if preview:
+            raise ValueError(f'No picture at {at:g} s. Use at_seconds="last" to see the final frame.')
         raise RuntimeError("ffmpeg found no video frame")
     return out
+
+
+def video_info(video: Path) -> dict:
+    info = probe(video)
+    if not info["width"]:
+        raise ValueError("This file has no picture.")
+    if not info["seconds"]:
+        info["seconds"] = played_seconds(_ffmpeg(["-i", str(video), "-f", "null", "-"], capture=True))
+    return info
 
 
 def contact_sheet(video: Path, out: Path, start: float = 0.0, end: float | None = None) -> tuple[list[float], dict]:
@@ -119,10 +134,8 @@ def contact_sheet(video: Path, out: Path, start: float = 0.0, end: float | None 
     its second. Returns those seconds and the full file's properties, even when the sheet covers only a part."""
     from PIL import Image, ImageDraw, ImageFont
 
-    info = probe(video)
-    if not info["width"]:
-        raise ValueError("This file has no picture.")
-    length = info["seconds"] or played_seconds(_ffmpeg(["-i", str(video), "-f", "null", "-"], capture=True))
+    info = video_info(video)
+    length = info["seconds"]
     end = length if end is None else min(end, length)
     if not 0 <= start < end:
         raise ValueError(f"start_seconds {start:g} and end_seconds {end:g} do not give a part of the {length:.1f} s video.")
@@ -144,7 +157,7 @@ def contact_sheet(video: Path, out: Path, start: float = 0.0, end: float | None 
         ImageDraw.Draw(frame).text((6, 4), f"{times[-1]:g} s", font=font, fill="white", stroke_width=3, stroke_fill="black")
         sheet.paste(frame, (n % across * wide, n // across * high))
     sheet.save(out, quality=85)
-    return times, {**info, "seconds": length}
+    return times, info
 
 
 def cut_times(video: Path) -> list[float]:

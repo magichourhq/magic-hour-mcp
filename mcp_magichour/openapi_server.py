@@ -208,7 +208,8 @@ LOOK_FOR = (
     "Compare each frame with the others. Right: every person keeps the same face, hair and clothes; every thing keeps its shape, "
     "and nothing appears, vanishes, turns into something else or passes through something; hands have five fingers and hold what they "
     "hold; an action is done as in life (nobody drinks from a closed bottle); the action asked for happens; no made-up letters. "
-    "If a moment looks wrong, look closer with start_seconds and end_seconds around it. If you see no picture here, say nothing about "
+    "To check a detail, use at_seconds for one frame or start_seconds and end_seconds for a closer sequence. "
+    "If you see no picture here, say nothing about "
     "how the video looks and carry on."
 )
 MCP_SERVER_CARD_PATH = "/.well-known/mcp/server-card.json"
@@ -503,7 +504,8 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "Shows you a video: 12 to 16 frames of it in one picture, in order, each marked with its second. Use it to check a "
             "generated clip before it goes into a film, to check a finished film, or to find the seconds to cut or change in the "
             "user's video. The video is a completed Magic Hour video project (id) or a video attached in ChatGPT (video, up to 200 MiB). "
-            "start_seconds and end_seconds look closer at one part. Reports the full file's length, size in pixels, frame rate "
+            "Use start_seconds and end_seconds for one part, or at_seconds for one detailed frame such as a label, "
+            "a face or the final frame. No frame is uploaded. Reports the full file's length, size in pixels, frame rate "
             "and whether it has an audio track. The preview has no sound. Read-only and free."
         ),
         meta={"openai/fileParams": ["video"]},
@@ -514,27 +516,46 @@ def register_custom_tools(mcp: FastMCP) -> None:
         video: AttachedVideo = None,
         start_seconds: Annotated[float, Field(ge=0, description="Where the part to look at starts.")] = 0,
         end_seconds: Annotated[float | None, Field(gt=0, description="Where it ends. Omit for the end of the video.")] = None,
+        at_seconds: Annotated[Annotated[float, Field(ge=0)] | Literal["last"] | None, Field(description=(
+            "Instead of a grid, show one frame at or just after this second. Use 0 for the first frame or 'last' for the final "
+            "picture, even if the audio ends later. Omit the range. The preview is up to 1920 pixels on the long side."
+        ))] = None,
     ) -> ToolResult:
         _one_video(id, video)
+        if at_seconds is not None and (start_seconds != 0 or end_seconds is not None):
+            raise ToolError("Use at_seconds for one frame or start_seconds and end_seconds for a grid, not both.")
         given = id or await _attachment(video, "video")
 
-        def look(source: Path, folder: Path) -> tuple[bytes, list[float], list[float], dict]:
+        def look(source: Path, folder: Path) -> tuple[bytes, str, dict]:
+            if at_seconds is not None:
+                info = media_tools.video_info(source)
+                frame = folder / "frame.jpg"
+                if at_seconds == "last":
+                    media_tools.last_frame(source, frame, preview=True)
+                    label = "Final video frame."
+                else:
+                    media_tools.first_frame(source, frame, at_seconds, preview=True)
+                    label = f"Frame at or just after {at_seconds:g} s."
+                return frame.read_bytes(), f"{label} One frame cannot show motion or sound.", info
+
             times, info = media_tools.contact_sheet(source, folder / "sheet.jpg", start_seconds, end_seconds)
-            return (folder / "sheet.jpg").read_bytes(), times, media_tools.cut_times(source), info
+            cuts = media_tools.cut_times(source)
+            listed = lambda seconds: ", ".join(f"{at:g}" for at in seconds)
+            shots = f"The video cuts to another shot at {listed(cuts)} s. " if cuts else ""
+            label = f"Frames at {listed(times)} s, left to right, then down. {shots}{LOOK_FOR}"
+            return (folder / "sheet.jpg").read_bytes(), label, info
 
         async with _pooled("api", build_api_client) as api, _pooled("files", build_files_client) as files:
             try:
-                sheet, times, cuts, info = await _from_project_video(api, files, given, look)
+                picture, label, info = await _from_project_video(api, files, given, look)
             except ValueError as error:
                 raise ToolError(str(error)) from None
-        listed = lambda seconds: ", ".join(f"{at:g}" for at in seconds)
         rate = f", {info['fps']:g} fps" if info["fps"] else ""
         audio = "an audio track" if info["audio"] else "no audio track"
         details = f"The full file runs {info['seconds']:.3f} s at {info['width']}×{info['height']}{rate}, with {audio}. "
-        shots = f"The video cuts to another shot at {listed(cuts)} s. " if cuts else ""
         return ToolResult(content=[
-            TextContent(type="text", text=f"{details}Frames at {listed(times)} s, left to right, then down. {shots}{LOOK_FOR}"),
-            _media_content("image", sheet, "image/jpeg")])
+            TextContent(type="text", text=details + label),
+            _media_content("image", picture, "image/jpeg")])
 
     @mcp.tool(
         name="import_video",
