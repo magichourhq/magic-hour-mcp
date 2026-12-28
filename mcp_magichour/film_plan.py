@@ -222,6 +222,10 @@ def split(beats: list[FilmBeat], cut: set[int], free: bool = False) -> list[list
     return best[0][1]
 
 
+def music_seconds(seconds: int) -> int:
+    return min(300, max(15, round(seconds * MUSIC_LONGER[0]) + MUSIC_LONGER[1]))
+
+
 def plan(story: FilmStory) -> dict[str, Any]:
     story = story.model_copy(update={"beats": [   # whoever talks is seen in the beat
         beat.model_copy(update={"subjects": [*beat.subjects, beat.said_by]}) if beat.said_by and beat.said_by not in beat.subjects else beat for beat in story.beats]})
@@ -428,7 +432,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
         last["music"] = "<the music the user attached>"
     elif story.music:
         sound.append({"for": "music_id", "tool": "generate_music", "arguments": {
-            "duration": min(300, max(15, round(total * MUSIC_LONGER[0]) + MUSIC_LONGER[1])), "style": {"prompt": story.music, "instrumental": True}}})
+            "duration": music_seconds(total), "style": {"prompt": story.music, "instrumental": True}}})
         last["music_id"] = "<id from generate_music>"
     return {
         "ok": True, "seconds": total, "clips": clips, "sound": sound, "warnings": warnings,
@@ -471,6 +475,19 @@ def quote(step: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
     return None
 
 
+def shorter_cut_seconds(film: dict[str, Any], balance: int) -> int | None:
+    if any(clip["steps"][-1]["tool"] not in VIDEO_QUOTE_TOOLS for clip in film["clips"]):
+        return None
+    motion = sum(clip["credits"] for clip in film["clips"])
+    narration = sum(sound["credits"] for sound in film["sound"] if sound["tool"] != "generate_music")
+    music = next((sound for sound in film["sound"] if sound["tool"] == "generate_music"), None)
+    for seconds in range(film["seconds"] - 1, CLIP_MIN_SECONDS - 1, -1):
+        score = math.ceil(music["credits"] * music_seconds(seconds) / music["arguments"]["duration"]) if music else 0
+        if math.ceil(motion * seconds / film["seconds"]) + narration + score <= balance:
+            return seconds
+    return None
+
+
 async def priced_plan(story: FilmStory, api: Callable[[], Any]) -> dict[str, Any]:
     """Use the account's clip limits before pricing. Omit the price if any part of it is unavailable."""
     if not story.music and all(beat.footage and not beat.says for beat in story.beats):
@@ -480,6 +497,16 @@ async def priced_plan(story: FilmStory, api: Callable[[], Any]) -> dict[str, Any
             response = await client.get(path, params=fields, headers={"Authorization": current_authorization_header()}, timeout=10)
             response.raise_for_status()
             return response.json()
+
+        async def prices_for(requests: list[tuple[str, dict[str, Any]]]) -> list[int] | None:
+            keys = [(path, tuple(sorted(fields.items()))) for path, fields in requests]
+            unique = dict.fromkeys(keys)
+            results = await asyncio.gather(*(read(path, dict(fields)) for path, fields in unique), return_exceptions=True)
+            if any(not isinstance(answer, dict) or type(answer.get("estimated_credits")) is not int for answer in results):
+                return None
+            prices = {key: answer["estimated_credits"] for key, answer in zip(unique, results)}
+            return [prices[key] for key in keys]
+
         try:
             account = await read("/v1/account")
         except (AuthError, httpx.HTTPError, ValueError):
@@ -491,21 +518,20 @@ async def priced_plan(story: FilmStory, api: Callable[[], Any]) -> dict[str, Any
             return film
         quotes = [(part, found) for part, steps in [*((clip, clip["steps"]) for clip in film["clips"]), *((sound, [sound]) for sound in film["sound"])]
                   for step in steps if (found := quote(step))]
-        prices = await asyncio.gather(*(read(*found) for _, found in quotes), return_exceptions=True)
-        if any(isinstance(answer, BaseException) for answer in prices):
+        prices = await prices_for([found for _, found in quotes])
+        if prices is None:
             return film
-        for (part, _), estimate in zip(quotes, prices):
-            part["credits"] = estimate["estimated_credits"]
+        for (part, _), price in zip(quotes, prices):
+            part["credits"] = price
         credits, balance = sum(part["credits"] for part, _ in quotes), account["credits"]
         auto_reload = account["auto_reload"]["status"] in ("active", "auto_reload_pending")
         at_480p = None
         if 0 < balance < credits and not auto_reload and not story.free:
             videos = [(part["credits"], fields) for part, (path, fields) in quotes if path == "/v1/estimate/video"]
-            smaller = await asyncio.gather(*(read("/v1/estimate/video", {**fields, "resolution": "480p"}) for _, fields in videos),
-                                           return_exceptions=True)
-            if videos and all(isinstance(cost, dict) and isinstance(cost.get("estimated_credits"), int) for cost in smaller):
+            smaller = await prices_for([("/v1/estimate/video", {**fields, "resolution": "480p"}) for _, fields in videos])
+            if smaller:
                 audio = credits - sum(original for original, _ in videos)
-                at_480p = audio + sum(cost["estimated_credits"] for cost in smaller)
+                at_480p = audio + sum(smaller)
     film["cost"] = {"credits": credits, "balance": balance}
     told = f"The film costs {credits} credits and the account has {balance}. "
     if credits <= balance:
@@ -528,17 +554,20 @@ async def priced_plan(story: FilmStory, api: Callable[[], Any]) -> dict[str, Any
         told += (f"Make nothing yet. Give both numbers. For the planned model, offer all {film['seconds']} s with the same sound for {at_480p} credits "
                  "at 480p instead of 720p. Only if the user agrees, set resolution to 480p on every generated clip. "
                  "Keep the shots, the user's footage and the assembly as they are. ")
-    elif (fits := film["seconds"] * balance // credits) < CLIP_MIN_SECONDS or any(clip["steps"][0]["tool"] == "trim_video" for clip in film["clips"]):
-        # footage costs nothing, so a shorter film with it is not cheaper by its length
-        told += "Make nothing: tell the user both, and offer the film once they have the credits. "
     else:
-        if story.free and FREE_CLIP_SECONDS < fits < FREE_CLIP_SECONDS + CLIP_MIN_SECONDS:
-            fits = FREE_CLIP_SECONDS   # one clip, not two: half the wait, and nothing to match up
-        film["cost"]["fits_seconds"] = fits
-        told += (f"Make nothing of this plan: the film would stop part way. The balance covers about {fits} s. If the story is yours and the user named no "
-                 f"length, do not stop to ask: plan it again at {fits} s, with its hook and its close, make that, and tell them what the longer one costs. "
-                 f"If they named a length, or gave the scenes or lines themselves, tell them both numbers and offer {fits} s now, or this film once they have the credits. ")
-    film["how"] = told + "This is the price as planned: if the user chose a model or resolution, price the clips with estimate_video and use that total instead. " + film["how"]
+        if (fits := shorter_cut_seconds(film, balance)) is None:
+            told += "Make nothing. Give both numbers and offer the full video once they have the credits. "
+        else:
+            if story.free and FREE_CLIP_SECONDS < fits < FREE_CLIP_SECONDS + CLIP_MIN_SECONDS:
+                fits = FREE_CLIP_SECONDS
+            film["cost"]["fits_seconds"] = fits
+            told += (f"Make nothing from this plan. Give both numbers. Try a shorter plan of up to {fits} s at the same settings. "
+                     "Check its new quote before saying it fits or making it. Ask before changing a length, scene or line the user gave. "
+                     "For a quote or storyboard, stop at the plan and price. ")
+        for step in ("clips", "sound", "assemble"):
+            film.pop(step, None)
+    quote_settings = "If the user chose a model or resolution, use estimate_video with those settings before generating."
+    film["how"] = told + quote_settings + (" " + film["how"] if "clips" in film else "")
     return film
 
 
