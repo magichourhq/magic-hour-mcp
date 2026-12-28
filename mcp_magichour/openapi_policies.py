@@ -648,6 +648,10 @@ def apply_magic_hour_policies(openapi_spec: dict[str, Any]) -> dict[str, Any]:
 
 IMAGE_RESOLUTION_TOOLS = {"/v1/ai-image-generator": "generate_image", "/v1/ai-image-editor": "edit_image"}
 IMAGE_DEFAULT_MODELS = {"generate_image": "z-image-turbo", "edit_image": "nano-banana"}
+IMAGE_RESOLUTION_GUIDANCE = (
+    "On Free without a qualifying credit pack or successful Auto Reload, the limit is `640px` "
+    "even when `1k` costs the same. Ask before changing a requested size."
+)
 
 
 def sorted_resolutions(resolutions: set[str]) -> list[str]:
@@ -789,6 +793,12 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
             "Optional project name for identifying this output. Omit to use the API's default project name."
         )
 
+    if method == "GET" and path == "/v1/estimate/image":
+        additions.append(
+            "For `ai-image-generator` and `ai-image-editor`, omit `resolution` from both the estimate "
+            f"and the create request unless the user chose a size. {IMAGE_RESOLUTION_GUIDANCE}"
+        )
+
     if method == "POST" and path in {"/v1/ai-image-editor", "/v1/ai-image-generator"}:
         model = properties.get("model", {})
         if isinstance(model.get("description"), str):
@@ -815,7 +825,7 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
         if resolution_guidance not in model.get("description", ""):
             model["description"] = resolution_guidance + model.get("description", "")
         resolution = properties.get("resolution", {})
-        note = "Omit unless explicitly requested. Free plans support 640px. Model support alone does not grant plan access. "
+        note = f"Omit unless explicitly requested. {IMAGE_RESOLUTION_GUIDANCE} "
         if not resolution.get("description", "").startswith(note):
             resolution["description"] = note + resolution.get("description", "")
         if path == "/v1/ai-image-generator":
