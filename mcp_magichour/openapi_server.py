@@ -1626,7 +1626,6 @@ def _declared_size(response: httpx.Response) -> int:
 def _available_recording_seconds(result: ToolResult, download_url: str) -> float | None:
     preview = next((item for item in result.content if isinstance(item, mt.AudioContent)), None)
     if preview is not None:
-        # A base64 quartet decodes to up to three bytes; read only the WAV header.
         header_chars = (WAV_DURATION_HEADER_BYTES + 2) // 3 * 4
         return _wav_clip_seconds(b64decode(preview.data[:header_chars])[:WAV_DURATION_HEADER_BYTES])
 
@@ -1642,8 +1641,6 @@ def _available_recording_seconds(result: ToolResult, download_url: str) -> float
         and measured == round(measured, 3)
         and measured != round(measured, 2)
     ):
-        # The worker rounds to milliseconds. On a centisecond boundary, read the WAV
-        # so the clipping time cannot exceed the actual duration.
         return math.floor(measured * 100) / 100
     return None
 
