@@ -921,7 +921,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
                 drawn.append({"text": t.text, "place": t.place, "size": t.size, "start_seconds": round(at, 2),
                               "end_seconds": round(min(at + t.seconds, sum(lengths[:t.clip])), 2)})
             # 1080p, whatever the clips: TikTok takes no ad under 540 px wide, and most clips are 480p. A long film at 1080p nears the hosted server's time limit
-            return media_tools.add_text(film, drawn, out, short_side=1080 if shape["seconds"] <= 65 else 720)
+            return media_tools.add_text(film, drawn, out, short_side=1080 if shape["seconds"] <= 65 else 720, copy_audio=True)
         sounds = [*(line.id for line in narration), *([under] if under else [])]
         return {**await _edit_video(ids, None, edit, [("audio", one) for one in sounds], name="Film"), "to_change": FILM_CHANGES}
 
