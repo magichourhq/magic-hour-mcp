@@ -12,6 +12,7 @@ import tempfile
 from base64 import b64encode
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager, nullcontext, suppress
+from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import quote, urlparse
@@ -1096,6 +1097,10 @@ def register_custom_tools(mcp: FastMCP) -> None:
         include_inline_downloads: Annotated[bool, Field(description="Whether to include image or audio previews for completed projects. Download URLs remain available if preview fetching fails.")] = True,
         max_inline_downloads: Annotated[int, Field(description="Maximum number of previews to include. Zero or negative disables previews; previews share an 8 MiB total limit.")] = 4,
         max_bytes_per_download: Annotated[int, Field(description="Positive maximum raw bytes per preview, capped by the remaining 8 MiB total budget. Larger outputs remain available by URL.")] = DEFAULT_MEDIA_FETCH_MAX_BYTES,
+        narration_slot_seconds: Annotated[float, Field(ge=0, allow_inf_nan=False, description=(
+            "For a planned narration line, seconds from its start to the next spoken beat or film end. "
+            "Omit or set to 0 to skip this timing check."
+        ))] = 0.0,
     ) -> ToolResult:
         result = await _wait_for_project_result(
             "audio",
@@ -1111,6 +1116,20 @@ def register_custom_tools(mcp: FastMCP) -> None:
             if seconds := await _recording_seconds(urls[0]):
                 result.structured_content["duration_seconds"] = seconds
                 result.content.append(TextContent(type="text", text=f"The recording is {seconds} s long."))
+            duration = result.structured_content.get("duration_seconds")
+            if (
+                narration_slot_seconds and len(urls) == 1
+                and result.structured_content.get("type") in ("VOICE_GENERATOR", "VOICE_CLONER")
+                and type(duration) in (float, int) and math.isfinite(duration)
+            ):
+                over = Decimal(str(duration)) - Decimal(str(narration_slot_seconds))
+                if over > Decimal("0.60"):
+                    warning = (
+                        f"The {duration:g} s recording runs {over:g} s past its {narration_slot_seconds:g} s narration slot. "
+                        "Check the end for trailing silence and preserve every spoken word. Ask the user before changing the timing or script."
+                    )
+                    result.structured_content["narration_warning"] = warning
+                    result.content.append(TextContent(type="text", text=warning))
         return result
 
     _register_media_fetch_tool(mcp, "image")
