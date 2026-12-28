@@ -114,14 +114,22 @@ WORKFLOWS = {
     },
     "video-generator": {
         "title": "Generate a new video from a text prompt",
-        "input": "A description of a new scene; use image-to-video when a specific reference image matters.",
+        "input": "Describe one new shot. Optionally supply a photo of the subject to show in that shot.",
         "product_url": f"{SITE}/products/ai-video-generator",
         "api_docs_url": f"{DOCS}/api-reference/video-projects/text-to-video",
         "creation_tool": "create_video_from_text",
         "steps": [
-            "Use text-to-video for a new scene without a required likeness; use an image reference and image-to-video when identity must stay consistent.",
+            "If the photo should be the first frame, follow the image-to-video guide and use create_video_from_image instead. "
+            "For a new view of the same subject, use references. For a prompt alone, omit references.",
+            "For example, mention @bottle in style.prompt and set name to bottle in a references entry. "
+            "For an upload, include its file_path in that entry. If reference_images is available, pass the photo there "
+            "and use image_index instead of file_path. The first photo is 1.",
             "Specify the subject, one action, camera move, framing and mood. Request only audio and duration supported by the selected model.",
-            "Call create_video_from_text, then wait_for_video_project with the returned id and review the actual result.",
+            "Check model access separately from price. For example, minimax-h3 at 480p supports a five-second shot with a photo on Free. "
+            "Keep any model or resolution the user chose.",
+            "For references, set has_references to true if estimate_video lists it. Set has_video_reference to true only for a video reference. "
+            "If the estimator cannot include a photo, name the same supported model in both calls. The defaults can differ.",
+            "For the new shot, call create_video_from_text once. Keep its id for wait_for_video_project and review the finished shot.",
         ],
         "example_request": "Create a short cinematic scene of a tiny astronaut discovering a glowing forest inside a glass bottle, with a slow orbiting camera.",
         "follow_up": "Edit or subtitle the accepted result instead of paying to regenerate unchanged footage.",
@@ -167,13 +175,9 @@ WORKFLOWS = {
             "With no image of the presenter, only an idea or a photo of the product, call plan_film instead of making one: the product is a subject with its photo as picture, "
             "the presenter a subject, said_by on the lines said to camera, and shots of the product in use between them.",
             "Reuse an approved prepared image directly. Use Image Editor only for a requested visual change or a source problem that prevents the shot; wait for that image result before creating the video.",
-            "For LTX 2.5 (the Free default), count words separated by whitespace. Only the first 6 in 3 seconds, "
-            "10 in 5 or 20 in 10 reach the model. Check plan limits and price before suggesting a longer length. "
-            "Ask before changing the approved script or settings.",
             "Call create_spoken_ad_video with the approved script and end_seconds. Pass a ChatGPT attachment in image "
             "or an existing upload in assets.image_file_path.",
-            "Use wait_for_video_project with the returned id if no video card appears. Listen through the last word. "
-            "Review speech timing, identity and any spoken claims before reuse.",
+            "Use wait_for_video_project with the returned id if no video card appears. Review speech timing, identity and any spoken claims before reuse.",
         ],
         "example_request": "Use this prepared presenter image and my approved script to announce the new release. Let the complete sentence finish.",
         "follow_up": "Add subtitles to the accepted clip with add_subtitles_to_video; do not regenerate the presenter to change captions.",
