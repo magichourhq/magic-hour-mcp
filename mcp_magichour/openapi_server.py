@@ -310,13 +310,13 @@ def load_openapi_spec(path: str | os.PathLike[str] = DEFAULT_OPENAPI_PATH) -> di
         return json.load(spec_file)
 
 
-def build_api_client() -> httpx.AsyncClient:
+def build_api_client(*, retries: int = API_RETRIES) -> httpx.AsyncClient:
     return httpx.AsyncClient(
         base_url=os.getenv("MAGIC_HOUR_API_BASE_URL", DEFAULT_API_BASE_URL),
         auth=BearerPassthroughAuth(),
         headers={"User-Agent": MCP_USER_AGENT},
         timeout=API_TIMEOUT,
-        transport=httpx.AsyncHTTPTransport(retries=API_RETRIES, limits=API_LIMITS),
+        transport=httpx.AsyncHTTPTransport(retries=retries, limits=API_LIMITS),
     )
 
 
@@ -828,7 +828,8 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "and the film is set to one loudness. The clips are fitted to the first clip's shape and frame rate, "
             "and the film is saved at 1080p, ready to post (720p if longer than a minute). "
             "Words on screen are drawn last, spelled as given; so are captions of the narrator's lines and of what people say in the clips, in time with the voices. "
-            "Returns the new project id for wait_for_video_project. Does not generate media or spend credits."
+            "Returns the saved film with its download when ready, or its project id for wait_for_video_project if it is still being checked. "
+            "Does not generate media or spend credits."
         ),
         meta={"openai/fileParams": ["music"]},
         app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
@@ -936,7 +937,8 @@ def register_custom_tools(mcp: FastMCP) -> None:
             # 1080p, whatever the clips: TikTok takes no ad under 540 px wide, and most clips are 480p. A long film at 1080p nears the hosted server's time limit
             return media_tools.add_text(film, drawn, out, short_side=1080 if shape["seconds"] <= 65 else 720, copy_audio=True)
         sounds = [*(line.id for line in narration), *([under] if under else [])]
-        return {**await _edit_video(ids, None, edit, [("audio", one) for one in sounds], name="Film"), "to_change": FILM_CHANGES}
+        saved = await _edit_video(ids, None, edit, [("audio", one) for one in sounds], name="Film")
+        return await _saved_film(saved)
 
     @mcp.resource(
         MCP_APP_VIEW_URI,
@@ -1515,6 +1517,42 @@ async def _edit_video(project_id: str | list[str | AttachedFile] | None, attache
                 return await save(api, files, await _from_project_video(api, files, source, make, also))
     except ValueError as error:   # a start and end that select nothing
         raise ToolError(str(error)) from None
+
+
+async def _saved_film(saved: dict[str, Any]) -> dict[str, Any]:
+    """Keep the saved id even if the optional lookup stalls or fails."""
+    saved = {**saved, "to_change": FILM_CHANGES}
+    project_id = saved.get("id")
+    if not isinstance(project_id, str) or not project_id:
+        return saved
+
+    try:
+        async with build_api_client(retries=0) as api:
+            project = await asyncio.wait_for(_read_project(api, "video", project_id), timeout=0.75)
+        return _film_with_download(saved, project)
+    except Exception:
+        return saved
+
+
+def _film_with_download(saved: dict[str, Any], project: dict[str, Any]) -> dict[str, Any]:
+    if (
+        not isinstance(project, dict) or project.get("id") != saved["id"]
+        or project.get("status") != "complete" or project.get("error") is not None
+    ):
+        return saved
+    urls = _project_download_urls(project)
+    if not urls:
+        return saved
+    for url in urls:
+        _require_file_host(url, urlparse(MCP_APP_MEDIA_ORIGIN).hostname or "", purpose="Download")
+        parsed = urlparse(url)
+        if not parsed.path.strip("/") or not parsed.query or any(char.isspace() for char in url):
+            return saved
+
+    downloads = _project_structured_content_for_agent({"downloads": project["downloads"]})
+    ready = {**saved, **downloads, "status": "complete"}
+    ready.pop("next_step", None)
+    return ready
 
 
 async def _import_video(path: str, name: str) -> dict[str, Any]:
