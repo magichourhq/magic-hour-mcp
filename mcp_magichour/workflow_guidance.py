@@ -207,7 +207,7 @@ WORKFLOWS = {
         "steps": [
             "Choose the workflow, then check its API schema and account eligibility. For current model credit costs, see "
             "https://docs.magichour.ai/api-reference/models.md. The Kling 3.0 example at "
-            "https://docs.magichour.ai/billing/subscription-pricing.md#kling-3-0-annual-pricing-example "
+            "https://docs.magichour.ai/billing/subscription-pricing#kling-3-0-annual-pricing-example "
             "shows the upfront payment and effective cost at full credit use.",
             "For a ChatGPT attachment, use the creation tool's file input directly. To animate a photo, pass it in the image field of create_video_from_image.",
             "For a local file in a Python app, use client.v1.files.upload_file with the same Magic Hour account. "
