@@ -357,8 +357,11 @@ export default function App() {
   const message = cardMessage({ project, status, tone, showVideoHint: type === "video" && waitingForResult && canReadProject });
 
   const openExternalLink = async (href: string) => {
-    if (chatGpt?.openExternal) await chatGpt.openExternal({ href, redirectUrl: false });
-    else if (!app || (await app.openLink({ url: href })).isError) throw new Error("External link rejected");
+    if (chatGpt?.openExternal) {
+      await chatGpt.openExternal({ href, redirectUrl: false });
+    } else if (!app || (await app.openLink({ url: href })).isError) {
+      throw new Error("External link rejected");
+    }
   };
 
   const openInMagicHour = async () => {
@@ -658,7 +661,9 @@ export default function App() {
     function updateCreditStatus(update: { available: number } | { error: string } | null) {
       setResult(current => {
         if (current.contextRevision !== result.contextRevision) return current;
-        if (update === null) return { ...current, creditStatus: undefined };
+        if (update === null) {
+          return { ...current, creditStatus: undefined };
+        }
         const creditStatus = "error" in update
           ? { ...current.creditStatus, feedback: update.error }
           : checkedBalance(apiError.credits_required, update.available);
@@ -711,7 +716,7 @@ export default function App() {
     };
     const resume = async () => {
       const sent = await app?.sendMessage({ role: "user", content: [{ type: "text", text: "Check the connected account's balance and eligibility for the same request. Keep the same inputs and settings." }] }).catch(() => null);
-      updateCreditStatus(sent && !sent.isError ? null : { error: "Could not continue. Ask ChatGPT to continue with the same request." });
+      updateCreditStatus(sent && !sent.isError ? null : { error: "Could not check eligibility. Ask in chat to check the same request." });
     };
     return (
       <main className="card" aria-live="polite">
