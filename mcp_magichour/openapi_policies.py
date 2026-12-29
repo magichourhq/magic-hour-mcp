@@ -173,20 +173,16 @@ API_TOOL_METADATA = {
     ("POST", "/v1/character-replace"): (
         "replace_character_in_video",
         "Replace character in video",
-        "Replaces a subject in a video with a character from a reference image, or transfers the "
-        "video's motion onto that character. Use replace mode when the user wants the whole person "
-        "changed. The clothes may change to the reference's; tell the user. If the user asks for "
-        "only the face to change or wants a new identity while keeping the source person's body "
-        "and outfit, use swap_face_in_video even when the reference's hair, skin tone or build differs. "
-        "If the desired scope is unclear, ask whether to change only the face, the head and hair, "
-        "or the whole person before starting a job that costs credits. For one of several people, "
-        "use replace mode with point selection (wan-animate or minimax-h3 only) at that person's "
-        "position in the first frame of the chosen range, not auto: with auto the model chooses the "
-        "person. One person per call: run it again on the result for a second person. When the user explicitly asks to "
-        "change both the face and hair in a video with one person: trim_video to the wanted part, "
-        "get_first_frame, swap_head_in_photo on that frame, then this tool in animate mode with the "
-        "head-swapped frame as the picture: the clothes, room, motion and sound stay. Starts a "
-        "background job that costs credits; returns a project id for wait_for_video_project.",
+        "Replaces the whole person in a video using a reference image, or transfers the video's "
+        "motion to that character. Warn that replacement can change clothing. For face-only edits "
+        "or a new identity with the source body and outfit kept, use swap_face_in_video even if "
+        "hair, skin tone or build differ. If unclear, ask what should change before spending credits. "
+        "For one of several people, use replace mode and point selection (wan-animate or minimax-h3 only) "
+        "on that person in the range's first frame. Auto picks the person. Replace one person per call. "
+        "For an explicit face-and-hair change in a single-person video, use trim_video, get_first_frame "
+        "and swap_head_in_photo, then use this tool in animate mode with the edited frame as the "
+        "reference to keep clothes, scene, motion and sound. "
+        "Starts a job that costs credits. Pass its project ID to wait_for_video_project.",
     ),
     ("POST", "/v1/face-swap"): (
         "swap_face_in_video",
