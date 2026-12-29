@@ -43,16 +43,29 @@ function isFailed(status: string): boolean {
   return FAILED_STATUSES.has(status);
 }
 
-function cardOutputFromCall(structuredContent: unknown, isError: unknown): unknown {
-  if (Object.keys(record(structuredContent)).length) return structuredContent;
+function cardOutputFromCall(structuredContent: unknown, isError: unknown, metadata?: unknown): unknown {
+  const output = record(structuredContent);
+  const attachmentFileId = record(metadata).attachment_file_id;
+  if (output.status === "attachment_required" && typeof attachmentFileId === "string" && attachmentFileId) {
+    return { ...output, attachmentFileId };
+  }
+  if (Object.keys(output).length) return structuredContent;
   return isError ? TEXT_ONLY_ERROR_OUTPUT : {};
 }
 
 function chatGptOutput(globals: unknown): unknown {
   const host = record(globals);
   const output = record(host.toolOutput);
+  const metadata = record(host.toolResponseMetadata);
+  const callResult = record(metadata.call_tool_result);
+  const mcpResult = record(metadata.mcp_tool_result);
+  const attachmentResult = mcpResult.structuredContent ? mcpResult : callResult;
+  const attachmentOutput = record(attachmentResult.structuredContent);
+  if (attachmentOutput.status === "attachment_required" && (!Object.keys(output).length
+    || (output.status === attachmentOutput.status && output.media_type === attachmentOutput.media_type))) {
+    return cardOutputFromCall(attachmentOutput, attachmentResult.isError, attachmentResult._meta);
+  }
   if (Object.keys(output).length) return output;
-  const callResult = record(record(host.toolResponseMetadata).call_tool_result);
   return cardOutputFromCall(callResult.structuredContent, callResult.isError);
 }
 
@@ -282,7 +295,7 @@ export default function App() {
       createdApp.ontoolresult = (result) => {
         if (result.isError || Object.keys(record(result.structuredContent)).length) {
           if (record(result.structuredContent)[UI_READ_ORIGIN] !== readOrigin) activeRead.current = null;
-          setResult((current) => receiveToolOutput(current, cardOutputFromCall(result.structuredContent, result.isError), readOrigin));
+          setResult((current) => receiveToolOutput(current, cardOutputFromCall(result.structuredContent, result.isError, result._meta), readOrigin));
           setDraftFeedback(null);
         }
       };
@@ -600,19 +613,25 @@ export default function App() {
   if (status === "attachment_required" || (!projectId && project.file_path)) {
     const kind = text(project.media_type);
     const uploaded = optionalText(project.file_path);
-    const canChoose = app && chatGpt?.selectFiles && chatGpt.getFileDownloadUrl;
-    const chooseFile = async () => {
-      if (openingDraft || !app || !chatGpt?.selectFiles || !chatGpt.getFileDownloadUrl) return;
+    const originalFileId = typeof project.attachmentFileId === "string" ? project.attachmentFileId : null;
+    const canUpload = app && chatGpt?.getFileDownloadUrl && (originalFileId || chatGpt.selectFiles);
+    const uploadAttachment = async () => {
+      if (openingDraft || !app || !chatGpt?.getFileDownloadUrl) return;
       setOpeningDraft(true);
       setDraftFeedback(null);
       try {
-        const files = await chatGpt.selectFiles();
-        if (!files.length) return;
-        if (files.length !== 1 || (files[0].mimeType && !files[0].mimeType.startsWith(`${kind}/`))) {
-          setDraftFeedback(`Choose one ${kind} file.`);
-          return;
+        let fileId = originalFileId;
+        let fileName: string | undefined;
+        let mimeType: string | undefined;
+        if (!fileId) {
+          const files = await chatGpt.selectFiles?.();
+          if (!files?.length) return;
+          if (files.length !== 1 || (files[0].mimeType && !files[0].mimeType.startsWith(`${kind}/`))) {
+            setDraftFeedback(`Choose one ${kind} file.`);
+            return;
+          }
+          ({ fileId, fileName, mimeType } = files[0]);
         }
-        const { fileId, fileName, mimeType } = files[0];
         const { downloadUrl } = await chatGpt.getFileDownloadUrl({ fileId });
         const response = await app.callServerTool({
           name: "upload_chatgpt_media",
@@ -629,7 +648,12 @@ export default function App() {
         setResult(current => current.contextRevision === result.contextRevision
           ? { ...current, toolOutput: { file_path: filePath } } : current);
       } catch {
-        setDraftFeedback("Could not upload this file. Attach it again in chat.");
+        if (originalFileId) {
+          setResult(current => current.contextRevision === result.contextRevision
+            ? { ...current, toolOutput: { status, media_type: kind } } : current);
+        } else {
+          setDraftFeedback("Could not upload this file. Attach it again in chat.");
+        }
       } finally {
         setOpeningDraft(false);
       }
@@ -638,9 +662,10 @@ export default function App() {
       <main className="card" aria-live="polite">
         <section className="content">
           <h1>{uploaded ? "File uploaded to Magic Hour" : `Attach your ${kind}`}</h1>
-          {!uploaded && canChoose ? (
-            <button className="action" type="button" disabled={openingDraft} onClick={chooseFile}>
-              {openingDraft ? "Uploading…" : `Choose ${kind} to upload to Magic Hour`}
+          {!uploaded && canUpload ? (
+            <button className="action" type="button" disabled={openingDraft} onClick={uploadAttachment}>
+              {openingDraft ? "Uploading…" : originalFileId
+                ? `Upload attached ${kind} to Magic Hour` : `Choose ${kind} to upload to Magic Hour`}
             </button>
           ) : <p className="draft-feedback">{uploaded ? "Continue in chat." : "Attach the file again in chat."}</p>}
           {draftFeedback && <p className="draft-feedback" role="status">{draftFeedback}</p>}

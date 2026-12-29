@@ -404,8 +404,6 @@ def install_structured_tool_errors(
                 args = request.params.arguments or {}
                 media_type = "image" if field == "image" else args.get("media_type")
                 meta = request.params.meta.model_dump() if request.params.meta else {}
-                # A file ID cannot be downloaded server-side. Let the user select the
-                # attachment in ChatGPT, which can issue a fresh signed URL.
                 if (
                     meta.get("openai/session")
                     and data["field_path"] == [field, "download_url"]
@@ -415,10 +413,11 @@ def install_structured_tool_errors(
                 ):
                     return mt.ServerResult(mt.CallToolResult(
                         content=[mt.TextContent(type="text", text=(
-                            "No file uploaded yet. Ask the user to choose the file in the card or "
+                            "No file uploaded yet. Ask the user to use the attachment card or "
                             "reattach it in chat. Keep the requested settings and wait for a file_path."
                         ))],
                         structuredContent={"status": "attachment_required", "media_type": media_type},
+                        _meta={"attachment_file_id": error.instance["file_id"]},
                     ))
                 raise _invalid_params(
                     f"Invalid attachment input for {request.params.name!r}: {detail} "
