@@ -114,11 +114,14 @@ out.append("""- Magic Hour always returns download URLs with `expires_at`.
 """)
 
 out.append("## Official Python SDK shape (`pip install magic_hour`)\n")
-out.append("""Useful if the MCP server wraps the SDK instead of calling `httpx`/`requests` directly (matches \"we just need to instantiate a client\").
+out.append("""Set the `MAGIC_HOUR_API_KEY` environment variable to your API key before running Python. Creating the client sends no requests.
 
 ```python
-from magic_hour import Client          # or AsyncClient
-client = Client(token=API_KEY)         # or environment=Environment.MOCK_SERVER for testing
+import os
+
+from magic_hour import Client
+
+client = Client(token=os.environ["MAGIC_HOUR_API_KEY"])
 ```
 
 - `client.v1.<resource>.create(**params)` maps to each POST endpoint below and returns `id` and `credits_charged` immediately. Resource names use the snake_case path, for example `client.v1.ai_image_generator.create(...)` and `client.v1.face_swap_photo.create(...)`.
