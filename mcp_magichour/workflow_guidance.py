@@ -83,7 +83,9 @@ WORKFLOWS = {
         "steps": [
             "Use generate_image for a new image from text. For a named library item, check list_saved_items before asking for a source image.",
             "Pass the item's file_path in assets.image_file_paths in the requested order. Collages bind automatically. For a single image, mention its name in style.prompt (My Dog becomes @MyDog). "
-            "Keep ASCII letters, digits, hyphens and underscores, preserve case, and drop everything before the first letter. For a plain edit, use assets[].file_path without the mention.",
+            "Keep ASCII letters, digits, hyphens and underscores, preserve case, and drop everything before the first letter. "
+            "For a plain edit, copy the selected assets[].file_path values from list_saved_items "
+            "into edit_image's assets.image_file_paths and omit the @name mention.",
             "For ChatGPT attachments alone, pass them in images in the requested order. "
             "If mixing attachments with Magic Hour paths or direct image URLs, use upload_chatgpt_image for each new attachment. "
             "Send the ordered paths and URLs in assets.image_file_paths instead of images.",
