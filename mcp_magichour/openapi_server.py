@@ -938,7 +938,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
             return media_tools.add_text(film, drawn, out, short_side=1080 if shape["seconds"] <= 65 else 720, copy_audio=True)
         sounds = [*(line.id for line in narration), *([under] if under else [])]
         saved = await _edit_video(ids, None, edit, [("audio", one) for one in sounds], name="Film")
-        return await _saved_film(saved)
+        return {**saved, "to_change": FILM_CHANGES}
 
     @mcp.resource(
         MCP_APP_VIEW_URI,
@@ -1514,14 +1514,14 @@ async def _edit_video(project_id: str | list[str | AttachedFile] | None, attache
         async with _pooled("api", build_api_client) as api, _pooled("files", build_files_client) as files:
             with tempfile.TemporaryDirectory() as folder:
                 output = Path(folder) / "part.mp4"
-                return await save(api, files, await _from_project_video(api, files, source, make, also))
+                saved = await save(api, files, await _from_project_video(api, files, source, make, also))
     except ValueError as error:   # a start and end that select nothing
         raise ToolError(str(error)) from None
+    return await _saved_video_with_download(saved)
 
 
-async def _saved_film(saved: dict[str, Any]) -> dict[str, Any]:
+async def _saved_video_with_download(saved: dict[str, Any]) -> dict[str, Any]:
     """Keep the saved id even if the optional lookup stalls or fails."""
-    saved = {**saved, "to_change": FILM_CHANGES}
     project_id = saved.get("id")
     if not isinstance(project_id, str) or not project_id:
         return saved
@@ -1529,12 +1529,12 @@ async def _saved_film(saved: dict[str, Any]) -> dict[str, Any]:
     try:
         async with build_api_client(retries=0) as api:
             project = await asyncio.wait_for(_read_project(api, "video", project_id), timeout=0.75)
-        return _film_with_download(saved, project)
+        return _video_with_download(saved, project)
     except Exception:
         return saved
 
 
-def _film_with_download(saved: dict[str, Any], project: dict[str, Any]) -> dict[str, Any]:
+def _video_with_download(saved: dict[str, Any], project: dict[str, Any]) -> dict[str, Any]:
     if (
         not isinstance(project, dict) or project.get("id") != saved["id"]
         or project.get("status") != "complete" or project.get("error") is not None
@@ -1549,8 +1549,8 @@ def _film_with_download(saved: dict[str, Any], project: dict[str, Any]) -> dict[
         if not parsed.path.strip("/") or not parsed.query or any(char.isspace() for char in url):
             return saved
 
-    downloads = _project_structured_content_for_agent({"downloads": project["downloads"]})
-    ready = {**saved, **downloads, "status": "complete"}
+    ready = {**_project_structured_content_for_agent(project), **saved, "status": "complete"}
+    ready.pop("download", None)
     ready.pop("next_step", None)
     return ready
 
