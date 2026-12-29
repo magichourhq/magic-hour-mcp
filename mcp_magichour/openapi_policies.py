@@ -814,7 +814,8 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
         resolution_guidance = "If the user asks for a resolution, pick a model whose supported resolutions include it. "
         if path == "/v1/ai-image-editor":
             resolution_guidance += (
-                f"`default` is {default_model} on paid plans. "
+                "`default` is qwen-image-2.1 on paid plans, or nano-banana with more than 3 input images or a saved item. "
+                "Name a model for `2k` or `4k`. "
                 "The API chooses and validates the default model for the account's plan. "
             )
         elif default_resolutions:

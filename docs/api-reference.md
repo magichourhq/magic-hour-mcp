@@ -454,6 +454,8 @@ Estimate video credits
 
 **Response 200:**
 - `estimated_credits` (integer, required): Credits a create request with these fields charges.
+- `model` (string, optional): Model used for `estimated_credits`. Only returned for `image-to-video` and `text-to-video`.
+- `resolution` (string, optional): Resolution used for `estimated_credits`. Only returned for `image-to-video` and `text-to-video`.
 
 #### POST /v1/face-swap
 `operationId: faceSwap.createVideo`
@@ -891,7 +893,7 @@ Estimate image credits
 
 **Path Parameters:**
 - `tool` (query, required): The create endpoint to price, named by its path. For example `ai-image-editor` for `POST /v1/ai-image-editor`.
-- `model` (query, optional): The `model` of the create request. Used by `ai-image-generator`, `ai-image-editor`. Omit it or pass `default` to price the model the create request uses for your plan.
+- `model` (query, optional): The `model` of the create request. Used by `ai-image-generator`, `ai-image-editor`. Omit it or pass `default` for your plan's default model. For `ai-image-editor`, that can overestimate the charge, so name a model.
 - `resolution` (query, optional): The `resolution` of the create request. Used by `ai-image-generator`, `ai-image-editor`, `body-swap`, `head-swap`, `face-swap-photo`. One of `640px`, `1k`, `2k`, `4k`. `ai-image-generator` and `ai-image-editor` default to the resolution the create request uses for your model and plan.
 - `image_count` (query, optional): The `image_count` of the create request. Used by `ai-image-generator`, `ai-image-editor`. Defaults to 1.
 - `scale_factor` (query, optional): The `scale_factor` of the create request. Used by `ai-image-upscaler`. One of `2`, `4`.
@@ -934,7 +936,7 @@ Head Swap
 
 **Request Body:**
 - `name` (string, optional) default=Head Swap - dateTime: Give your image a custom name for easy identification.
-- `resolution` (string, optional) enum=['640px', '1k', '2k']: 1k and 2k require a paid account. This setting overrides `max_resolution`.
+- `resolution` (string, optional) enum=['640px', '1k', '2k']: Use `640px` or omit all size settings for Qwen Image 2.1. It keeps the body image's shape with a 640px long edge. In group photos it targets the largest detected person, and other people may also change. `1k` and `2k`...
 - `assets` (object, required): Provide the body and head images for head swap
   - `body_file_path` (string, required): Image that receives the swapped head. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
   - `head_file_path` (string, required): Image of the head to place on the body. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).

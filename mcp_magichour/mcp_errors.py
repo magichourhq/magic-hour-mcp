@@ -176,6 +176,9 @@ def _apply_credit_recovery(error: dict, body: dict, *, openai: bool) -> None:
         value = body.get(field)
         if type(value) in (int, float) and (field != "credits_required" or value > 0):
             error[field] = value
+    for field in ("model", "resolution"):
+        if isinstance(body.get(field), str):
+            error[field] = body[field]
 
     # The API message can suggest a purchase even while a refill is processing.
     match body.get("next_action"):
