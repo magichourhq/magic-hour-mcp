@@ -1761,6 +1761,8 @@ async def _fetch_media_bytes(download_url: str, expected_prefix: str, max_bytes:
                         f"Downloaded media is too large for inline MCP content ({len(media)} bytes > {max_bytes} bytes)."
                     )
 
+    if not media:
+        raise ValueError("Downloaded media is empty.")
     return bytes(media), mime_type
 
 
