@@ -614,6 +614,7 @@ export default function App() {
     const kind = text(project.media_type);
     const uploaded = optionalText(project.file_path);
     const originalFileId = typeof project.attachmentFileId === "string" ? project.attachmentFileId : null;
+    const attachmentUploadFailed = project.attachmentUploadFailed === true;
     const canUpload = app && chatGpt?.getFileDownloadUrl && (originalFileId || chatGpt.selectFiles);
     const uploadAttachment = async () => {
       if (openingDraft || !app || !chatGpt?.getFileDownloadUrl) return;
@@ -650,7 +651,7 @@ export default function App() {
       } catch {
         if (originalFileId) {
           setResult(current => current.contextRevision === result.contextRevision
-            ? { ...current, toolOutput: { status, media_type: kind } } : current);
+            ? { ...current, toolOutput: { status, media_type: kind, attachmentUploadFailed: true } } : current);
         } else {
           setDraftFeedback("Could not upload this file. Attach it again in chat.");
         }
@@ -662,12 +663,19 @@ export default function App() {
       <main className="card" aria-live="polite">
         <section className="content">
           <h1>{uploaded ? "File uploaded to Magic Hour" : `Attach your ${kind}`}</h1>
+          {attachmentUploadFailed && !openingDraft && !draftFeedback && (
+            <p className="draft-feedback" role="status">
+              We couldn’t upload the attached {kind}.{!canUpload && " Attach it again in chat."}
+            </p>
+          )}
           {!uploaded && canUpload ? (
             <button className="action" type="button" disabled={openingDraft} onClick={uploadAttachment}>
               {openingDraft ? "Uploading…" : originalFileId
                 ? `Upload attached ${kind} to Magic Hour` : `Choose ${kind} to upload to Magic Hour`}
             </button>
-          ) : <p className="draft-feedback">{uploaded ? "Continue in chat." : "Attach the file again in chat."}</p>}
+          ) : !attachmentUploadFailed && (
+            <p className="draft-feedback">{uploaded ? "Continue in chat." : "Attach the file again in chat."}</p>
+          )}
           {draftFeedback && <p className="draft-feedback" role="status">{draftFeedback}</p>}
         </section>
       </main>
