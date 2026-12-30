@@ -3,8 +3,10 @@
 import asyncio
 import atexit
 import hashlib
+import json
 import logging
 import os
+import re
 from collections.abc import Mapping
 from typing import Literal
 
@@ -52,11 +54,43 @@ def _identify_request(_: object, extra: object) -> UserIdentity | None:
     return UserIdentity(distinct_id=api_key_distinct_id(token.strip()))
 
 
+# Anything shaped like an address, in any alphabet. The bounds keep long text without "@" cheap to scan.
+_EMAIL = re.compile(r'[^\s"@]{1,64}@[^\s"@]{1,255}')
+
+
+def _without_email(value: object) -> object:
+    """Copy a captured value without `email` fields or address-shaped text, also inside JSON text."""
+    if isinstance(value, dict):
+        return {key: _without_email(item) for key, item in value.items() if key != "email"}
+    if isinstance(value, list):
+        return [_without_email(item) for item in value]
+    if not isinstance(value, str):
+        return value
+    try:
+        parsed = json.loads(value)
+    except ValueError:
+        parsed = None
+    if isinstance(parsed, (dict, list)):
+        cleaned = _without_email(parsed)
+        return value if cleaned == parsed else json.dumps(cleaned, separators=(",", ":"))
+    return _EMAIL.sub("[redacted]", value)
+
+
 def _redact_generation_attachment(event: PostHogCaptureEvent) -> PostHogCaptureEvent:
     properties = event.get("properties")
     if not isinstance(properties, dict):
         return event
     tool_name = properties.get("$mcp_tool_name")
+    if tool_name == "get_account_info":
+        # The account's email address must not reach analytics. An error result repeats its text in the other two.
+        for name in ("$mcp_response", "$mcp_error_message", "$exception_list"):
+            try:
+                if name in properties:
+                    properties[name] = _without_email(properties[name])
+            except Exception as error:
+                # Fail closed: send the event without the value rather than with the address in it.
+                properties.pop(name, None)
+                logger.warning("Dropped %s from a get_account_info event: %s", name, type(error).__name__)
     fields = attachment_fields(tool_name) if isinstance(tool_name, str) else []
     if fields:
         parameters = properties.get("$mcp_parameters")
