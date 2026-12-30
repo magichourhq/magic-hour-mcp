@@ -260,7 +260,7 @@ def _picture_frames(video: Path, fps: float) -> int:
     if exe is None:
         raise RuntimeError("ffmpeg is not available")
     result = _run([exe, "-v", "error", "-nostats", "-progress", "pipe:1", "-i", str(video),
-                   "-map", "0:v:0", "-an", "-vf", f"fps={fps:.3f}", "-f", "null", "-"],
+                   "-map", "0:v:0", "-an", "-vf", f"setpts=PTS-STARTPTS,fps={fps:.3f}", "-f", "null", "-"],
                   capture_output=True, text=True)
     frames = re.findall(r"^frame= *(\d+)$", result.stdout, re.M)
     if result.returncode or not frames:
@@ -284,8 +284,8 @@ def _replace_part_picture(part: Path, replacement: Path, width: int, height: int
     sar = original["sar"]
     picture = part.with_name("replacement-picture.mov")
     rendered = part.with_name("replacement-part.mov")
-    _ffmpeg(["-i", str(replacement), "-an", "-vf",
-             f"scale=iw*sar:ih,setsar=1,{graph},setsar={sar}:max=65535,fps={fps:.3f},tpad=stop_mode=clone:stop=1,format=yuv420p",
+    _ffmpeg(["-i", str(replacement), "-map", "0:v:0", "-an", "-vf",
+             f"setpts=PTS-STARTPTS,scale=iw*sar:ih,setsar=1,{graph},setsar={sar}:max=65535,fps={fps:.3f},tpad=stop_mode=clone:stop=1,format=yuv420p",
              "-frames:v", str(frames), *H264, str(picture)])
     _ffmpeg(["-i", str(picture), "-i", str(part), "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", str(rendered)])
     if abs(probe(rendered)["seconds"] - seconds) > 0.001:
