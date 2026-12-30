@@ -225,13 +225,13 @@ API_TOOL_METADATA = {
     ("POST", "/v1/text-to-video"): (
         "create_video_from_text",
         "Create video from text",
-        "Generates a video from a text prompt, with optional supported reference inputs and model "
-        "settings. If the user has not specified an aspect ratio, choose it for where the video "
-        "will be used, such as 9:16 for TikTok or Reels. To animate a starting image, "
-        "use create_video_from_image. For a finished video to post (an ad, a reel), a story with several scenes, characters talking to each other or to camera, or a film with "
-        "narration or music, and no references but photos of its people or products, call plan_film first when it is listed and make each "
-        "clip it lists. Words spoken in the shot stay in the prompt. Starts a "
-        "background job that costs credits; returns a project id for wait_for_video_project.",
+        "Generate a video from style.prompt. Keep spoken words. Include every reference by its case-sensitive @name "
+        "at the start or after whitespace, e.g. '@Ada holds @Cup.' Omit @ in references[].name. Use "
+        "create_video_from_image for a starting image. If unset, choose the aspect ratio for the destination (9:16 "
+        "for TikTok or Reels). For a finished video (ad, reel), multiple scenes, dialogue, speech to camera, "
+        "narration or music, call plan_film first if listed and make its clips, provided references are absent or "
+        "only photos of people or products. Starts a background job that costs credits. Pass the project id to "
+        "wait_for_video_project.",
     ),
     ("POST", "/v1/video-to-video"): (
         "restyle_video",
