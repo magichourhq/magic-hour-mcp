@@ -1,6 +1,6 @@
 import { useApp } from "@modelcontextprotocol/ext-apps/react";
 import { useEffect, useEffectEvent, useRef, useState, type MouseEvent, type SyntheticEvent } from "react";
-import { captureUiError, captureUiResult } from "./analytics";
+import { captureUiError, captureUiResult, setErrorContext } from "./analytics";
 import { compareWith, followCompared, startComparing, type ComparedOutputs } from "./features/compare/compare";
 import { ComparePane, CompareView } from "./features/compare/compare-view";
 import { draftReadyMessage, followUpsFor, sourceInstructionsFor, type DraftAction } from "./features/follow-ups/follow-ups";
@@ -331,6 +331,7 @@ export default function App() {
   const inaccessible = !projectId && project.error != null;
   const status = inaccessible ? "error" : text(project.status, "waiting").toLowerCase();
   const type = projectType(project, downloadUrl);
+  useEffect(() => setErrorContext(type, app?.getHostVersion()?.name), [app, type]);
   const hostCapabilities = app?.getHostCapabilities();
   const chatGpt = (window as Window & { openai?: {
     openExternal?: (options: { href: string; redirectUrl: false }) => void | Promise<void>;

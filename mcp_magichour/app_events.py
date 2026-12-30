@@ -21,6 +21,8 @@ UI_ERRORS = {
     "runtime_error", "unhandled_rejection", "render_error", "checkout_fallback",
 }
 RESULT_EVENTS = {"preview_loaded", "playback_started", "download_requested"}
+# What an error report may also say: which host showed the card and the kind of project on it.
+ERROR_CONTEXT = {"client": {"chatgpt", "claude", "other"}, "project_type": {"image", "video", "audio"}}
 
 async def capture_app_event(request: Request) -> Response:
     body = bytearray()
@@ -36,8 +38,18 @@ async def capture_app_event(request: Request) -> Response:
     if not isinstance(properties, dict):
         return Response(status_code=400)
 
-    if properties.keys() == {"error"} and isinstance(properties["error"], str) and properties["error"] in UI_ERRORS:
+    if (
+        properties.keys() <= {"error", *ERROR_CONTEXT}
+        and isinstance(properties.get("error"), str)
+        and properties["error"] in UI_ERRORS
+    ):
         event = "mcp_app_error"
+        # A value that is not in the fixed list is dropped. The error still counts.
+        properties = {
+            name: value
+            for name, value in properties.items()
+            if name == "error" or (isinstance(value, str) and value in ERROR_CONTEXT[name])
+        }
     elif (
         properties.keys() == {"event", "project_id", "project_type", "output_id"}
         and isinstance(properties["event"], str)

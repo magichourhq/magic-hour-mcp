@@ -66,7 +66,23 @@ def _redact_generation_attachment(event: PostHogCaptureEvent) -> PostHogCaptureE
         if isinstance(arguments, dict):
             for field in fields:
                 arguments.pop(field, None)
+    if event.get("event") == "$mcp_tool_call":
+        properties["mcp_outcome"] = _outcome(properties)
     return event
+
+
+def _outcome(properties: dict) -> str:
+    """One of ok, credit_blocked, plan_rejected and error. A credit block and a rejected film plan are not flagged as
+    errors, so views built on the flag miss them."""
+    response = properties.get("$mcp_response")
+    result = response.get("structuredContent") if isinstance(response, dict) else None
+    if isinstance(result, dict):
+        error = result.get("error")
+        if isinstance(error, dict) and error.get("code") == "insufficient_credits":
+            return "credit_blocked"
+        if properties.get("$mcp_tool_name") == "plan_film" and result.get("ok") is False:
+            return "plan_rejected"
+    return "error" if properties.get("$mcp_is_error") else "ok"
 
 
 def _is_debug() -> bool:

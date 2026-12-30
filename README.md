@@ -263,6 +263,15 @@ Loading does not prove visibility or quality; a download request does not prove
 host acceptance or a completed download. These events do not establish unique
 customers, public-plugin installs or paid activation.
 
+Every `$mcp_tool_call` event has `mcp_outcome`: `ok`, `credit_blocked`,
+`plan_rejected` or `error`. A credit block and a story that `plan_film` rejects
+are not flagged as errors, so count failed calls with `mcp_outcome != 'ok'`,
+not with `$mcp_is_error`.
+
+The result card reports `mcp_app_error` events with an error code and, when
+known, `client` (`chatgpt`, `claude` or `other`) and `project_type`. Both are
+fixed values. The host's own name is never sent.
+
 ## File uploads
 
 Magic Hour does not accept raw file bytes inside tool arguments. The flow is:

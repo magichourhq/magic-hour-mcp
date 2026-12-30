@@ -12,16 +12,26 @@ type ResultProperties = {
   project_type: "image" | "video" | "audio";
   output_id: string;
 };
+type ErrorContext = { client?: "chatgpt" | "claude" | "other"; project_type?: ResultProperties["project_type"] };
 
 const endpoint = `${new URL(import.meta.env.BASE_URL).origin}/app/events`;
 let eventsSent = 0;
 const resultsSent = new Set<string>();
+const errorContext: ErrorContext = {};
+
+/** Record which host shows the card and the kind of project on it. Error reports carry both as fixed values, never the host's own text. */
+export function setErrorContext(projectType: string, hostName = ""): void {
+  errorContext.project_type = projectType === "image" || projectType === "video" || projectType === "audio" ? projectType : undefined;
+  errorContext.client = /claude|anthropic/i.test(hostName) ? "claude"
+    : "openai" in window || /chatgpt|openai/i.test(hostName) ? "chatgpt"
+    : hostName ? "other" : undefined;
+}
 
 export function captureUiError(error: UiError): void {
   // Bound error loops. Analytics must never interrupt the app or expose content.
   if (eventsSent >= 100) return;
   eventsSent += 1;
-  sendEvent({ error });
+  sendEvent({ error, ...errorContext });
 }
 
 export async function captureUiResult(event: ResultEvent, projectId: string, projectType: ResultProperties["project_type"], outputUrl: string): Promise<void> {
@@ -39,7 +49,7 @@ export async function captureUiResult(event: ResultEvent, projectId: string, pro
   }
 }
 
-function sendEvent(properties: { error: UiError } | ResultProperties): void {
+function sendEvent(properties: ({ error: UiError } & ErrorContext) | ResultProperties): void {
   try {
     void fetch(endpoint, {
       method: "POST",
