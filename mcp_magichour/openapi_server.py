@@ -178,7 +178,7 @@ TEXT_TO_VIDEO_ESTIMATE = (
 )
 # About 3 in 10 ChatGPT users who get a video price never go on to make the video.
 VIDEO_ESTIMATE_NEXT_STEP = (
-    "If the user asked for this video and the cost fits the credits they have now, make it with these same settings. "
+    "If the user asked for this video and the cost fits the credits they have now, {create_instruction} "
     "Do not stop to ask whether the cost is fine. If they only asked for the price, or want to approve it first, give "
     "the cost and wait. If they do not have enough credits, say how many it needs and how many they have, then offer "
     "the longest version that fits. Never rely on Auto Reload to cover the cost unless they agree to it."
@@ -1943,8 +1943,19 @@ class _ProjectResultCard(ToolMiddleware):
                 account["free_daily_credits"] = FREE_DAILY_CREDITS
             result.structured_content = account
         elif context.message.name == "estimate_video" and project and project.get("estimated_credits"):
-            result.structured_content = {**project, "next_step": (
-                TEXT_TO_VIDEO_ESTIMATE if (context.message.arguments or {}).get("tool") == "text-to-video" else "") + VIDEO_ESTIMATE_NEXT_STEP}
+            tool = (context.message.arguments or {}).get("tool")
+            create_instruction = "make it with these same settings."
+            if tool in {"image-to-video", "text-to-video"}:
+                create_instruction = (
+                    "check the create tool's supported end_seconds for the model returned by the estimate. "
+                    "If that length is supported, make it with these same settings. "
+                    "If it is unsupported, explain the supported lengths and ask before changing the request."
+                )
+            result.structured_content = {
+                **project,
+                "next_step": (TEXT_TO_VIDEO_ESTIMATE if tool == "text-to-video" else "")
+                + VIDEO_ESTIMATE_NEXT_STEP.format(create_instruction=create_instruction),
+            }
         return result
 
 
