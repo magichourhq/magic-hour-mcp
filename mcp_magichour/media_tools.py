@@ -212,13 +212,15 @@ def frame_filter(width: int, height: int, target_w: int, target_h: int, how: str
 
 
 def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int] | None = None, gains: list[float] | None = None,
-         up_to: int = 0, lengths: list[float] | None = None) -> Path:
+         up_to: int = 0, lengths: list[float] | None = None,
+         replace_picture: tuple[int, Path] | None = None) -> Path:
     """Hard cuts, in the order given. Every clip is fitted to `size` (default: the first clip's size) and to the first clip's frame rate, and gets a sound track.
     A clip of another shape is cropped to fill the frame, or filled with a blur when a crop loses too much (frame_filter).
     up_to: without `size`, a later clip larger than the first raises the frame, keeping the first clip's shape, to that
     clip's long side, stopping at a long side of up_to and a short side of 9/16 of it (1280: 720p).
     audio=False: every clip is made silent. gains: dB for each clip's sound. lengths: gets the seconds each clip lasts in the film: a generated
-    clip's file is up to 0.13 s longer than its picture, which put the later lines and words of a film half a second late."""
+    clip's file is up to 0.13 s longer than its picture, which put the later lines and words of a film half a second late.
+    replace_picture: a zero-based clip index and a replacement video. The original part supplies the timing and audio."""
     infos = [probe(f) for f in files]
     if any(not i["width"] for i in infos):
         raise ValueError("Some files have no picture.")
@@ -241,6 +243,8 @@ def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int]
             length = ["-t", f"{info['seconds']:.3f}"] if info["seconds"] else []
             _ffmpeg([*sound, *length, "-vf", f"scale=iw*sar:ih,setsar=1,{graph},fps={infos[0]['fps'] or 24:.3f},format=yuv420p",
                      *H264, "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", str(part)])
+            if replace_picture and i == replace_picture[0]:
+                part = _replace_part_picture(part, replace_picture[1], width, height, i + 1)
             parts.append(part)
             if lengths is not None:
                 lengths.append(probe(part)["seconds"])
@@ -249,6 +253,32 @@ def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int]
         # the sound is encoded once, here: copying each part's AAC added some 30 ms of delay at every cut, and lips fell behind
         _ffmpeg(["-f", "concat", "-safe", "0", "-i", str(listing), "-c:v", "copy", "-af", "aresample=async=1:first_pts=0", "-c:a", "aac", str(out)])
     return out
+
+
+def _replace_part_picture(part: Path, replacement: Path, width: int, height: int, clip: int) -> Path:
+    original, candidate = probe(part), probe(replacement)
+    fps, seconds = original["fps"], original["seconds"]
+    if not candidate["width"] or not candidate["seconds"] or not fps or not seconds:
+        raise ValueError(f"Clip {clip} and its replacement both need a video track with a known duration.")
+    if abs(candidate["seconds"] - seconds) > 1 / fps + 0.001:
+        raise ValueError(
+            f"Clip {clip} lasts {seconds:.3f} s in the film but its replacement lasts {candidate['seconds']:.3f} s. "
+            f"Choose a replacement near {seconds:.3f} s to keep the rest of the film in time."
+        )
+    graph, _ = frame_filter(round(candidate["width"] * candidate["sar"]), candidate["height"], width, height)
+    sar = original["sar"]
+    picture = part.with_name("replacement-picture.mov")
+    rendered = part.with_name("replacement-part.mov")
+    frames = round(seconds * fps)
+    _ffmpeg(["-i", str(replacement), "-an", "-vf",
+             f"scale=iw*sar:ih,setsar=1,{graph},setsar={sar}:max=65535,fps={fps:.3f},tpad=stop_mode=clone:stop=1,format=yuv420p",
+             "-frames:v", str(frames), *H264, str(picture)])
+    if abs(probe(picture)["seconds"] - frames / fps) > min(0.011, 0.5 / fps):
+        raise ValueError(f"The replacement has too few picture frames for clip {clip}. Choose another completed clip.")
+    _ffmpeg(["-i", str(picture), "-i", str(part), "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", str(rendered)])
+    if abs(probe(rendered)["seconds"] - seconds) > 0.001:
+        raise ValueError(f"The replacement for clip {clip} could not keep its original duration. Choose another completed clip.")
+    return rendered
 
 
 def reframe(source: Path, aspect: str, out: Path, how: str = "auto", focus: float = 0.5, color: str = "black") -> dict:
