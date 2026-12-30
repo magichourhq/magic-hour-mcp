@@ -255,26 +255,38 @@ def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int]
     return out
 
 
+def _picture_frames(video: Path, fps: float) -> int:
+    exe = ffmpeg_exe()
+    if exe is None:
+        raise RuntimeError("ffmpeg is not available")
+    result = _run([exe, "-v", "error", "-nostats", "-progress", "pipe:1", "-i", str(video),
+                   "-map", "0:v:0", "-an", "-vf", f"fps={fps:.3f}", "-f", "null", "-"],
+                  capture_output=True, text=True)
+    frames = re.findall(r"^frame= *(\d+)$", result.stdout, re.M)
+    if result.returncode or not frames:
+        raise ValueError("Could not count picture frames in the original or replacement video.")
+    return int(frames[-1])
+
+
 def _replace_part_picture(part: Path, replacement: Path, width: int, height: int, clip: int) -> Path:
     original, candidate = probe(part), probe(replacement)
     fps, seconds = original["fps"], original["seconds"]
-    if not candidate["width"] or not candidate["seconds"] or not fps or not seconds:
+    if not candidate["width"] or not fps or not seconds:
         raise ValueError(f"Clip {clip} and its replacement both need a video track with a known duration.")
-    if abs(candidate["seconds"] - seconds) > 1 / fps + 0.001:
+    frames = _picture_frames(part, fps)
+    candidate_frames = _picture_frames(replacement, fps)
+    if not frames or not candidate_frames or abs(candidate_frames - frames) > 1:
         raise ValueError(
-            f"Clip {clip} lasts {seconds:.3f} s in the film but its replacement lasts {candidate['seconds']:.3f} s. "
-            f"Choose a replacement near {seconds:.3f} s to keep the rest of the film in time."
+            f"Clip {clip} has {frames / fps:.3f} s of picture but its replacement has {candidate_frames / fps:.3f} s. "
+            f"Choose a replacement near {frames / fps:.3f} s to keep the rest of the film in time."
         )
     graph, _ = frame_filter(round(candidate["width"] * candidate["sar"]), candidate["height"], width, height)
     sar = original["sar"]
     picture = part.with_name("replacement-picture.mov")
     rendered = part.with_name("replacement-part.mov")
-    frames = round(seconds * fps)
     _ffmpeg(["-i", str(replacement), "-an", "-vf",
              f"scale=iw*sar:ih,setsar=1,{graph},setsar={sar}:max=65535,fps={fps:.3f},tpad=stop_mode=clone:stop=1,format=yuv420p",
              "-frames:v", str(frames), *H264, str(picture)])
-    if abs(probe(picture)["seconds"] - frames / fps) > min(0.011, 0.5 / fps):
-        raise ValueError(f"The replacement has too few picture frames for clip {clip}. Choose another completed clip.")
     _ffmpeg(["-i", str(picture), "-i", str(part), "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", str(rendered)])
     if abs(probe(rendered)["seconds"] - seconds) > 0.001:
         raise ValueError(f"The replacement for clip {clip} could not keep its original duration. Choose another completed clip.")
