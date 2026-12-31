@@ -503,17 +503,56 @@ def _no_letter(missing: list[str]) -> ValueError:
                       "with one of: Greek and Cyrillic; Armenian; Arabic, Persian and Urdu; Hindi; Bengali; Gujarati; Tamil; Kannada; Chinese, Japanese and Korean.")
 
 
-def _text_font(text: str, points: int, others: str):
-    """The first of TEXT_FONTS with every letter of `text`. ValueError if there is none. others: the video's other texts."""
+class _EmojiFont:
+    """Measure and draw the same runs of ordinary text and individual pictographs."""
+
+    def __init__(self, base, emoji, pictographs: list[str]):
+        self.base = base
+        self.emoji = emoji
+        self.index = base.index
+        self.pictographs = set(pictographs)
+
+    def runs(self, text: str):
+        for pictograph, chars in itertools.groupby(text, key=self.pictographs.__contains__):
+            if pictograph:
+                for char in chars:
+                    yield self.emoji, char
+            else:
+                yield self.base, "".join(chars)
+
+    def getlength(self, text: str) -> float:
+        return sum(font.getlength(run) for font, run in self.runs(text))
+
+
+def _draw_text(draw, xy, text: str, font, **style) -> None:
+    if not isinstance(font, _EmojiFont):
+        draw.text(xy, text, font=font, **style)
+        return
+    x, y = xy
+    for face, run in font.runs(text):
+        draw.text((x, y), run, font=face, **style)
+        x += face.getlength(run)
+
+
+def _text_font(text: str, points: int, others: str, allow_emoji: bool):
+    """Use the first font that covers the text, or fill pictograph gaps with Noto Emoji."""
     from PIL import ImageFont
 
-    lacks = []
+    lacks, symbol_gaps = [], []
     for name in TEXT_FONTS:
         font = ImageFont.truetype(str(FONT_DIR / name), points, index=_cjk_face(text, others) if name.endswith(".ttc") else 0)
         missing = sorted({*_missing(font, text), *filter(unicodedata.combining, text)})   # Pillow draws a loose accent beside its letter
         if not missing:
             return font
         lacks.append(missing)
+        if allow_emoji and all(unicodedata.category(c)[0] in "PS" for c in missing):
+            symbol_gaps.append((font, missing))
+    if symbol_gaps:
+        emoji = ImageFont.truetype(str(FONT_DIR / "NotoEmoji[wght].ttf"), round(points * 0.8))
+        emoji.set_variation_by_axes([700])
+        for font, missing in symbol_gaps:
+            if not _missing(emoji, "".join(missing)):
+                return _EmojiFont(font, emoji, missing)
     raise _no_letter(min(lacks, key=len))
 
 
@@ -593,18 +632,16 @@ def text_share(text: str, size: tuple[int, int], name: str) -> float:
 def text_lines(text: str, size: tuple[int, int], share: float, others: str = "") -> tuple[object, int, list[str]]:
     """The font, its size and the lines `text` wraps to in a picture of `size`. ValueError if the font has no letter for
     a character, or the text does not fit."""
-    from PIL import Image, ImageDraw
-
     width, height = size
     points = round(min(width, height) * share)
     # é as one letter, not e and an accent. The old forms of characters in Japanese names stay: NFC makes them the new ones
     text = re.sub("[^\uf900-\ufaff\U0002f800-\U0002fa1f]+", lambda part: unicodedata.normalize("NFC", part[0]), text)
+    text = re.sub("[\ufe00-\ufe0f\U000e0100-\U000e01ef]", "", text)
+    allow_emoji = not re.search("[\u200d\u20e3\U0001f3fb-\U0001f3ff\U000e0020-\U000e007f]|[\U0001f1e6-\U0001f1ff]{2}", text)
     text = "".join(c for c in text if unicodedata.category(c) != "Cf")   # invisible marks in pasted text, which some fonts draw
-    text = re.sub("[\ufe00-\ufe0f\U000e0100-\U000e01ef]", "", text)   # and the ones that choose a form of the letter before, as in ™️
-    font = _text_font(text, points, others)
+    font = _text_font(text, points, others, allow_emoji)
     if font.index in (2, 3):   # the Chinese shapes have a letter-wide ’, a gap in the middle of don’t
         text = re.sub("(?<=[A-Za-z])’(?=[A-Za-z])", "'", text)
-    draw = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
     lines = []
     for given in text.split("\n"):
         pieces = PIECES.findall(" ".join(given.split()))
@@ -623,7 +660,7 @@ def text_lines(text: str, size: tuple[int, int], share: float, others: str = "")
             best.append(min(options))
         lines += best[-1][2] or [""]
     line_height = round(points * 1.3)
-    if line_height * len(lines) > height - points or max(draw.textlength(line, font=font) for line in lines) > width * 0.96:
+    if line_height * len(lines) > height - points or max(map(font.getlength, lines)) > width * 0.96:
         raise ValueError(NO_FIT)
     return font, points, lines
 
@@ -661,12 +698,12 @@ def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: flo
             whole.paste(line, (0, base - baseline))
             image.alpha_composite(whole)
         else:
-            left, stroke = (width - draw.textlength(line, font=font)) / 2, {"stroke_width": max(2, round(points * 0.09)), "stroke_fill": "black"}
-            draw.text((left, base), line, font=font, anchor="ls", fill="white", **stroke)
+            left, stroke = (width - font.getlength(line)) / 2, {"stroke_width": max(2, round(points * 0.09)), "stroke_fill": "black"}
+            _draw_text(draw, (left, base), line, font, anchor="ls", fill="white", **stroke)
             words, before = line.split(" "), sum(len(line.split(" ")) for line in lines[:i])
             if lit is not None and before <= lit < before + len(words) and not re.search(f"[{NO_SPACES}]", line):   # these have no words to tell apart
-                left += draw.textlength(" ".join([*words[:lit - before], ""]) if lit > before else "", font=font)
-                draw.text((left, base), words[lit - before], font=font, anchor="ls", fill="#ffe14d", **stroke)
+                left += font.getlength(" ".join([*words[:lit - before], ""]) if lit > before else "")
+                _draw_text(draw, (left, base), words[lit - before], font, anchor="ls", fill="#ffe14d", **stroke)
     image.save(out)
     return out
 
