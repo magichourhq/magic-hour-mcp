@@ -44,16 +44,16 @@ Docs:
 
 ## Supported media tools
 
-Tool discovery at `https://mcp.magichour.ai/` is public; generation calls use Magic Hour credits from the connected account (OAuth or `Authorization: Bearer <magic_hour_api_key>`).
+Tool discovery at `https://mcp.magichour.ai/` is public (`tools/list` is the live source of truth); generation calls use Magic Hour credits from the connected account (OAuth or `Authorization: Bearer <magic_hour_api_key>`). Examples of hosted workflows include:
 
-| Category | Workflows exposed via MCP | Backing API endpoints |
+| Category | Example workflows exposed via MCP | Backing API endpoints |
 | --- | --- | --- |
-| Video generation | Image-to-Video, Text-to-Video, Audio-to-Video, Animation, AI UGC Ads | `/v1/image-to-video`, `/v1/text-to-video`, `/v1/audio-to-video`, `/v1/animation`, `/v1/ai-ugc-ad` |
-| Video editing & avatars | Video Face Swap, Lip Sync, Talking Photo, Character Replace, Video-to-Video, AI Video Editor, Auto Subtitles, Video Translator | `/v1/face-swap`, `/v1/lip-sync`, `/v1/ai-talking-photo`, `/v1/character-replace`, `/v1/video-to-video`, `/v1/ai-video-editor`, `/v1/auto-subtitle-generator`, `/v1/ai-video-translator` |
+| Video generation | Image-to-Video, Text-to-Video, Audio-to-Video, AI UGC Ads | `/v1/image-to-video`, `/v1/text-to-video`, `/v1/audio-to-video`, `/v1/ai-ugc-ad` |
+| Video editing & avatars | Video Face Swap, Lip Sync, Talking Photo, Character Replace, Video-to-Video, AI Video Editor, Video Upscaler, Auto Subtitles, Video Translator | `/v1/face-swap`, `/v1/lip-sync`, `/v1/ai-talking-photo`, `/v1/character-replace`, `/v1/video-to-video`, `/v1/ai-video-editor`, `/v1/ai-video-upscaler`, `/v1/auto-subtitle-generator`, `/v1/ai-video-translator` |
 | Image generation & editing | AI Image Generator, AI Image Editor, Photo Face Swap, Body Swap, Head Swap, Face Editor, Clothes Changer, Headshots, Upscaler, Background Remover, Colorizer, GIFs, Memes, QR Codes | `/v1/ai-image-generator`, `/v1/ai-image-editor`, `/v1/face-swap-photo`, `/v1/body-swap`, `/v1/head-swap`, `/v1/ai-face-editor`, `/v1/ai-clothes-changer`, `/v1/ai-headshot-generator`, `/v1/ai-image-upscaler`, `/v1/image-background-remover`, `/v1/photo-colorizer`, `/v1/ai-gif-generator`, `/v1/ai-meme-generator`, `/v1/ai-qr-code-generator` |
-| Audio & utilities | AI Voice Generator (allowlisted voices), Face Detection, Saved Items, Account Info, Presigned Uploads, Async Project Polling (`wait_for_*_project`) | `/v1/ai-voice-generator`, `/v1/face-detection`, `/v1/saved-items`, `/v1/account`, `/v1/files/upload-urls`, `/v1/{video,image,audio}-projects/{id}` |
+| Audio & utilities | AI Music Generator, AI Voice Generator, AI Voice Cloner, Cost Estimates (`estimate_*`), Face Detection, Saved Items, Account Info, Presigned Uploads, Async Project Polling (`wait_for_*_project`) | `/v1/ai-music-generator`, `/v1/ai-voice-generator`, `/v1/ai-voice-cloner`, `/v1/estimate/{video,image,audio}`, `/v1/face-detection`, `/v1/saved-items`, `/v1/account`, `/v1/files/upload-urls`, `/v1/{video,image,audio}-projects/{id}` |
 
-Voice Cloner (`/v1/ai-voice-cloner`) is excluded from MCP tool discovery. Creation tools return a project `id` and `credits_charged` immediately; poll with `wait_for_video_project`, `wait_for_image_project`, or `wait_for_audio_project` to fetch the finished download URL.
+This table is not exhaustive (the hosted server also includes film-assembly and video-utility tools returned by `tools/list`). Creation tools return a project `id` and `credits_charged` immediately; poll with `wait_for_video_project`, `wait_for_image_project`, or `wait_for_audio_project` to fetch the finished download URL.
 
 ### GitHub Copilot CLI
 
