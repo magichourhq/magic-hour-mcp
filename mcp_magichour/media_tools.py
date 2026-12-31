@@ -249,7 +249,8 @@ def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int]
         listing = Path(folder) / "parts.txt"
         listing.write_text("".join(f"file '{p}'\n" for p in parts))
         # the sound is encoded once, here: copying each part's AAC added some 30 ms of delay at every cut, and lips fell behind
-        _ffmpeg(["-f", "concat", "-safe", "0", "-i", str(listing), "-c:v", "copy", "-af", "aresample=async=1:first_pts=0", "-c:a", "aac", str(out)])
+        _ffmpeg(["-f", "concat", "-safe", "0", "-i", str(listing), "-c:v", "copy", "-af", "aresample=async=1:first_pts=0", "-c:a", "aac",
+                 *(["-metadata", f"comment={WATERMARK_TAG}"] if all(i["marked"] for i in infos) else []), str(out)])
     return out
 
 
@@ -626,9 +627,9 @@ def above_watermark(width: int, height: int) -> int:
 
 
 def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: float, others: str = "", lit: int | None = None,
-              lowest: int | None = None) -> Path:
+              lowest: int | None = None, under: int = 0) -> Path:
     """`text` on a clear picture of `size`: white letters with a black outline, centred, wrapped to the width. lit: the word, from 0, in yellow.
-    lowest: the row the text stays above."""
+    lowest: the row the text stays above, unless that moves it up over the text that ends at the row `under`."""
     from PIL import Image, ImageDraw
 
     width, height = size
@@ -643,7 +644,8 @@ def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: flo
     draw = ImageDraw.Draw(image)
     top = round(height * at) - line_height * len(lines) // 2
     above = baseline - math.ceil(points * 0.878) if joined else 0   # marks higher than Latin letters
-    top = max(round(points * 0.5), above, min(top, (lowest or height) - line_height * len(lines) - round(points * 0.5)))   # the text stays inside the frame
+    room = line_height * len(lines) + round(points * 0.5)
+    top = max(round(points * 0.5), above, min(top, height - room, max((lowest or height) - room, under)))   # the text stays inside the frame
     for i, line in enumerate(lines):   # placed by the baseline: the fonts leave different room above their letters
         base = top + i * line_height + math.ceil(points * 0.878)
         if joined:
@@ -674,15 +676,17 @@ def add_text(video: Path, texts: list[dict], out: Path, short_side: int = 0, *, 
     info |= {side: round(info[side] * grow / 8) * 8 if grow > 1 else info[side] for side in ("width", "height")}   # 480x854 gives 1080x1920
     lowest = above_watermark(info["width"], info["height"]) if marked or info["marked"] else None
     others, tracks = " ".join(t["text"] for t in texts), {}
-    for i, t in enumerate(texts):
+    for i, t in sorted(enumerate(texts), key=lambda one: one[1]["place"] != "middle"):
         start, end = round(t["start_seconds"], 2), round(t["end_seconds"], 2) if t["end_seconds"] is not None else 1e5
         if start >= end or (info["seconds"] and start >= info["seconds"]):
             raise ValueError(f"A text from {start} s is never on screen: it must start before it ends and before the {info['seconds']} s video ends.")
         track = tracks.setdefault(t["place"], [])
         if any(start < b and a < end for a, b, _ in track):
             raise ValueError(f"Two texts are at the {t['place']} at the same time. Give them different places or times.")
+        under = max((box[3] for a, b, png in tracks.get("middle", []) if start < b and a < end and (box := Image.open(png).getbbox())),
+                    default=0) if lowest and t["place"] == "bottom" else 0
         track.append((start, end, _text_png(t["text"], (info["width"], info["height"]), out.with_name(f"text{i}.png"), TEXT_PLACES[t["place"]],
-                                            text_share(t["text"], (info["width"], info["height"]), t["size"]), others, t.get("lit"), lowest)))
+                                            text_share(t["text"], (info["width"], info["height"]), t["size"]), others, t.get("lit"), lowest, under)))
     # one input for each place, its texts one after the other with a clear picture between: an input for each text took 2 GB for 20 at 1080p
     Image.new("RGBA", (info["width"], info["height"]), (0, 0, 0, 0)).save(clear := out.with_name("clear.png"))
     # not started again at a cut where the clips' colour tags differ: ffmpeg 9 then drops the pictures it has already read.
