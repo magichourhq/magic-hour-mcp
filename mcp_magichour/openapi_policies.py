@@ -42,10 +42,11 @@ API_TOOL_METADATA = {
     ("GET", "/v1/account"): (
         "get_account_info",
         "Get account info",
-        "Returns credit balance and subscription details for the connected account. Use to inspect "
-        "account information before choosing generation settings. Use tier, not the subscription "
-        "name or credit balance, for plan access. Read-only; this is not a request-specific cost "
-        "quote or model-eligibility check.",
+        "Returns credit balance and subscription details for the connected account. Check before "
+        "choosing generation settings. `tier` is the subscription level. It can stay `free` after a "
+        "qualifying credit pack purchase or successful Auto Reload unlocks Creator settings on "
+        "supported tools. Neither the balance nor Auto Reload status proves access. Read-only. "
+        "Does not quote a request or check model eligibility.",
     ),
     ("GET", "/v1/saved-items"): (
         "list_saved_items",
@@ -409,8 +410,9 @@ RESTYLE_STYLE_GUIDANCE = (
 )
 
 VIDEO_RESOLUTION_GUIDANCE = (
-    "Defaults to 480p on every plan. On Free, use 480p and do not ask about it: 720p and higher need a paid plan, a "
-    "qualifying credit pack purchase or a successful Auto Reload. On a paid plan only, if the user has not named a "
+    "Defaults to 480p on every plan. A paid plan, a qualifying credit pack purchase or a successful Auto Reload "
+    "unlocks 720p and higher. On Free without that access, use 480p and do not ask about it. "
+    "On a paid plan only, if the user has not named a "
     "resolution or told you to go ahead, ask once before making it whether they want 480p or 1080p, because a sharper "
     "version later is a new paid job. Higher resolutions cost more per started second, and the source video limits the "
     "output size."
@@ -472,10 +474,12 @@ GENERATION_PARAMETER_DESCRIPTIONS = {
     },
     "/v1/lip-sync": {
         ("resolution",): VIDEO_RESOLUTION_GUIDANCE,
-        ("style", "generation_mode"): "Select the lip-sync mode. Each started second is billed at the "
-        "selected resolution; `pro` costs twice the `standard` rate. Both `standard` and `pro` require "
-        "visible mouth movement in the opening seconds of the input video. `pro` requires a paid "
-        "account. For a still image, including a static image saved as video, use "
+        ("style", "generation_mode"): "Defaults to `lite`. To quote a clip, round its length up to whole "
+        "seconds and multiply by the rate for that mode and resolution at "
+        "https://docs.magichour.ai/tools/video/lip-sync#pricing. If you can't check the rate, share "
+        "the link. Both `standard` and `pro` require visible mouth movement in the opening seconds "
+        "of the input video. `pro` requires a paid plan, a qualifying credit pack purchase or a "
+        "successful Auto Reload. For a still image, including a static image saved as video, use "
         "`create_talking_photo` with the original image and audio.",
     },
     "/v1/face-swap": {
@@ -510,6 +514,8 @@ VIDEO_QUOTE_TOOLS = {
     "create_video_from_image": "image-to-video",
     "create_video_from_text": "text-to-video",
     "edit_video": "ai-video-editor",
+    "replace_character_in_video": "character-replace",
+    "swap_face_in_video": "face-swap",
 }
 SHORTER_VIDEO_GUIDANCE = (
     "If credits fall short and estimate_video is available, price one shorter supported duration "
@@ -531,7 +537,12 @@ _FREE_VIDEO_CAP = (
     "successful Auto Reload, " + _FREE_CAP_TAIL.removesuffix(_FREE_LONGER_REQUEST) + " For a longer video call plan_film when it is "
     "listed: it makes up to 100 seconds from several clips, on a Free plan too, so do not ask the user to shorten theirs."
 )
+_SWAP_QUOTE = (
+    "When using estimate_video, quote the same start_seconds, end_seconds and settings. "
+    f"If estimated_credits exceeds get_account_info.credits, explain the gap. {SHORTER_VIDEO_GUIDANCE}"
+)
 FREE_DURATION_GUIDANCE = {
+    "/v1/face-swap": _SWAP_QUOTE,
     "/v1/text-to-video": _FREE_VIDEO_CAP,
     "/v1/image-to-video": _FREE_VIDEO_CAP,
     # The audio sets this length.
@@ -542,10 +553,11 @@ FREE_DURATION_GUIDANCE = {
     + " Do not default to the source video's full length.",
     "/v1/character-replace": "Free plans are currently limited to 10 seconds of clip "
     "(`end_seconds` minus `start_seconds`), " + _FREE_CAP_TAIL
-    + " Do not default to the source video's full length.",
+    + " Do not default to the source video's full length. " + _SWAP_QUOTE,
     # The recording sets this length.
-    "/v1/lip-sync": "Free plans are currently limited to 10 seconds of clip "
-    "(`end_seconds` minus `start_seconds`), " + _FREE_CAP_NOTE + "choose one within it." + _FREE_LONGER_REQUEST,
+    "/v1/lip-sync": "On Free without a qualifying credit pack purchase or successful Auto Reload, "
+    "the clip (`end_seconds` minus `start_seconds`) is limited to 10 seconds. This limit is "
+    + _FREE_CAP_NOTE + "choose one within it." + _FREE_LONGER_REQUEST,
 }
 # From the web app model config. Naming a model without a resolution asks for 720p, which Free cannot use.
 _FREE_VIDEO_MODELS = (
@@ -636,6 +648,10 @@ def apply_magic_hour_policies(openapi_spec: dict[str, Any]) -> dict[str, Any]:
 
 IMAGE_RESOLUTION_TOOLS = {"/v1/ai-image-generator": "generate_image", "/v1/ai-image-editor": "edit_image"}
 IMAGE_DEFAULT_MODELS = {"generate_image": "z-image-turbo", "edit_image": "nano-banana"}
+IMAGE_RESOLUTION_GUIDANCE = (
+    "On Free without a qualifying credit pack or successful Auto Reload, the limit is `640px` "
+    "even when `1k` costs the same. Ask before changing a requested size."
+)
 
 
 def sorted_resolutions(resolutions: set[str]) -> list[str]:
@@ -777,6 +793,12 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
             "Optional project name for identifying this output. Omit to use the API's default project name."
         )
 
+    if method == "GET" and path == "/v1/estimate/image":
+        additions.append(
+            "For `ai-image-generator` and `ai-image-editor`, omit `resolution` from both the estimate "
+            f"and the create request unless the user chose a size. {IMAGE_RESOLUTION_GUIDANCE}"
+        )
+
     if method == "POST" and path in {"/v1/ai-image-editor", "/v1/ai-image-generator"}:
         model = properties.get("model", {})
         if isinstance(model.get("description"), str):
@@ -792,7 +814,8 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
         resolution_guidance = "If the user asks for a resolution, pick a model whose supported resolutions include it. "
         if path == "/v1/ai-image-editor":
             resolution_guidance += (
-                f"`default` is {default_model} on paid plans. "
+                "`default` is qwen-image-2.1 on paid plans, or nano-banana with more than 3 input images or a saved item. "
+                "Name a model for `2k` or `4k`. "
                 "The API chooses and validates the default model for the account's plan. "
             )
         elif default_resolutions:
@@ -803,7 +826,7 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
         if resolution_guidance not in model.get("description", ""):
             model["description"] = resolution_guidance + model.get("description", "")
         resolution = properties.get("resolution", {})
-        note = "Omit unless explicitly requested. Free plans support 640px. Model support alone does not grant plan access. "
+        note = f"Omit unless explicitly requested. {IMAGE_RESOLUTION_GUIDANCE} "
         if not resolution.get("description", "").startswith(note):
             resolution["description"] = note + resolution.get("description", "")
         if path == "/v1/ai-image-generator":
@@ -846,7 +869,13 @@ def _apply_operation_policy(*, path: str, method: str, operation: dict[str, Any]
             "submitting them. Credit balance alone does not establish eligibility or affordability."
         )
         quote_tool = VIDEO_QUOTE_TOOLS.get(metadata[0]) if metadata else None
-        if quote_tool:
+        if quote_tool in {"character-replace", "face-swap"}:
+            # The likeness and subject selection rules leave little of Claude Code's 2048 bytes.
+            guidance += (
+                f" On Free with Auto Reload off, first call estimate_video with tool='{quote_tool}' "
+                "if listed. Do not submit over budget."
+            )
+        elif quote_tool:
             guidance += (
                 " On Free with Auto Reload disabled, if estimate_video is listed, call it before submitting "
                 f"with tool='{quote_tool}' and the same pricing inputs. If estimated_credits exceeds "

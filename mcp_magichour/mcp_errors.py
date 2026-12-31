@@ -26,6 +26,12 @@ from .openapi_policies import (
 )
 
 
+_LOCAL_UPLOAD = (
+    "For local files, use get_upload_urls if available. PUT the file bytes to upload_url. "
+    "Use the matching file_path only after the upload succeeds. "
+)
+
+
 class APIErrorRecoveryMiddleware(Middleware):
     """Give canonical API rejections a recovery action without retrying requests."""
 
@@ -65,7 +71,7 @@ class APIErrorRecoveryMiddleware(Middleware):
                                 "Nothing was generated or charged. Explain that the connected account lacks credits. "
                                 "State the shortfall if the API reports it. "
                                 "Call create_credit_checkout with the reported shortfall, if any, and lead with its checkout_url as [Add credits]. "
-                                "If that call fails, link https://magichour.ai/pricing#credit-pack. "
+                                "If that call fails, link https://magichour.ai/pricing?section=credit-pack#credit-pack. "
                                 "If the user asks about a subscription, show https://magichour.ai/pricing. "
                                 "Ask them to use the same Magic Hour account and return here to continue. "
                                 "On Free, a qualifying pack purchase or successful Auto Reload also gives Creator-level model and resolution access on supported MCP tools. "
@@ -123,9 +129,10 @@ class APIErrorRecoveryMiddleware(Middleware):
                             elif code == "unprocessable_entity" and _has_local_asset_path(context.message.arguments):
                                 next_action += (
                                     " Local sandbox paths such as /mnt/data/... are not uploaded API assets; "
-                                    "this server cannot read the client's sandbox. Remove the local path and use the "
-                                    "tool's named attachment field if it supports the file. Otherwise, for a native image attachment, "
-                                    "call upload_chatgpt_image(image=<attachment>); for video or audio, call "
+                                    "this server cannot read the client's sandbox. Remove the local path. "
+                                    + _LOCAL_UPLOAD
+                                    + "In ChatGPT, use the tool's named attachment field if available. If it isn't, "
+                                    "call upload_chatgpt_image(image=<attachment>) for an image. For video or audio, call "
                                     "upload_chatgpt_media with the attachment in file and media_type set to video "
                                     "or audio to match the attachment. "
                                     "Replace each local asset path with that upload's returned file_path. "
@@ -169,6 +176,9 @@ def _apply_credit_recovery(error: dict, body: dict, *, openai: bool) -> None:
         value = body.get(field)
         if type(value) in (int, float) and (field != "credits_required" or value > 0):
             error[field] = value
+    for field in ("model", "resolution"):
+        if isinstance(body.get(field), str):
+            error[field] = body[field]
 
     # The API message can suggest a purchase even while a refill is processing.
     match body.get("next_action"):
@@ -375,6 +385,23 @@ def install_structured_tool_errors(
                     error,
                 )
             detail, data = _validation_detail(detail_error)
+            if "source_face" in file_fields and detail_error.validator in {"required", "minItems"}:
+                source = ASSET_FIELDS["image"][request.params.name]["source_face"]
+                args = request.params.arguments or {}
+                if data["field_path"] == ["assets", "face_mappings"]:
+                    detail = data["next_action"] = (
+                        "Keep individual-faces mode. Supply at least one entry in assets.face_mappings "
+                        "with the selected face's path from get_face_detection_results as original_face "
+                        "and the replacement portrait as new_face."
+                    )
+                elif data["field_path"] == ["assets", source] or (
+                    data["field_path"] == ["assets"] and ("target_image" in args or "video" in args)
+                ):
+                    detail = data["next_action"] = (
+                        "To change only selected faces, set assets.face_swap_mode to individual-faces "
+                        "and use assets.face_mappings. The default changes every face and requires "
+                        f"assets.{source} or a source_face attachment in ChatGPT. Preserve the requested selection."
+                    )
             if request.params.name in {"upload_chatgpt_image", "upload_chatgpt_media"}:
                 field = file_fields[0]
                 args = request.params.arguments or {}
@@ -410,21 +437,46 @@ def install_structured_tool_errors(
                 any(field in file_fields for field in data["field_path"][:1])
                 or error.validator in {"anyOf", "oneOf"} and data["field_path"][:1] in ([], ["assets"])
             ):
-                next_action = (
-                    "Choose the file again using the ChatGPT attachment picker, "
-                    "or use an existing Magic Hour file path. Keep the requested settings."
-                )
                 upload = (
                     upload_first(request.params.name, str(error.absolute_path[0]))
                     if error.validator == "type" and isinstance(error.instance, str)
                     and not is_saved_path(error.instance) and is_openai_request(request.params)
                     else None
                 )
+                field = next(iter(data["field_path"]), "")
+                project_field = {"video": "id", "videos": "ids"}.get(field, f"{field}_id")
+                chatgpt = is_chatgpt_request(request.params)
                 if upload:
                     next_action = (
                         "Only the file's name arrived here, not the file. Do not ask the user yet. "
                         f"Call {upload}, then call {request.params.name} again with the returned file_path in this same field. "
                         "Keep the requested settings. Ask the user to attach the file again only if that upload fails."
+                    )
+                elif project_field in validator.schema.get("properties", {}):
+                    next_action = (
+                        "Pass completed video project IDs from this account in ids, in playing order. "
+                        if project_field == "ids"
+                        else f"Pass the ID of a completed project on this account in {project_field}. "
+                    )
+                    if field in ("video", "videos"):
+                        if not chatgpt:
+                            next_action += _LOCAL_UPLOAD
+                        next_action += (
+                            "For an uploaded video, call import_video(video_file_path=<file_path>) once. "
+                            "Wait for completion and reuse the returned ID. "
+                        )
+                    if chatgpt:
+                        next_action += f"For a new file, use the ChatGPT picker and pass the attachment in {field} instead. "
+                    next_action += "Keep the requested settings."
+                elif chatgpt:
+                    next_action = (
+                        "Choose the file again using the ChatGPT attachment picker, or use an existing "
+                        "Magic Hour file path. Keep the requested settings."
+                    )
+                else:
+                    next_action = (
+                        "Reuse an existing Magic Hour file path. " + _LOCAL_UPLOAD
+                        + "For a chat attachment, choose the file again in the picker. Keep the requested settings."
                     )
                 data["next_action"] = next_action
                 detail = f"{detail} {next_action}"

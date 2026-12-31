@@ -357,8 +357,11 @@ export default function App() {
   const message = cardMessage({ project, status, tone, showVideoHint: type === "video" && waitingForResult && canReadProject });
 
   const openExternalLink = async (href: string) => {
-    if (chatGpt?.openExternal) await chatGpt.openExternal({ href, redirectUrl: false });
-    else if ((await app?.openLink({ url: href }))?.isError) throw new Error("External link rejected");
+    if (chatGpt?.openExternal) {
+      await chatGpt.openExternal({ href, redirectUrl: false });
+    } else if (!app || (await app.openLink({ url: href })).isError) {
+      throw new Error("External link rejected");
+    }
   };
 
   const openInMagicHour = async () => {
@@ -576,10 +579,15 @@ export default function App() {
     openDraft: canOpenDraft ? openDraft : undefined,
     openInMagicHour: canOpenInMagicHour ? openInMagicHour : undefined,
   });
-  const showFollowUps = followUps.visible.length > 0 || followUps.more.length > 0;
+  const isPlannedClip = type === "video" && status === "complete" && /^(Part \d+ of \d+|Source clip)$/.test(name);
+  const moreFollowUps = isPlannedClip ? [...followUps.visible, ...followUps.more] : followUps.more;
+  const moreMenu = <MoreMenu key={`${projectId}:${downloadUrl ? new URL(downloadUrl).pathname : ""}`} items={moreFollowUps} disabled={openingDraft} />;
 
   const hasImageOutputs = urls.length > 1 && type === "image";
   const compared = hasImageOutputs ? comparedOutputs : null;
+  const { width, height } = project;
+  const videoRatio = type === "video" && status === "complete" && typeof width === "number" && typeof height === "number" && width > 0 && height > width
+    ? width / height : undefined;
   const previewOf = (url: string | null, label: string) => (
     <Preview
       key={`${projectId}:${project.project_type}:${url ? new URL(url).pathname : ""}`}
@@ -653,11 +661,14 @@ export default function App() {
     const showPlans = checkOnly && !reason;
     const showBalance = checkOnly || paymentFailed;
     const creditMessage = result.creditStatus?.heading ?? creditShortfall(shortfall);
-    const creditFeedback = showBalance ? result.creditStatus?.feedback : draftFeedback;
+    const creditFeedback = result.creditStatus?.feedback;
 
-    function updateCreditStatus(update: { available: number } | { error: string }) {
+    function updateCreditStatus(update: { available: number } | { error: string } | null) {
       setResult(current => {
         if (current.contextRevision !== result.contextRevision) return current;
+        if (update === null) {
+          return { ...current, creditStatus: undefined };
+        }
         const creditStatus = "error" in update
           ? { ...current.creditStatus, feedback: update.error }
           : checkedBalance(apiError.credits_required, update.available);
@@ -692,22 +703,25 @@ export default function App() {
 
     const addCredits = async () => {
       if (openingDraft) return;
+      updateCreditStatus(null);
       setOpeningDraft(true);
       // Stamped like the wait reads so a host echo of this result cannot replace the card.
       const checkout = await app?.callServerTool({ name: "create_credit_checkout", arguments: shortfall ? { credit_shortfall: shortfall } : {}, _meta: { [UI_READ_ORIGIN]: readOrigin } }).catch(() => null);
       const checkoutUrl = checkout?.isError ? null : optionalText(record(checkout?.structuredContent).checkout_url);
       const prefilled = Boolean(checkoutUrl?.startsWith("https://pay.magichour.ai/"));
       if (!prefilled) captureUiError("checkout_fallback");
-      const href = prefilled && checkoutUrl ? checkoutUrl : "https://magichour.ai/pricing#credit-pack";
+      const href = prefilled && checkoutUrl ? checkoutUrl : "https://magichour.ai/pricing?section=credit-pack#credit-pack";
       try {
-        await app?.openLink({ url: href });
+        await openExternalLink(href);
+      } catch {
+        updateCreditStatus({ error: "Could not open checkout. Check whether your app allows external links." });
       } finally {
         setOpeningDraft(false);
       }
     };
     const resume = async () => {
       const sent = await app?.sendMessage({ role: "user", content: [{ type: "text", text: "Check the connected account's balance and eligibility for the same request. Keep the same inputs and settings." }] }).catch(() => null);
-      setDraftFeedback(sent && !sent.isError ? null : "Could not continue. Ask ChatGPT to continue with the same request.");
+      updateCreditStatus(sent && !sent.isError ? null : { error: "Could not check eligibility. Ask in chat to check the same request." });
     };
     return (
       <main className="card" aria-live="polite">
@@ -758,7 +772,7 @@ export default function App() {
 
   return (
     <main className="card" aria-live="polite">
-      <section className="preview" aria-label="Generated media preview">
+      <section className="preview" style={{ aspectRatio: videoRatio }} aria-label="Generated media preview">
         {compared
           ? <CompareView>
             {compared.map((output, position) => (
@@ -817,7 +831,7 @@ export default function App() {
             </select>
           </label>
         )}
-        <div className="toolbar">
+        <div className={isPlannedClip ? "toolbar clip-toolbar" : "toolbar"}>
           <details className="details">
             <summary>Details</summary>
             <dl className="detail-list">
@@ -829,19 +843,19 @@ export default function App() {
               <div className="detail"><dt>Outputs</dt><dd>{urls.length}</dd></div>
             </dl>
           </details>
+          {isPlannedClip && moreMenu}
           <div className="actions">
             {downloadUrl && <a className="action" href={downloadUrl} target="_blank" rel="noopener noreferrer" onClick={openDownload}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5" /></svg>
-              Download
+              {isPlannedClip ? "Download clip" : "Download"}
             </a>}
           </div>
         </div>
-        {showFollowUps && <div className="media-actions" role="group" aria-label="Follow-up actions">
+        {!isPlannedClip && (followUps.visible.length > 0 || moreFollowUps.length > 0) && <div className="media-actions" role="group" aria-label="Follow-up actions">
           {followUps.visible.map((action) => (
             <button key={action.id} className="action action-secondary" type="button" disabled={openingDraft} onClick={action.onClick}>{action.label}</button>
           ))}
-          {/** Keyed by the selected output's path, so picking another output closes the menu but a re-signed URL doesn't. */}
-          <MoreMenu key={`${projectId}:${downloadUrl ? new URL(downloadUrl).pathname : ""}`} items={followUps.more} disabled={openingDraft} />
+          {moreMenu}
         </div>}
         {draftFeedback && <p className="draft-feedback" role="status">{draftFeedback}</p>}
       </section>

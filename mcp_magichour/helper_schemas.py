@@ -32,6 +32,7 @@ AUDIO_WAIT_OUTPUT_SCHEMA = {
     "properties": {
         **PROJECT_WAIT_OUTPUT_SCHEMA["properties"],
         "duration_seconds": {"type": "number", "description": "Length of a completed WAV recording, such as a generated voice: create_talking_photo's end_seconds."},
+        "narration_warning": {"type": "string", "description": "When a recorded line may run past the next spoken beat or the end of the film."},
     },
 }
 

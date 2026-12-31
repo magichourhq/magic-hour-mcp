@@ -245,8 +245,8 @@ AI UGC Ad Generator
   - `image_file_path` (string, required): Prepared image to animate. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
 - `script` (string, required): The words the actor should speak. Character limits apply after trimming: * kling-3.0: 2304 characters. * ltx-2.5: 9804 characters. * veo3.1: 2500 characters. LTX and Kling dialogue wrappers count toward their model...
 - `end_seconds` (number, required) range=[1,None]: Video duration in seconds. Supported values by model: * kling-3.0: 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 seconds. * ltx-2.5: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60 seconds. * veo3.1:...
-- `model` (string, optional) enum=['kling-3.0', 'ltx-2.5', 'veo3.1']: Defaults to kling-3.0 on paid plans and ltx-2.5 on free plans.
-- `resolution` (string, optional) enum=['480p', '720p', '1080p']: Defaults to 720p on paid plans and 480p on free plans. Unsupported model/resolution combinations and resolutions unavailable for your plan are rejected.
+- `model` (string, optional) enum=['kling-3.0', 'ltx-2.5', 'veo3.1']: Defaults to kling-3.0 with a paid plan, a qualifying credit pack purchase or a successful Auto Reload. Otherwise, the default is ltx-2.5.
+- `resolution` (string, optional) enum=['480p', '720p', '1080p']: Defaults to 720p with a paid plan, a qualifying credit pack purchase or a successful Auto Reload. Otherwise, the default is 480p. The API rejects resolutions unavailable for your model or account.
 
 **Response 200:**
 - `id` (string, required): Unique ID of the video. Use it with the [Get video Project API](https://docs.magichour.ai/api-reference/video-projects/get-video-details) to fetch status and downloads.
@@ -264,8 +264,8 @@ AI Video Editor
 - `name` (string, optional) default=Video Editor - dateTime: Give your video a custom name for easy identification.
 - `start_seconds` (number, optional) default=0 range=[0,None]: Start time of your clip (seconds). Must be ≥ 0.
 - `end_seconds` (number, required) range=[0.1,None]: End time of your clip in seconds. Must be greater than `start_seconds`. Allowed duration depends on model: `gemini-omni-1.2`: 3-15s, `wan-3.0`: 2-15s, `happywan`: 2-44s, `ltx-2.5`: 0.5-60s (30s at 1080p), `kling-4.0`:...
-- `model` (string, optional) enum=['gemini-omni-1.1', 'gemini-omni-1.2', 'wan-3.0', 'happywan', 'ltx-2.5', 'kling-4.0', 'gemini-omni', 'ltx-2.3']: The AI model to use for video editing. Defaults to `ltx-2.5` on free tiers and `gemini-omni-1.2` on paid tiers.
-- `resolution` (string, optional) enum=['360p', '480p', '720p', '1080p', '4k']: Output resolution. Defaults to `480p` for free tier and `720p` for paid. Supported per model: `gemini-omni-1.2`: 360p, 720p, 1080p, 4k; `wan-3.0`: 480p, 720p, 1080p; `happywan`: 480p, 720p, 1080p; `ltx-2.5`: 480p, 720p,...
+- `model` (string, optional) enum=['gemini-omni-1.1', 'gemini-omni-1.2', 'wan-3.0', 'happywan', 'ltx-2.5', 'kling-4.0', 'gemini-omni', 'ltx-2.3']: Defaults to `gemini-omni-1.2` with a paid plan, a qualifying credit pack purchase or a successful Auto Reload. Otherwise, the default is `ltx-2.5`.
+- `resolution` (string, optional) enum=['360p', '480p', '720p', '1080p', '4k']: Defaults to `720p` with a paid plan, a qualifying credit pack purchase or a successful Auto Reload. Otherwise, the default is `480p`. If that resolution is unavailable for the selected model, the API uses the lowest...
 - `style` (object, required):
   - `prompt` (string, required): The prompt used to edit the video.
 - `references` (array, optional): Name references without @ and refer to them as @name in style.prompt. Names must be unique, ignoring case. Maximum 10 references total. Omit for no references.
@@ -363,7 +363,7 @@ Audio-to-Video
 - `name` (string, optional) default=Audio to Video - dateTime: Give your video a custom name for easy identification.
 - `start_seconds` (number, optional) default=0 range=[0,None]: Start time of your clip (seconds). Must be ≥ 0.
 - `end_seconds` (number, required) range=[0.1,None]: End time of your clip (seconds). Must be greater than start_seconds.
-- `resolution` (string, optional) enum=['480p', '720p', '1080p']: Output video resolution. Defaults to `720p` on paid tiers and `480p` on free tiers.
+- `resolution` (string, optional) enum=['480p', '720p', '1080p']: Defaults to `720p` with a paid plan, a qualifying credit pack purchase or a successful Auto Reload. Otherwise, the default is `480p`.
 - `assets` (object, required): Provide the audio file and an optional reference image.
   - `audio_file_path` (string, required): The path of the audio file. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
   - `image_file_path` (string, optional): Reference image for the initial frame of the video. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
@@ -448,11 +448,14 @@ Estimate video credits
 - `model` (query, optional): The `model` of the create request. Used by `image-to-video`, `text-to-video`, `ai-ugc-ad`, `ai-video-editor`, `character-replace`. `image-to-video` and `text-to-video` default to `default`, the model the create request picks for your plan, resolution and duration. For `ai-video-editor`, omit the...
 - `resolution` (query, optional): The `resolution` of the create request. Used by `image-to-video`, `text-to-video`, `ai-ugc-ad`, `ai-video-editor`, `character-replace`, `audio-to-video`, `ai-video-translator`, `ai-video-upscaler`, `face-swap`. `image-to-video`, `text-to-video`, `ai-video-editor` and `character-replace` default to...
 - `audio` (query, optional): The `audio` of the create request. Used by `image-to-video`, `text-to-video`. Defaults to `false`.
+- `has_references` (query, optional): Whether the create request sends `references`. If any is a video, set `has_video_reference` instead, which implies this and prices the video input. Used by `text-to-video`, where it can change the model that `default` selects. Defaults to `false`.
 - `mode` (query, optional): The `style.mode` of the create request. Used by `character-replace`. Defaults to `replace`.
 - `has_video_reference` (query, optional): Whether any of the create request's `references` is a video. Used by `text-to-video`. Defaults to `false`.
 
 **Response 200:**
 - `estimated_credits` (integer, required): Credits a create request with these fields charges.
+- `model` (string, optional): Model used for `estimated_credits`. Only returned for `image-to-video` and `text-to-video`.
+- `resolution` (string, optional): Resolution used for `estimated_credits`. Only returned for `image-to-video` and `text-to-video`.
 
 #### POST /v1/face-swap
 `operationId: faceSwap.createVideo`
@@ -466,7 +469,7 @@ Face Swap Video
 - `name` (string, optional) default=Face Swap - dateTime: Give your video a custom name for easy identification.
 - `resolution` (string, optional) enum=['480p', '720p', '1080p', '4k'] default=480p: Defaults to 480p. 720p and higher require a paid plan, a qualifying credit pack purchase or a successful Auto Reload. Each started second is billed at the selected resolution. The source video limits output resolution.
 - `start_seconds` (number, required) range=[0,None]: Start time of your clip (seconds). Must be ≥ 0.
-- `end_seconds` (number, required) range=[0.1,None]: End time of your clip (seconds). Must be greater than start_seconds.
+- `end_seconds` (number, required) range=[0.1,None]: End time of your clip (seconds). Must be greater than start_seconds and no later than the end of the video.
 - `style` (object, optional): Style of the face swap video.
   - `version` (string, optional) enum=['v1', 'v2', 'default']: * `v1` - May preserve skin detail and texture better, but weaker identity preservation. * `v2` - Faster, sharper, better handling of hair and glasses. stronger identity preservation. * `default` - Use the version we...
 - `assets` (object, required): Provide the assets for face swap. For video, The `video_source` field determines whether `video_file_path` or `youtube_url` field is used
@@ -497,9 +500,9 @@ Image-to-Video
 - `end_seconds` (number, required) range=[1,60]: Output duration in seconds. On Free, choose up to 10 seconds unless you've bought a qualifying credit pack or completed an Auto Reload. The selected model must also support the duration.
 - `model` (string, optional) enum=[27 values, e.g. ['default', 'minimax-h3', 'kling-4.5-preview', 'kling-4.0', 'kling-3.0', 'ltx-2.5'], ...] default=default: The AI model to use for video generation.
 - `resolution` (string, optional) enum=['360p', '480p', '720p', '1080p', '4k']: If you omit the resolution and legacy quality settings, the API uses `720p` for models that support it and the lowest supported resolution for other models. On Free before a qualifying credit pack purchase or successful...
-- `audio` (boolean, optional): Whether to include audio in the video. Defaults to `false` if not specified.
+- `audio` (boolean, optional): Set to `true` to generate sound. For current model names, audio defaults to `false` even if `style.prompt` includes dialogue.
 - `style` (object, optional): Attributed used to dictate the style of the output
-  - `prompt` (string, optional): The prompt used for the video. Maximum length depends on the model that runs, in characters:
+  - `prompt` (string, optional): Describe the scene. For dialogue or narration, choose a model that supports audio and set `"audio": true` at the top level. The model determines the character limit.
 - `assets` (object, required): Provide the assets for image-to-video.
   - `image_file_path` (string, required): The path of the image file. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
   - `end_image_file_path` (string, optional): The image to use as the last frame of the video.
@@ -548,9 +551,9 @@ Text-to-Video
 - `aspect_ratio` (string, optional) enum=['16:9', '9:16', '1:1']: Determines the aspect ratio of the output video.
 - `resolution` (string, optional) enum=['360p', '480p', '720p', '1080p', '4k']: If you omit the resolution and legacy quality settings, the API uses `720p` for models that support it and the lowest supported resolution for other models. On Free before a qualifying credit pack purchase or successful...
 - `model` (string, optional) enum=[27 values, e.g. ['default', 'minimax-h3', 'kling-4.5-preview', 'kling-4.0', 'kling-3.0', 'ltx-2.5'], ...] default=default: The AI model to use for video generation.
-- `audio` (boolean, optional): Whether to include audio in the video. Defaults to `false` if not specified.
+- `audio` (boolean, optional): Set to `true` to generate sound. For current model names, audio defaults to `false` even if `style.prompt` includes dialogue.
 - `style` (object, required):
-  - `prompt` (string, required): The prompt used for the video. Maximum length depends on the model that runs, in characters:
+  - `prompt` (string, required): Describe the scene. For dialogue or narration, choose a model that supports audio and set `"audio": true` at the top level. The model determines the character limit.
 - `references` (array, optional): Name references without @ and refer to them as @name in style.prompt. Names must be unique, ignoring case. Maximum 50 references total. Omit for no references.
   items:
     - `name` (string, required):
@@ -890,7 +893,7 @@ Estimate image credits
 
 **Path Parameters:**
 - `tool` (query, required): The create endpoint to price, named by its path. For example `ai-image-editor` for `POST /v1/ai-image-editor`.
-- `model` (query, optional): The `model` of the create request. Used by `ai-image-generator`, `ai-image-editor`. Omit it or pass `default` to price the model the create request uses for your plan.
+- `model` (query, optional): The `model` of the create request. Used by `ai-image-generator`, `ai-image-editor`. Omit it or pass `default` for your plan's default model. For `ai-image-editor`, that can overestimate the charge, so name a model.
 - `resolution` (query, optional): The `resolution` of the create request. Used by `ai-image-generator`, `ai-image-editor`, `body-swap`, `head-swap`, `face-swap-photo`. One of `640px`, `1k`, `2k`, `4k`. `ai-image-generator` and `ai-image-editor` default to the resolution the create request uses for your model and plan.
 - `image_count` (query, optional): The `image_count` of the create request. Used by `ai-image-generator`, `ai-image-editor`. Defaults to 1.
 - `scale_factor` (query, optional): The `scale_factor` of the create request. Used by `ai-image-upscaler`. One of `2`, `4`.
@@ -933,7 +936,7 @@ Head Swap
 
 **Request Body:**
 - `name` (string, optional) default=Head Swap - dateTime: Give your image a custom name for easy identification.
-- `resolution` (string, optional) enum=['640px', '1k', '2k']: 1k and 2k require a paid account. This setting overrides `max_resolution`.
+- `resolution` (string, optional) enum=['640px', '1k', '2k']: Use `640px` or omit all size settings for Qwen Image 2.1. It keeps the body image's shape with a 640px long edge. In group photos it targets the largest detected person, and other people may also change. `1k` and `2k`...
 - `assets` (object, required): Provide the body and head images for head swap
   - `body_file_path` (string, required): Image that receives the swapped head. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
   - `head_file_path` (string, required): Image of the head to place on the body. Use one of these [input file options](https://docs.magichour.ai/integration/inputs-and-outputs#input-files).
@@ -973,7 +976,7 @@ Get image details
 - `name` (string, required): The name of the image.
 - `status` (string, required) enum=['draft', 'queued', 'rendering', 'complete', 'error', 'canceled']: The status of the image.
 - `image_count` (integer, required): Number of images generated
-- `type` (string, required): The type of the image project. Possible values are FACE_EDITOR, AI_IMAGE_EDITOR, GENERATIVE_FILL, AI_SELFIE, AI_HEADSHOT, AI_INFLUENCER, AI_IMAGE, AI_MEME, CLOTHES_CHANGER, BACKGROUND_REMOVER, FACE_SWAP, IMAGE_UPSCALER,...
+- `type` (string, required): The type of the image project. Possible values are FACE_EDITOR, AI_IMAGE_EDITOR, GENERATIVE_FILL, URL_TO_AD, AI_SELFIE, AI_HEADSHOT, AI_INFLUENCER, AI_IMAGE, AI_MEME, CLOTHES_CHANGER, BACKGROUND_REMOVER, FACE_SWAP,...
 - `created_at` (string, required):
 - `enabled` (boolean, required): Whether this resource is active. If false, it is deleted.
 - `credits_charged` (integer, required): The amount of credits deducted from your account to generate the image. We charge credits right when the request is made.

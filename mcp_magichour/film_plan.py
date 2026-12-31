@@ -363,11 +363,13 @@ def plan(story: FilmStory) -> dict[str, Any]:
     total, sound, starts = sum(clip["seconds"] for clip in clips), [], [sum(b.seconds for b in story.beats[:n]) for n in range(len(story.beats))]
     spoken = [(n + 1, starts[n], beat.says) for n, beat in enumerate(story.beats) if beat.says]   # each line starts with its beat
     lines = [line for line in spoken if not story.beats[line[0] - 1].said_by]   # the narrator's; a character's are in their clip
+    narration_slots: dict[int, int] = {}
     ends = {i: starts[group[-1]] + story.beats[group[-1]].seconds for group in groups for i in group}   # beat -> the second its clip ends
     where = {i: (c + 1, starts[i] - starts[group[0]]) for c, group in enumerate(groups) for i in group}   # beat -> its clip, seconds into it
     spoken_captions: list[dict[str, Any]] = []
     for (n, at, says), (_, until, _) in zip(spoken, [*spoken[1:], (0, total, "")]):
         if not story.beats[n - 1].said_by:
+            narration_slots[n] = until - at
             if (lasts := round(narrator_seconds(says) + 0.3, 1)) > until - at:
                 parts, unit = (says, "characters") if any(re.search(letters, says) for letters, _ in SLOW_LETTERS) else (says.split(), "words")
                 problems.append(f"Beat {n}'s line takes the narrator about {lasts:.1f} s, and there are {until - at} s before the next line or the end. "
@@ -398,9 +400,15 @@ def plan(story: FilmStory) -> dict[str, Any]:
             problems.append(f"Beat {n + 1} has captions and no line in says. Text of its own goes in words.")
     if problems:
         return {"ok": False, "problems": problems}
-    for n, at, says in lines:
-        sound.append({"for": f"the line of beat {n}", "tool": "ai_voice_generator_create_audio", "arguments": {
-            "style": {"prompt": says, "voice_name": story.voice or f"<the id of one voice, the same for every line. {VOICES}>"}}})
+    for n, _, says in lines:
+        sound.append({
+            "for": f"the line of beat {n}",
+            "tool": "ai_voice_generator_create_audio",
+            "arguments": {"style": {
+                "prompt": says, "voice_name": story.voice or f"<the id of one voice, the same for every line. {VOICES}>"}},
+            "wait": {"tool": "wait_for_audio_project", "arguments": {
+                "id": f"<id for the line of beat {n}>", "narration_slot_seconds": narration_slots[n]}},
+        })
     last: dict[str, Any] = {"ids": [f"<id of clip {clip['clip']}>" for clip in clips]}
     if talkers:
         last["clips_talk"] = [n + 1 for n, group in enumerate(groups) if any(story.beats[i].said_by for i in group)]
@@ -429,13 +437,18 @@ def plan(story: FilmStory) -> dict[str, Any]:
         sound.append({"for": "music_id", "tool": "generate_music", "arguments": {
             "duration": min(300, max(15, round(total * MUSIC_LONGER[0]) + MUSIC_LONGER[1])), "style": {"prompt": story.music, "instrumental": True}}})
         last["music_id"] = "<id from generate_music>"
+    assembled = len(clips) > 1 or sound or texts or story.own_music or talkers
+    for clip in clips if assembled else []:
+        for step in clip["steps"]:
+            if step["tool"].startswith("create_video_"):
+                step["arguments"]["name"] = f"Part {clip['clip']} of {len(clips)}" if len(clips) > 1 else "Source clip"
     return {
         "ok": True, "seconds": total, "clips": clips, "sound": sound, "warnings": warnings,
-        "assemble": {"tool": "assemble_film", "arguments": last} if len(clips) > 1 or sound or texts or story.own_music or talkers else None,
+        "assemble": {"tool": "assemble_film", "arguments": last} if assembled else None,
         "how": (
             ("Make the footage clips first: trim_video keeps only what the video has, so if one comes out shorter than its beat, "
              "plan again with that length before anything is generated. " if any(b.footage for b in story.beats) else "") +
-            "Make the clips: run each clip's steps, then wait_for_video_project, and keep its id. A clip whose steps take a frame "
+            "Make the clips: run each clip's steps with the supplied clip name, then wait_for_video_project, and keep its id. A clip whose steps take a frame "
             "of another clip needs that clip finished; the others can be made at the same time. Look at that clip first: where someone's clothes, hair or "
             "things came out unlike the prompt's words, change those words in the later clips' prompts to what it shows. "
             f"The clips name {FILM_MODEL}, which makes the cuts inside them; on a paid plan its default is 720p. A model the user chose "
@@ -444,7 +457,9 @@ def plan(story: FilmStory) -> dict[str, Any]:
             "else tell the user what would be lost and ask. "
             + (f"If a chosen model makes no sound, nobody would be heard: tell the user, and keep {FILM_MODEL} unless they want that. " if talkers else
                "If a chosen model makes no sound, drop audio. ") +
-            "Run the sound steps and wait_for_audio_project. Then call assemble, if there is one, with the ids filled in and "
+            "Run the sound steps and wait_for_audio_project. "
+            + ("Use each narration step's wait arguments when checking that line. " if lines else "") +
+            "Then call assemble, if there is one, with the ids filled in and "
             "clips_talk listing every clip in which people speak, such as [1, 3], the user's footage included. "
             + ("Assemble with these texts only: words of yours that are not among them were left out because the captions are there. " if high else "")
             + (f"The user's music must last the film, {total} s; a shorter track stops early, so tell the user. " if story.own_music else "") +

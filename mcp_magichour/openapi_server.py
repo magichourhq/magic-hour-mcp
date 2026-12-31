@@ -12,12 +12,14 @@ import tempfile
 from base64 import b64encode
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager, nullcontext, suppress
+from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import quote, urlparse
 
 import httpx
 import mcp.types as mt
+from anyio import to_thread
 from fastmcp import FastMCP
 from fastmcp.apps import AppConfig, ResourceCSP
 from fastmcp.exceptions import ToolError
@@ -38,7 +40,7 @@ from pydantic import BaseModel, Field
 from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
-from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
@@ -308,13 +310,13 @@ def load_openapi_spec(path: str | os.PathLike[str] = DEFAULT_OPENAPI_PATH) -> di
         return json.load(spec_file)
 
 
-def build_api_client() -> httpx.AsyncClient:
+def build_api_client(*, retries: int = API_RETRIES) -> httpx.AsyncClient:
     return httpx.AsyncClient(
         base_url=os.getenv("MAGIC_HOUR_API_BASE_URL", DEFAULT_API_BASE_URL),
         auth=BearerPassthroughAuth(),
         headers={"User-Agent": MCP_USER_AGENT},
         timeout=API_TIMEOUT,
-        transport=httpx.AsyncHTTPTransport(retries=API_RETRIES, limits=API_LIMITS),
+        transport=httpx.AsyncHTTPTransport(retries=retries, limits=API_LIMITS),
     )
 
 
@@ -826,7 +828,8 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "and the film is set to one loudness. The clips are fitted to the first clip's shape and frame rate, "
             "and the film is saved at 1080p, ready to post (720p if longer than a minute). "
             "Words on screen are drawn last, spelled as given; so are captions of the narrator's lines and of what people say in the clips, in time with the voices. "
-            "Returns the new project id for wait_for_video_project. Does not generate media or spend credits."
+            "Returns the saved film with its download when ready, or its project id for wait_for_video_project if it is still being checked. "
+            "Does not generate media or spend credits."
         ),
         meta={"openai/fileParams": ["music"]},
         app=AppConfig(resource_uri=MCP_APP_VIEW_URI),
@@ -862,6 +865,17 @@ def register_custom_tools(mcp: FastMCP) -> None:
         talking = clips_talk if isinstance(clips_talk, list) else []
         if any(clip > len(ids) for clip in [*(line.clip for line in [*narration, *texts, *spoken]), *talking]):
             raise ToolError(f"A narration line, a text, a spoken line or clips_talk names a clip after the last one; there are {len(ids)}.")
+        for (i, first), (j, second) in itertools.combinations(enumerate(texts, 1), 2):
+            if first.clip != second.clip or first.place != second.place:
+                continue
+            start = max(first.at, second.at)
+            end = min(first.at + first.seconds, second.at + second.seconds)
+            if end - start > 0.01 + max(1e-9, 2 * math.ulp(end)):
+                raise ToolError(
+                    f"Titles {i} and {j} in texts overlap at the {first.place} of clip {first.clip} "
+                    f"from {start:g} to {end:g} seconds into the clip. Move one title to a different place or change its "
+                    "start time (at) or duration (seconds) so the titles do not overlap."
+                )
         if music_id and music:
             raise ToolError("Give either music_id, for a Magic Hour audio project, or music, for a ChatGPT attachment.")
         under = music_id or await _attachment(music, "audio")   # the attachment's bytes stand in for a project's file
@@ -886,7 +900,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
                     captions += [(at + times[0], at + times[-1], words, [at + t for t in times[:-1]]) for words, times in media_tools.word_times(voice, line.captions)]
                 except (ValueError, RuntimeError):   # the clip came out with nobody saying it, or with no sound
                     raise ValueError(f"No voice is heard in clip {line.clip} from {line.at:g} s on. Leave that line out of spoken, and tell the user it is not said there.") from None
-            if sounds or clips_talk:   # one sound track for the film: each line at its time, the music and the clips' sound under them
+            if sounds or clips_talk or media_tools.loudness(film) is not None:   # one sound track for the film: each line at its time, the music and the clips' sound under them
                 total = media_tools.probe(film)["seconds"]
                 lines = [(file, sum(lengths[:line.clip - 1]) + line.at) for file, line in zip(sounds, narration)]
                 if any(at >= total for _, at in lines):
@@ -918,12 +932,17 @@ def register_custom_tools(mcp: FastMCP) -> None:
                 # no later than its clip's end, so a clip that came out short does not overlap the next one's words; rounded as
                 # the overlay times are, so words that end as the next start do not overlap by a float error
                 at = sum(lengths[:t.clip - 1]) + t.at
-                drawn.append({"text": t.text, "place": t.place, "size": t.size, "start_seconds": round(at, 2),
-                              "end_seconds": round(min(at + t.seconds, sum(lengths[:t.clip])), 2)})
+                end = min(at + t.seconds, sum(lengths[:t.clip]))
+                cuts = media_tools.cut_times(film, max(0.0, at - 1), at + 1) if t.at else []
+                cut = min(cuts, key=lambda cut: abs(cut - at), default=at)
+                drawn.append({"text": t.text, "place": t.place, "size": t.size, "start_seconds": round(cut if at < cut <= end - 1 else at, 2),
+                              "end_seconds": round(end, 2)})
             # 1080p, whatever the clips: TikTok takes no ad under 540 px wide, and most clips are 480p. A long film at 1080p nears the hosted server's time limit
-            return media_tools.add_text(film, drawn, out, short_side=1080 if shape["seconds"] <= 65 else 720)
+            return media_tools.add_text(film, drawn, out, short_side=1080 if shape["seconds"] <= 65 else 720, copy_audio=True,
+                                        marked=any(media_tools.probe(clip)["marked"] for clip in clips))
         sounds = [*(line.id for line in narration), *([under] if under else [])]
-        return {**await _edit_video(ids, None, edit, [("audio", one) for one in sounds], name="Film"), "to_change": FILM_CHANGES}
+        saved = await _edit_video(ids, None, edit, [("audio", one) for one in sounds], name="Film")
+        return {**saved, "to_change": FILM_CHANGES}
 
     @mcp.resource(
         MCP_APP_VIEW_URI,
@@ -1084,6 +1103,10 @@ def register_custom_tools(mcp: FastMCP) -> None:
         include_inline_downloads: Annotated[bool, Field(description="Whether to include image or audio previews for completed projects. Download URLs remain available if preview fetching fails.")] = True,
         max_inline_downloads: Annotated[int, Field(description="Maximum number of previews to include. Zero or negative disables previews; previews share an 8 MiB total limit.")] = 4,
         max_bytes_per_download: Annotated[int, Field(description="Positive maximum raw bytes per preview, capped by the remaining 8 MiB total budget. Larger outputs remain available by URL.")] = DEFAULT_MEDIA_FETCH_MAX_BYTES,
+        narration_slot_seconds: Annotated[float, Field(ge=0, allow_inf_nan=False, description=(
+            "For a planned narration line, seconds from its start to the next spoken beat or film end. "
+            "Omit or set to 0 to skip this timing check."
+        ))] = 0.0,
     ) -> ToolResult:
         result = await _wait_for_project_result(
             "audio",
@@ -1099,6 +1122,20 @@ def register_custom_tools(mcp: FastMCP) -> None:
             if seconds := await _recording_seconds(urls[0]):
                 result.structured_content["duration_seconds"] = seconds
                 result.content.append(TextContent(type="text", text=f"The recording is {seconds} s long."))
+            duration = result.structured_content.get("duration_seconds")
+            if (
+                narration_slot_seconds and len(urls) == 1
+                and result.structured_content.get("type") in ("VOICE_GENERATOR", "VOICE_CLONER")
+                and type(duration) in (float, int) and math.isfinite(duration)
+            ):
+                over = Decimal(str(duration)) - Decimal(str(narration_slot_seconds))
+                if over > Decimal("0.60"):
+                    warning = (
+                        f"The {duration:g} s recording runs {over:g} s past its {narration_slot_seconds:g} s narration slot. "
+                        "Check the end for trailing silence and preserve every spoken word. Ask the user before changing the timing or script."
+                    )
+                    result.structured_content["narration_warning"] = warning
+                    result.content.append(TextContent(type="text", text=warning))
         return result
 
     _register_media_fetch_tool(mcp, "image")
@@ -1309,7 +1346,8 @@ async def _upload_chatgpt_file(
         raise ToolError(f"{media_type.title()} transfer failed. Reattach the {media_type} and retry the upload.") from None
 
 
-async def _upload_file(api: httpx.AsyncClient, files: httpx.AsyncClient, media_type: ProjectType, extension: str, data: bytes | AsyncIterator[bytes]) -> str:
+async def _upload_file(api: httpx.AsyncClient, files: httpx.AsyncClient, media_type: ProjectType, extension: str,
+                       data: bytes | AsyncIterator[bytes] | Path) -> str:
     response = await api.post("/v1/files/upload-urls", json={"items": [{"type": media_type, "extension": extension}]})
     response.raise_for_status()
     item = response.json()["items"][0]
@@ -1317,9 +1355,22 @@ async def _upload_file(api: httpx.AsyncClient, files: httpx.AsyncClient, media_t
         item["upload_url"], urlparse(MCP_APP_MEDIA_ORIGIN).hostname,
         purpose="Magic Hour upload destination",
     )
-    uploaded = await files.put(item["upload_url"], content=data)
+    if isinstance(data, Path):
+        uploaded = await _put_file_from_disk(files, item["upload_url"], data)
+    else:
+        uploaded = await files.put(item["upload_url"], content=data)
     uploaded.raise_for_status()
     return item["file_path"]
+
+
+async def _put_file_from_disk(files: httpx.AsyncClient, url: str, path: Path) -> httpx.Response:
+    with path.open("rb") as file:
+        async def chunks() -> AsyncIterator[bytes]:
+            while chunk := await to_thread.run_sync(file.read, 256 * 1024):
+                yield chunk
+
+        headers = {"Content-Length": str(os.fstat(file.fileno()).st_size)}
+        return await files.put(url, content=chunks(), headers=headers)
 
 
 async def _from_project_video(
@@ -1438,15 +1489,16 @@ async def _edit_video(project_id: str | list[str | AttachedFile] | None, attache
     if project_id != []:   # a title card has no source
         _one_video(project_id, attached)
 
-    def make(video: Any, folder: Path) -> tuple[bytes, bytes, float]:
+    def make(video: Any, folder: Path) -> tuple[Path, bytes, float]:
         part = folder / "part.mp4"
         edit(video, part)
         seconds = media_tools.probe(part)["seconds"]
         if seconds < 0.1:   # the shortest video the import accepts
             raise ValueError(f"The kept part is {seconds:.2f} s long. Choose a range of at least 0.1 s.")
-        return part.read_bytes(), media_tools.first_frame(part, folder / "poster.jpg").read_bytes(), seconds
+        poster = media_tools.first_frame(part, folder / "poster.jpg").read_bytes()
+        return part.replace(output), poster, seconds
 
-    async def save(api: httpx.AsyncClient, files: httpx.AsyncClient, made: tuple[bytes, bytes, float]) -> dict[str, Any]:
+    async def save(api: httpx.AsyncClient, files: httpx.AsyncClient, made: tuple[Path, bytes, float]) -> dict[str, Any]:
         part, poster, seconds = made
         try:
             assets = {
@@ -1464,9 +1516,47 @@ async def _edit_video(project_id: str | list[str | AttachedFile] | None, attache
     source = await _attachment(attached, "video") if attached else project_id
     try:
         async with _pooled("api", build_api_client) as api, _pooled("files", build_files_client) as files:
-            return await save(api, files, await _from_project_video(api, files, source, make, also))
+            with tempfile.TemporaryDirectory() as folder:
+                output = Path(folder) / "part.mp4"
+                saved = await save(api, files, await _from_project_video(api, files, source, make, also))
     except ValueError as error:   # a start and end that select nothing
         raise ToolError(str(error)) from None
+    return await _saved_video_with_download(saved)
+
+
+async def _saved_video_with_download(saved: dict[str, Any]) -> dict[str, Any]:
+    """Keep the saved id even if the optional lookup stalls or fails."""
+    project_id = saved.get("id")
+    if not isinstance(project_id, str) or not project_id:
+        return saved
+
+    try:
+        async with build_api_client(retries=0) as api:
+            project = await asyncio.wait_for(_read_project(api, "video", project_id), timeout=0.75)
+        return _video_with_download(saved, project)
+    except Exception:
+        return saved
+
+
+def _video_with_download(saved: dict[str, Any], project: dict[str, Any]) -> dict[str, Any]:
+    if (
+        not isinstance(project, dict) or project.get("id") != saved["id"]
+        or project.get("status") != "complete" or project.get("error") is not None
+    ):
+        return saved
+    urls = _project_download_urls(project)
+    if not urls:
+        return saved
+    for url in urls:
+        _require_file_host(url, urlparse(MCP_APP_MEDIA_ORIGIN).hostname or "", purpose="Download")
+        parsed = urlparse(url)
+        if not parsed.path.strip("/") or not parsed.query or any(char.isspace() for char in url):
+            return saved
+
+    ready = {**_project_structured_content_for_agent(project), **saved, "status": "complete"}
+    ready.pop("download", None)
+    ready.pop("next_step", None)
+    return ready
 
 
 async def _import_video(path: str, name: str) -> dict[str, Any]:
@@ -2065,9 +2155,22 @@ async def glama_verification(_: Request) -> JSONResponse:
 
 
 class _AppAssets(StaticFiles):
+    async def get_response(self, path: str, scope) -> Response:
+        # ChatGPT can reopen saved widget HTML that references an earlier Vite build.
+        legacy_entry = re.fullmatch(r"assets/index-[A-Za-z0-9_-]{8}\.(js|css)", path)
+        if legacy_entry and scope["method"] in {"GET", "HEAD"}:
+            return RedirectResponse(
+                f"{MCP_APP_ASSET_PATH}/assets/project-result.{legacy_entry[1]}",
+                headers={"Cache-Control": "no-store"},
+            )
+        return await super().get_response(path, scope)
+
     def file_response(self, full_path, *args, **kwargs) -> Response:
         response = super().file_response(full_path, *args, **kwargs)
-        if Path(full_path).parent.name == "assets":  # Vite content-hashed filenames
+        asset = Path(full_path)
+        if asset.name in {"project-result.js", "project-result.css"}:
+            response.headers["Cache-Control"] = "no-cache"
+        elif asset.parent.name == "assets":  # Vite content-hashed filenames
             response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         return response
 

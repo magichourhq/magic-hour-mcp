@@ -33,11 +33,27 @@ For documentation search while coding, use the separate
 
 Docs:
 
+- [Magic Hour MCP overview](https://magichour.ai/mcp) - client setup for ChatGPT, Claude, Claude Code, Codex CLI, and Cursor
+- [MCP integration guide](https://docs.magichour.ai/integration/model-context-protocol) - hosted endpoint setup, OAuth, and API key auth
+- [Official MCP Registry (`io.github.magichourhq/magic-hour`)](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.magichourhq%2Fmagic-hour) and [Glama connector](https://glama.ai/mcp/connectors/io.github.magichourhq/magic-hour)
 - [Magic Hour agent skills](https://github.com/magichourhq/skills) - media workflows, published examples, and recovery guidance
 - `user.md` - hosted endpoint user guide
 - `integration-handoff.md` - FastAPI mount checklist
 - `docs/detailed-step-by-step-integration.md` - full backend integration guide
 - `docs/api-reference.md` - generated API reference
+
+## Supported media tools
+
+Tool discovery at `https://mcp.magichour.ai/` is public (`tools/list` is the live source of truth); generation calls use Magic Hour credits from the connected account (OAuth or `Authorization: Bearer <magic_hour_api_key>`). Examples of hosted workflows include:
+
+| Category | Example workflows exposed via MCP | Backing API endpoints |
+| --- | --- | --- |
+| Video generation | Image-to-Video, Text-to-Video, Audio-to-Video, AI UGC Ads | `/v1/image-to-video`, `/v1/text-to-video`, `/v1/audio-to-video`, `/v1/ai-ugc-ad` |
+| Video editing & avatars | Video Face Swap, Lip Sync, Talking Photo, Character Replace, Video-to-Video, AI Video Editor, Video Upscaler, Auto Subtitles, Video Translator | `/v1/face-swap`, `/v1/lip-sync`, `/v1/ai-talking-photo`, `/v1/character-replace`, `/v1/video-to-video`, `/v1/ai-video-editor`, `/v1/ai-video-upscaler`, `/v1/auto-subtitle-generator`, `/v1/ai-video-translator` |
+| Image generation & editing | AI Image Generator, AI Image Editor, Photo Face Swap, Body Swap, Head Swap, Face Editor, Clothes Changer, Headshots, Upscaler, Background Remover, Colorizer, GIFs, Memes, QR Codes | `/v1/ai-image-generator`, `/v1/ai-image-editor`, `/v1/face-swap-photo`, `/v1/body-swap`, `/v1/head-swap`, `/v1/ai-face-editor`, `/v1/ai-clothes-changer`, `/v1/ai-headshot-generator`, `/v1/ai-image-upscaler`, `/v1/image-background-remover`, `/v1/photo-colorizer`, `/v1/ai-gif-generator`, `/v1/ai-meme-generator`, `/v1/ai-qr-code-generator` |
+| Audio & utilities | AI Music Generator, AI Voice Generator, AI Voice Cloner, Cost Estimates (`estimate_*`), Face Detection, Saved Items, Account Info, Presigned Uploads, Async Project Polling (`wait_for_*_project`) | `/v1/ai-music-generator`, `/v1/ai-voice-generator`, `/v1/ai-voice-cloner`, `/v1/estimate/{video,image,audio}`, `/v1/face-detection`, `/v1/saved-items`, `/v1/account`, `/v1/files/upload-urls`, `/v1/{video,image,audio}-projects/{id}` |
+
+This table is not exhaustive (the hosted server also includes film-assembly and video-utility tools returned by `tools/list`). Creation tools return a project `id` and `credits_charged` immediately; poll with `wait_for_video_project`, `wait_for_image_project`, or `wait_for_audio_project` to fetch the finished download URL.
 
 ### GitHub Copilot CLI
 
@@ -89,7 +105,7 @@ presigned URL with `get_upload_urls` and upload the file bytes from the client.
 
 ## Credits and data
 
-MCP generations use Magic Hour account credits. You can buy a [one-time credit pack](https://magichour.ai/pricing) without a subscription; unused credits never expire. Packs include applicable watermark-free exports and commercial use, subject to the [Terms](https://magichour.ai/terms-of-service) and rights in your source content. A qualifying pack also covers commercial use of eligible outputs you created earlier and saved to the same Magic Hour account. On Free, a qualifying credit pack purchase or successful Auto Reload gives you Creator-level model and resolution access in the web editor and on supported API and MCP tools. Each generation still uses credits.
+MCP generations use Magic Hour account credits. You can buy a [one-time credit pack](https://magichour.ai/pricing?section=credit-pack#credit-pack) without a subscription; unused credits never expire. Packs include applicable watermark-free exports and commercial use, subject to the [Terms](https://magichour.ai/terms-of-service) and rights in your source content. A qualifying pack also covers commercial use of eligible outputs you created earlier and saved to the same Magic Hour account. On Free, a qualifying credit pack purchase or successful Auto Reload gives you Creator-level model and resolution access in the web editor and on supported API and MCP tools. Each generation still uses credits.
 
 Technical failures generally return credits after processing; completed but unsatisfactory results do not automatically return credits. A wait timeout is not proof of project failure—resume with the existing project ID. Payment refunds follow the separate [refund policy](https://magichour.ai/refund-policy).
 

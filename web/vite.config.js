@@ -14,5 +14,14 @@ export default defineConfig({
   build: {
     emptyOutDir: true,
     outDir: "../mcp_magichour/static/project-result",
+    cssCodeSplit: false,
+    rolldownOptions: {
+      output: {
+        entryFileNames: "assets/project-result.js",
+        assetFileNames: ({ names }) => names.some((name) => name.endsWith(".css"))
+          ? "assets/project-result.css"
+          : "assets/[name]-[hash][extname]",
+      },
+    },
   },
 });

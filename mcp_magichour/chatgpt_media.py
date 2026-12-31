@@ -399,6 +399,20 @@ def add_chatgpt_media_inputs(tool: Tool) -> None:
                 attachment_names.append(name)
             _apply_file_rules(item, {"oneOf": sources})
 
+    if "source_face" in attachment_names:
+        # Both swap endpoints default to all-faces. Mappings only supply the replacement in individual-faces mode.
+        source = IMAGE_ASSET_FIELDS[tool.name]["source_face"]
+        individual = {"required": ["face_swap_mode"], "properties": {"face_swap_mode": {"const": "individual-faces"}}}
+        mappings = {"required": ["face_mappings"], "properties": {"face_mappings": {"minItems": 1}}}
+        alternatives.append({
+            "if": {"required": ["assets"], "properties": {"assets": individual}},
+            "then": {"properties": {"assets": mappings}},
+            "else": {
+                "if": {"required": ["source_face"]},
+                "else": {"required": ["assets"], "properties": {"assets": {"required": [source]}}},
+            },
+        })
+
     if alternatives:
         rules = alternatives[0] if len(alternatives) == 1 else {"allOf": alternatives}
         _apply_file_rules(schema, rules)
