@@ -900,7 +900,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
                     captions += [(at + times[0], at + times[-1], words, [at + t for t in times[:-1]]) for words, times in media_tools.word_times(voice, line.captions)]
                 except (ValueError, RuntimeError):   # the clip came out with nobody saying it, or with no sound
                     raise ValueError(f"No voice is heard in clip {line.clip} from {line.at:g} s on. Leave that line out of spoken, and tell the user it is not said there.") from None
-            if sounds or clips_talk:   # one sound track for the film: each line at its time, the music and the clips' sound under them
+            if sounds or clips_talk or media_tools.loudness(film) is not None:   # one sound track for the film: each line at its time, the music and the clips' sound under them
                 total = media_tools.probe(film)["seconds"]
                 lines = [(file, sum(lengths[:line.clip - 1]) + line.at) for file, line in zip(sounds, narration)]
                 if any(at >= total for _, at in lines):
