@@ -543,7 +543,7 @@ def _joined_lines(text: str, size: tuple[int, int], share: float) -> tuple[list,
 ScriptType: v4.00+
 PlayResX: {width}
 PlayResY: {height * 2}
-WrapStyle: 1
+WrapStyle: 0
 YCbCr Matrix: None
 
 [V4+ Styles]
@@ -601,16 +601,21 @@ def text_lines(text: str, size: tuple[int, int], share: float, others: str = "")
     draw = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
     lines = []
     for given in text.split("\n"):
-        current = ""
-        for piece in PIECES.findall(given.rstrip()):
-            word = piece.strip()
-            longer = f"{current} {word}" if current and piece[0].isspace() else current + word
-            if current and draw.textlength(longer, font=font) > width * 0.84:
-                lines.append(current)
-                current = word
-            else:
-                current = longer
-        lines.append(current)
+        pieces = PIECES.findall(" ".join(given.split()))
+        widths, space = [font.getlength(piece) for piece in pieces], font.getlength(" ")
+        best = [(0, 0.0, [])]
+        for end in range(1, len(pieces) + 1):
+            options = []
+            for start in reversed(range(end)):
+                filled = (sum(widths[start:end]) - space * pieces[start][0].isspace()) / (width * 0.84)
+                if filled > 1 and options:
+                    break
+                line = "".join(pieces[start:end]).strip()
+                count, uneven, before = best[start]
+                uneven += (1 - filled) ** 2 - 0.1 * (end < len(pieces) and line[-1] in STOPS + "–•")
+                options.append((count + 1, uneven + (start > 0 and not re.search(r"\w", pieces[start])), [*before, line]))
+            best.append(min(options))
+        lines += best[-1][2] or [""]
     line_height = round(points * 1.3)
     if line_height * len(lines) > height - points or max(draw.textlength(line, font=font) for line in lines) > width * 0.96:
         raise ValueError(NO_FIT)
