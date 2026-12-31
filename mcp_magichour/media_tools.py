@@ -34,6 +34,7 @@ def have_ffmpeg() -> bool:
 
 
 FFMPEG_TIMEOUT = 600   # seconds; an ffmpeg run still going after this is stopped (one call cannot run for ever)
+WATERMARK_TAG = "magichour-watermark"
 H264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18"]   # medium, the default, made a 100 s film too slowly to finish in one tool call
 
 
@@ -62,7 +63,7 @@ def probe(file: Path) -> dict:
     The size is as shown: a phone video stored sideways with a rotation flag reports its turned width and height.
     sar: how wide a pixel is shown, 1 for square pixels (a 1440x1080 video with sar 4/3 is shown 1920x1080)."""
     if shutil.which("ffprobe"):
-        raw = _run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height,avg_frame_rate,sample_aspect_ratio:stream_side_data=rotation",
+        raw = _run(["ffprobe", "-v", "error", "-show_entries", "format=duration:format_tags=comment:stream=codec_type,width,height,avg_frame_rate,sample_aspect_ratio:stream_side_data=rotation",
                     "-of", "json", str(file)], check=True, stdout=subprocess.PIPE).stdout
         data = json.loads(raw)
         video = next((s for s in data["streams"] if s["codec_type"] == "video"), {})   # a voice track has no picture
@@ -72,7 +73,7 @@ def probe(file: Path) -> dict:
         wide, high = map(float, video.get("sample_aspect_ratio", "1:1").split(":"))   # "0:1" when the file does not say
         return {"seconds": float(data["format"].get("duration") or 0), "width": sides[0], "height": sides[1],
                 "audio": any(s["codec_type"] == "audio" for s in data["streams"]), "fps": rate / per if per else 0.0,
-                "sar": wide / high if wide and high else 1.0}
+                "sar": wide / high if wide and high else 1.0, "marked": data["format"].get("tags", {}).get("comment") == WATERMARK_TAG}
     report = _ffmpeg(["-i", str(file)], capture=True)
     duration = re.search(r"Duration: (\d+):(\d+):(\d+\.?\d*)", report)
     size = re.search(r"Video: .*? (\d{2,5})x(\d{2,5})", report)
@@ -84,7 +85,8 @@ def probe(file: Path) -> dict:
     fps = re.search(r"Video: .*? (\d+\.?\d*) fps", report)
     sar = re.search(r"Video: .*?SAR (\d+):(\d+)", report)
     return {"seconds": int(h) * 3600 + int(m) * 60 + float(sec), "width": sides[0], "height": sides[1], "audio": "Audio:" in report,
-            "fps": float(fps[1]) if fps else 0.0, "sar": int(sar[1]) / int(sar[2]) if sar and int(sar[1]) and int(sar[2]) else 1.0}
+            "fps": float(fps[1]) if fps else 0.0, "sar": int(sar[1]) / int(sar[2]) if sar and int(sar[1]) and int(sar[2]) else 1.0,
+            "marked": re.search(rf"comment\s*: {WATERMARK_TAG}", report) is not None}
 
 
 # A frame as shown: an attached camera file can have pixels that are not square. The width is capped because the pixel
@@ -248,7 +250,8 @@ def join(files: list[Path], out: Path, audio: bool = True, size: tuple[int, int]
         listing = Path(folder) / "parts.txt"
         listing.write_text("".join(f"file '{p}'\n" for p in parts))
         # the sound is encoded once, here: copying each part's AAC added some 30 ms of delay at every cut, and lips fell behind
-        _ffmpeg(["-f", "concat", "-safe", "0", "-i", str(listing), "-c:v", "copy", "-af", "aresample=async=1:first_pts=0", "-c:a", "aac", str(out)])
+        _ffmpeg(["-f", "concat", "-safe", "0", "-i", str(listing), "-c:v", "copy", "-af", "aresample=async=1:first_pts=0", "-c:a", "aac",
+                 *(["-metadata", f"comment={WATERMARK_TAG}"] if all(i["marked"] for i in infos) else []), str(out)])
     return out
 
 
@@ -625,8 +628,16 @@ def text_lines(text: str, size: tuple[int, int], share: float, others: str = "")
     return font, points, lines
 
 
-def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: float, others: str = "", lit: int | None = None) -> Path:
-    """`text` on a clear picture of `size`: white letters with a black outline, centred, wrapped to the width. lit: the word, from 0, in yellow."""
+def above_watermark(width: int, height: int) -> int:
+    """The row where the free plan's watermark starts: 278x114, at most 0.4 of the width, 10 px from the bottom of a 480p clip."""
+    unit = min(width, height) / 480
+    return round(height - unit * 10 - min(unit * 114, width * 0.4 * 114 / 278))
+
+
+def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: float, others: str = "", lit: int | None = None,
+              lowest: int | None = None, under: int = 0) -> Path:
+    """`text` on a clear picture of `size`: white letters with a black outline, centred, wrapped to the width. lit: the word, from 0, in yellow.
+    lowest: the row the text stays above, unless that moves it up over the text that ends at the row `under`."""
     from PIL import Image, ImageDraw
 
     width, height = size
@@ -641,7 +652,8 @@ def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: flo
     draw = ImageDraw.Draw(image)
     top = round(height * at) - line_height * len(lines) // 2
     above = baseline - math.ceil(points * 0.878) if joined else 0   # marks higher than Latin letters
-    top = max(round(points * 0.5), above, min(top, height - line_height * len(lines) - round(points * 0.5)))   # the text stays inside the frame
+    room = line_height * len(lines) + round(points * 0.5)
+    top = max(round(points * 0.5), above, min(top, height - room, max((lowest or height) - room, under)))   # the text stays inside the frame
     for i, line in enumerate(lines):   # placed by the baseline: the fonts leave different room above their letters
         base = top + i * line_height + math.ceil(points * 0.878)
         if joined:
@@ -659,9 +671,10 @@ def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: flo
     return out
 
 
-def add_text(video: Path, texts: list[dict], out: Path, short_side: int = 0, *, copy_audio: bool = False) -> Path:
+def add_text(video: Path, texts: list[dict], out: Path, short_side: int = 0, *, copy_audio: bool = False, marked: bool = False) -> Path:
     """Exact words drawn on a video. texts: [{text, place (TEXT_PLACES), size (TEXT_SIZES), start_seconds, end_seconds
-    (None: to the end)}]. Keeps the sound. short_side: a video with a shorter one is scaled up to it first, so the letters are drawn sharp."""
+    (None: to the end)}]. Keeps the sound. short_side: a video with a shorter one is scaled up to it first, so the letters are drawn sharp.
+    marked: the picture shows the free plan's watermark, though the file no longer says so."""
     from PIL import Image
 
     info = probe(video)
@@ -669,16 +682,19 @@ def add_text(video: Path, texts: list[dict], out: Path, short_side: int = 0, *, 
         raise ValueError("This file has no picture.")
     grow = max(1.0, short_side / min(info["width"], info["height"]))
     info |= {side: round(info[side] * grow / 8) * 8 if grow > 1 else info[side] for side in ("width", "height")}   # 480x854 gives 1080x1920
+    lowest = above_watermark(info["width"], info["height"]) if marked or info["marked"] else None
     others, tracks = " ".join(t["text"] for t in texts), {}
-    for i, t in enumerate(texts):
+    for i, t in sorted(enumerate(texts), key=lambda one: one[1]["place"] != "middle"):
         start, end = round(t["start_seconds"], 2), round(t["end_seconds"], 2) if t["end_seconds"] is not None else 1e5
         if start >= end or (info["seconds"] and start >= info["seconds"]):
             raise ValueError(f"A text from {start} s is never on screen: it must start before it ends and before the {info['seconds']} s video ends.")
         track = tracks.setdefault(t["place"], [])
         if any(start < b and a < end for a, b, _ in track):
             raise ValueError(f"Two texts are at the {t['place']} at the same time. Give them different places or times.")
+        under = max((box[3] for a, b, png in tracks.get("middle", []) if start < b and a < end and (box := Image.open(png).getbbox())),
+                    default=0) if lowest and t["place"] == "bottom" else 0
         track.append((start, end, _text_png(t["text"], (info["width"], info["height"]), out.with_name(f"text{i}.png"), TEXT_PLACES[t["place"]],
-                                            text_share(t["text"], (info["width"], info["height"]), t["size"]), others, t.get("lit"))))
+                                            text_share(t["text"], (info["width"], info["height"]), t["size"]), others, t.get("lit"), lowest, under)))
     # one input for each place, its texts one after the other with a clear picture between: an input for each text took 2 GB for 20 at 1080p
     Image.new("RGBA", (info["width"], info["height"]), (0, 0, 0, 0)).save(clear := out.with_name("clear.png"))
     # not started again at a cut where the clips' colour tags differ: ffmpeg 9 then drops the pictures it has already read.
