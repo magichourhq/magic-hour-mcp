@@ -932,8 +932,11 @@ def register_custom_tools(mcp: FastMCP) -> None:
                 # no later than its clip's end, so a clip that came out short does not overlap the next one's words; rounded as
                 # the overlay times are, so words that end as the next start do not overlap by a float error
                 at = sum(lengths[:t.clip - 1]) + t.at
-                drawn.append({"text": t.text, "place": t.place, "size": t.size, "start_seconds": round(at, 2),
-                              "end_seconds": round(min(at + t.seconds, sum(lengths[:t.clip])), 2)})
+                end = min(at + t.seconds, sum(lengths[:t.clip]))
+                cuts = media_tools.cut_times(film, max(0.0, at - 1), at + 1) if t.at else []
+                cut = min(cuts, key=lambda cut: abs(cut - at), default=at)
+                drawn.append({"text": t.text, "place": t.place, "size": t.size, "start_seconds": round(cut if at < cut <= end - 1 else at, 2),
+                              "end_seconds": round(end, 2)})
             # 1080p, whatever the clips: TikTok takes no ad under 540 px wide, and most clips are 480p. A long film at 1080p nears the hosted server's time limit
             return media_tools.add_text(film, drawn, out, short_side=1080 if shape["seconds"] <= 65 else 720, copy_audio=True)
         sounds = [*(line.id for line in narration), *([under] if under else [])]

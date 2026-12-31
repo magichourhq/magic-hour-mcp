@@ -147,10 +147,11 @@ def contact_sheet(video: Path, out: Path, start: float = 0.0, end: float | None 
     return times
 
 
-def cut_times(video: Path) -> list[float]:
-    """The seconds at which the picture cuts to another shot."""
-    report = _ffmpeg(["-i", str(video), "-an", "-vf", "scale=320:-2,select='gt(scene,0.25)',showinfo", "-f", "null", "-"], capture=True)
-    return [round(float(at), 2) for at in re.findall(r"pts_time:(\d+\.?\d*)", report)]
+def cut_times(video: Path, start: float = 0.0, end: float | None = None) -> list[float]:
+    """The seconds at which the picture cuts to another shot, from `start` to `end`."""
+    part = ["-ss", f"{start:.3f}", *(["-t", f"{end - start:.3f}"] if end is not None else [])]
+    report = _ffmpeg([*part, "-i", str(video), "-an", "-vf", "scale=320:-2,select='gt(scene,0.25)',showinfo", "-f", "null", "-"], capture=True)
+    return [round(start + float(at), 2) for at in re.findall(r"pts_time:(\d+\.?\d*)", report)]
 
 
 def played_seconds(report: str) -> float:
