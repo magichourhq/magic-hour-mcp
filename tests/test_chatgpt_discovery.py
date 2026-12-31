@@ -236,16 +236,8 @@ class ChatGPTDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             card["remotes"],
             [{"type": "streamable-http", "url": MCP_SERVER_URL}],
         )
-        self.assertGreater(len(card["tools"]), 0)
-        self.assertTrue(
-            all(
-                {"name", "description"} <= tool.keys()
-                and "inputSchema" in tool
-                and not {"parameters", "output_schema", "tags"} & tool.keys()
-                for tool in card["tools"]
-            )
-        )
-        self.assertIn("ping", {tool["name"] for tool in card["tools"]})
+        self.assertNotIn("tools", card)
+        self.assertLess(len(response.content), 100_000)
         self.assertEqual(response.headers["access-control-allow-origin"], "*")
         self.assertEqual(response.headers["access-control-allow-methods"], "GET")
         self.assertNotIn("www-authenticate", response.headers)

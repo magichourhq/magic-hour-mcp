@@ -2104,7 +2104,7 @@ async def mcp_app_http_view(_: Request) -> HTMLResponse:
     )
 
 
-_server_card: bytes | None = None  # tools are fixed per process, so render once
+_server_card: bytes | None = None  # fixed per process, so render once
 
 
 async def mcp_server_card(_: Request) -> Response:
@@ -2123,10 +2123,6 @@ async def mcp_server_card(_: Request) -> Response:
                     "type": "streamable-http",
                     "url": MCP_SERVER_URL,
                 }
-            ],
-            "tools": [
-                tool.to_mcp_tool().model_dump(mode="json", by_alias=True, exclude_none=True)
-                for tool in await mcp.list_tools()
             ],
         }).body
     return Response(
