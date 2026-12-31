@@ -421,7 +421,7 @@ def film_sound(film: Path, lines: list[tuple[Path, float]], music: Path | None, 
              + f"amix=inputs={len(chain)}:normalize=0[a]", "-map", "[a]", "-vn", "-c:a", "pcm_f32le", "-t", f"{seconds:.3f}", str(mix)])   # float: a sum over full level is not cut flat before the limiter
     before = loudness(mix)
     gain = 0 if before is None else TARGET_LUFS - before
-    if not lines and not music:
+    if not lines and not music and not clips_talk:
         gain = min(gain, SPEECH_RAISE_DB)
     if music and not lines and loudness(film) is None:   # the music alone (joined clips get a silent track): the set loudness would undo
         # a quieter music_volume. Never louder: a song past the set loudness is squashed
