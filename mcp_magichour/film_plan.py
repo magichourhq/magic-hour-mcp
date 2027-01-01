@@ -145,6 +145,9 @@ class FilmStory(BaseModel, extra="forbid"):
         "The shots, in order. They are made together in clips of up to 15 s (10 s on a Free account), cuts included; the film has at most 10 clips. "
         "A 15 s video for social media is 5 to 7 beats and five lines: at 2.5 words a second three lines fill 10 s, and stretched over 15 s they leave "
         "4 to 7 s in which nobody speaks. With less to say, make it 10 s, not slower. A face is seen in at least one beat, not hands only."))
+    flexible_beat_lengths: bool = Field(False, description=(
+        "Set true for a generated film with a narrator when you choose the shot lengths. The planner can move up to two seconds "
+        "between adjacent speech windows to fit the script in the requested total runtime. Leave false for user-specified shot timings."))
     free: bool = Field(False, description=(
         f"True when get_account_info's tier is Free: its videos are at most {FREE_CLIP_SECONDS} s, so the film is made in shorter clips."))
     voice: str | None = Field(None, description=(
@@ -221,7 +224,56 @@ def split(beats: list[FilmBeat], cut: set[int], free: bool = False) -> list[list
     return best[0][1]
 
 
+def _narration_time(line: str) -> float:
+    return round(narrator_seconds(line) + 0.3, 1)
+
+
+def _fit_narration(story: FilmStory) -> list[int] | None:
+    if any(beat.footage or beat.said_by for beat in story.beats):
+        return None
+    lines = [(index, math.ceil(_narration_time(beat.says))) for index, beat in enumerate(story.beats) if beat.says]
+    if not lines:
+        return None
+    if lines[0][0]:
+        lines.insert(0, (0, 0))
+    windows = [(start, end, minimum) for (start, minimum), (end, _) in zip(lines, [*lines[1:], (len(story.beats), 0)])]
+    original = [beat.seconds for beat in story.beats]
+    lengths = original.copy()
+    max_beat = FREE_CLIP_SECONDS if story.free else CLIP_MAX_SECONDS
+    for index, (start, end, minimum) in enumerate(windows):
+        deficit = minimum - sum(lengths[start:end])
+        if deficit <= 0:
+            continue
+        if deficit > 2:
+            return None
+        for neighbor, receive, left in ((index + 1, end - 1, False), (index - 1, start, True)):
+            if deficit == 0 or not 0 <= neighbor < len(windows):
+                continue
+            first, after, owed = windows[neighbor]
+            give = after - 1 if left else first
+            spare = sum(lengths[first:after]) - owed
+            available = lengths[give] - max(1, original[give] - 2)
+            room = min(max_beat, original[receive] + 2) - lengths[receive]
+            moved = max(0, min(deficit, spare, available, room))
+            lengths[give] -= moved
+            lengths[receive] += moved
+            deficit -= moved
+        if deficit:
+            return None
+    return lengths if lengths != original else None
+
+
 def plan(story: FilmStory) -> dict[str, Any]:
+    if story.flexible_beat_lengths and (lengths := _fit_narration(story)):
+        revised = story.model_copy(update={"beats": [beat.model_copy(update={"seconds": seconds}) for beat, seconds in zip(story.beats, lengths)]})
+        fitted = _plan(revised)
+        if fitted["ok"] and len(fitted["clips"]) <= len(split(story.beats, cuts(story.beats), story.free)):
+            fitted["how"] = f"Moved time between shots to fit the narration into {sum(lengths)} seconds. " + fitted["how"]
+            return fitted
+    return _plan(story)
+
+
+def _plan(story: FilmStory) -> dict[str, Any]:
     story = story.model_copy(update={"beats": [   # whoever talks is seen in the beat
         beat.model_copy(update={"subjects": [*beat.subjects, beat.said_by]}) if beat.said_by and beat.said_by not in beat.subjects else beat for beat in story.beats]})
     looks = {s.name: s.looks for s in story.subjects}
@@ -367,10 +419,12 @@ def plan(story: FilmStory) -> dict[str, Any]:
     ends = {i: starts[group[-1]] + story.beats[group[-1]].seconds for group in groups for i in group}   # beat -> the second its clip ends
     where = {i: (c + 1, starts[i] - starts[group[0]]) for c, group in enumerate(groups) for i in group}   # beat -> its clip, seconds into it
     spoken_captions: list[dict[str, Any]] = []
+    speech_timing: list[dict[str, int | float]] = []
     for (n, at, says), (_, until, _) in zip(spoken, [*spoken[1:], (0, total, "")]):
         if not story.beats[n - 1].said_by:
             narration_slots[n] = until - at
-            if (lasts := round(narrator_seconds(says) + 0.3, 1)) > until - at:
+            if (lasts := _narration_time(says)) > until - at:
+                speech_timing.append({"beat": n, "available_seconds": until - at, "required_seconds": lasts})
                 parts, unit = (says, "characters") if any(re.search(letters, says) for letters, _ in SLOW_LETTERS) else (says.split(), "words")
                 problems.append(f"Beat {n}'s line takes the narrator about {lasts:.1f} s, and there are {until - at} s before the next line or the end. "
                                 f"Cut {math.ceil((lasts - until + at) / lasts * len(parts) + 0.5)} or more {unit}, or make the beats longer.")
@@ -381,6 +435,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
             longest = max(beat.seconds, round(words / VOICE_WORDS_PER_SECOND * 1.25, 1))
             spoken_captions.append({"clip": where[n - 1][0], "at": where[n - 1][1], "seconds": min(until - at, longest), "captions": beat.captions})
         if words > (until - at) * VOICE_WORDS_PER_SECOND:   # in testing, 12 words in a 4 s beat ran past the film's end
+            speech_timing.append({"beat": n, "available_seconds": until - at, "required_seconds": math.ceil(words * 10 / VOICE_WORDS_PER_SECOND) / 10})
             problems.append(f"Beat {n}'s line is about {words:.0f} words: {words / VOICE_WORDS_PER_SECOND:.1f} s at "
                             f"{VOICE_WORDS_PER_SECOND} words a second, and {until - at} s before the next line or the end. Cut words or make the beats longer.")
     for (n, at, says), (m, until, _) in zip(lines, lines[1:]):   # in testing, pauses of 2 s between an explainer's lines
@@ -399,7 +454,7 @@ def plan(story: FilmStory) -> dict[str, Any]:
         if beat.captions and not beat.says:
             problems.append(f"Beat {n + 1} has captions and no line in says. Text of its own goes in words.")
     if problems:
-        return {"ok": False, "problems": problems}
+        return {"ok": False, "problems": problems, **({"speech_timing": speech_timing} if speech_timing else {})}
     for n, _, says in lines:
         sound.append({
             "for": f"the line of beat {n}",
@@ -552,6 +607,8 @@ def register_film_plan(mcp: FastMCP, api: Callable[[], Any]) -> None:
             "opening and no logo first; one person, one place in time and one point rather than a list of benefits; end on the payoff; "
             "for an ad, aim the hook and the close at its audience and end on a call to action in the narrator's line, with "
             "no made-up price, date or web address; for an explainer or a list, one point per beat. Fill the length: no stretching, no pauses. "
+            "Set flexible_beat_lengths for narrated films when you choose the timing of each shot. A rejected speech line reports "
+            "the available and required seconds for its beat in speech_timing. "
             "The plan comes back with its price and the account's balance. "
             "Does not generate media or spend credits; the clips and sound it lists do."
         ),
