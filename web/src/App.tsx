@@ -400,6 +400,7 @@ export default function App() {
       : refreshing ? "Could not load your result. Try again, or use Download."
       : "Could not check this project's status. Try again.";
     setResult((current) => ({ ...current, pendingRead: request, feedback: null }));
+    let declined = false;
     const download = async (url: string): Promise<boolean> => {
       try {
         if (chatGpt?.openExternal) {
@@ -407,10 +408,13 @@ export default function App() {
           await chatGpt.openExternal({ href: url, redirectUrl: false });
           return true;
         }
-        const response = hostCapabilities?.downloadFile
-          ? await app.downloadFile({ contents: [{ type: "resource_link", uri: url, name }] })
-          : await app.openLink({ url });
-        if (!response.isError) return true;
+        const response = hostCapabilities?.openLinks
+          ? await app.openLink({ url })
+          : await app.downloadFile({ contents: [{ type: "resource_link", uri: url, name }] });
+        if (!response.isError) {
+          return true;
+        }
+        declined = true;
         captureUiError("download_rejected");
       } catch {
         captureUiError("download_failed");
@@ -424,6 +428,9 @@ export default function App() {
           .map(record).find((item) => String(item.download_index) === String(index))?.expires_at;
         const expired = typeof expiration === "string" && Date.parse(expiration) <= Date.now() + 30_000;
         if ((!expired || !canReadProject) && await download(downloadUrl)) return true;
+        if (declined) {
+          throw new Error("Download declined");
+        }
       }
       if (activeRead.current !== request) return true;
       if (!canReadProject) throw new Error("Project recovery unavailable");
