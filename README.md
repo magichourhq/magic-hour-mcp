@@ -2,6 +2,8 @@
 
 [![Magic Hour MCP server on Glama](https://glama.ai/mcp/servers/magichourhq/magic-hour-mcp/badges/score.svg)](https://glama.ai/mcp/servers/magichourhq/magic-hour-mcp)
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-magichourhq-magic-hour-mcp-d61d22d8/badge.svg)](https://www.tensorblock.co/mcp/servers/github-magichourhq-magic-hour-mcp-d61d22d8)
+
 OpenAPI-backed MCP server for Magic Hour image and video generation and editing,
 music generation, uploads, completion waiting and retrieval of existing audio projects.
 
