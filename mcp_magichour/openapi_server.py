@@ -2194,7 +2194,7 @@ async def mcp_server_card(_: Request) -> Response:
     global _server_card
     if _server_card is None:
         _server_card = JSONResponse({
-            "name": MCP_SERVER_NAME,
+            "name": "io.github.magichourhq/magic-hour",
             "title": MCP_SERVER_TITLE,
             "websiteUrl": MCP_WEBSITE_URL,
             "icons": [icon.model_dump(mode="json", by_alias=True, exclude_none=True) for icon in MCP_SERVER_ICONS],

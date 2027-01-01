@@ -224,7 +224,8 @@ class ChatGPTDiscoveryTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(response.status_code, 200)
         card = response.json()
-        self.assertEqual(card["name"], MCP_SERVER_NAME)
+        registry_entry = json.loads((Path(__file__).parents[1] / "server.json").read_text())
+        self.assertEqual(card["name"], registry_entry["name"])
         self.assertEqual(card["description"], MCP_SERVER_DESCRIPTION)
         self.assertEqual(card["title"], MCP_SERVER_TITLE)
         self.assertEqual(card["websiteUrl"], MCP_WEBSITE_URL)
