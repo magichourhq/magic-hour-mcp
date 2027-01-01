@@ -166,7 +166,8 @@ VIDEO_NEXT_STEP = (
 ACCOUNT_NEXT_STEP = (
     "If the user has already asked for something, carry on with it: for a finished video (an ad, a TikTok, an explainer, "
     "a story, a greeting) from an idea or a photo of their product or of a person, call plan_film next when it is listed, however short the credits make it; "
-    "a photo they only want to see move goes to create_video_from_image. If they only set up or checked the connection, "
+    "for a separate clip per photo use plan_photo_set if listed. For one moving photo use create_video_from_image. "
+    "If they only set up or checked the connection, "
     "say that it works and how many credits they have, then ask what to make first: a video from an idea, a photo "
     "turned into a video, or a face swap in a photo or video. Say what each one needs from them, such as a photo to "
     "attach. Create nothing until they choose."
@@ -405,6 +406,67 @@ def create_mcp() -> FastMCP:
 def register_custom_tools(mcp: FastMCP) -> None:
     register_workflow_guidance(mcp)
     register_film_plan(mcp, lambda: _pooled("api", build_api_client))
+
+    @mcp.tool(
+        name="plan_photo_set",
+        title="Plan one video per photo",
+        description=(
+            "Price separate matching clips for a catalog or folder of photos. Returns a reusable Image to Video "
+            "recipe, the first clip and remaining costs, and totals for 10, 50 and 100 clips. "
+            "For one film with several shots use plan_film. Read-only. No uploads, generations or charges."
+        ),
+        annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False),
+    )
+    async def plan_photo_set(
+        count: Annotated[int, Field(ge=1, description="Number of new photos, excluding any already submitted.")],
+        end_seconds: Annotated[float, Field(ge=1, le=60, description="Seconds per clip. Check the model's supported durations on create_video_from_image.")],
+        audio: Annotated[bool, Field(description="Use the same audio choice as create_video_from_image for every clip.")],
+        model: Annotated[str | None, Field(description="Image to Video model. Omit for the account default.")] = None,
+        resolution: Annotated[str | None, Field(description="Output resolution for every clip. Omit for the model default.")] = None,
+    ) -> dict[str, Any]:
+        fields = {"model": model, "resolution": resolution, "end_seconds": end_seconds, "audio": audio}
+        params = {"tool": "image-to-video", **{key: value for key, value in fields.items() if value is not None}}
+        async with _pooled("api", build_api_client) as client:
+            headers = {"Authorization": current_authorization_header()}
+            estimate, account = await asyncio.gather(
+                client.get("/v1/estimate/video", params=params, headers=headers, timeout=10),
+                client.get("/v1/account", headers=headers, timeout=10),
+            )
+        quote = estimate.raise_for_status().json()
+        balance = account.raise_for_status().json()["credits"]
+        if not quote.get("model") or not quote.get("resolution"):
+            raise ToolError("The quote did not identify the model and resolution. Check the settings before making clips.")
+        settings = {"model": quote["model"], "resolution": quote["resolution"], "end_seconds": end_seconds, "audio": audio}
+        per_clip = quote["estimated_credits"]
+        total = per_clip * count
+        return {
+            "count": count,
+            "settings": settings,
+            "credits": {
+                "first_clip": per_clip,
+                "remaining_clips": total - per_clip,
+                "total": total,
+                "balance": balance,
+                "shortfall": max(0, total - balance),
+                "by_quantity": {str(n): n * per_clip for n in (10, 50, 100)},
+            },
+            "how": (
+                "For a quote only, stop here. Check eligibility, supported duration, audio and all requested settings "
+                "against create_video_from_image. An estimate grants no permission to spend. Show the first and total "
+                "cost before starting. Never spend beyond the available balance or the user's budget. "
+                "With permission make just the first clip with create_video_from_image, these settings and the "
+                "shared motion in style.prompt. Use image for a ChatGPT attachment or assets.image_file_path for an upload. "
+                "Show the finished clip and wait for approval of the rest. After approval, recheck the remaining cost and balance. "
+                "Keep a project ID per photo. Skip submitted photos, stop on errors or uncertain submissions and recover by ID. "
+                "Give the user the approved motion and settings to reuse with new photos, without attachment links."
+            ),
+            "api": {
+                "method": "POST",
+                "path": "/v1/image-to-video",
+                "instructions": "Copy settings into the request body. Add the approved style.prompt and each new assets.image_file_path.",
+                "recipe": "https://docs.magichour.ai/get-started/starter-recipes",
+            },
+        }
 
     @mcp.tool(
         name="upload_chatgpt_image",
@@ -2064,6 +2126,15 @@ def _project_structured_content_for_agent(project: dict[str, Any]) -> dict[str, 
     structured_project["downloads"] = normalized_downloads
     structured_project["exact_download_urls"] = exact_download_urls
     structured_project["download_expiration_metadata"] = download_expiration_metadata
+    if project.get("status") == "complete" and exact_download_urls:
+        follow_up = {
+            "AI_IMAGE_EDITOR": "To animate the chosen edit, use its exact download URL as assets.image_file_path in create_video_from_image.",
+            "IMAGE_TO_VIDEO": "For separate clips from new photos, reuse the approved motion and settings. Price only the new photos with plan_photo_set if listed.",
+            "TEXT_TO_VIDEO": "To add a voiceover, keep this video ID and use assemble_film with the approved narration if listed.",
+            "CHARACTER_REPLACE": "For another character version, start from the original video and change only the character image.",
+        }.get(project.get("type"))
+        if follow_up:
+            structured_project["follow_up"] = "Only if it serves the user's goal, with permission for any new work. " + follow_up
     return structured_project
 
 
