@@ -910,28 +910,34 @@ def register_custom_tools(mcp: FastMCP) -> None:
                 boundaries = list(itertools.accumulate(lengths, initial=0.0))
                 lines = [(file, boundaries[line.clip - 1] + line.at) for file, line in zip(sounds, narration)]
                 outside = any(at >= total for _, at in lines)
-                can_fit = flexible_narration_timing and not (spoken or clips_talk)
+                can_fit = flexible_narration_timing and bool(lines) and not (spoken or clips_talk)
                 if outside and not can_fit:
                     raise ValueError(f"A narration line starts after the film ends; the film is {total:.1f} s long.")
+                out_of_clip = next((line.clip for line, (_, at) in zip(narration, lines) if at >= boundaries[line.clip]), None) if can_fit else None
+                deadline = min(total, round(total, 2)) if can_fit else total
                 speech_durations = [media_tools.sound_end(file, exact_tail=True) for file, _ in lines] if can_fit else None
-                late = media_tools.late_lines(lines, total, speech_durations=speech_durations, tolerance=1e-9 if can_fit else 0.1)
-                if outside or late:
+                late = media_tools.late_lines(lines, total, speech_durations=speech_durations,
+                                              tolerance=1e-9 if can_fit else 0.1, end_at=deadline)
+                if outside or out_of_clip or late:
                     fitted = None
                     if speech_durations is not None:
                         fitted = media_tools.fit_narration_starts(
                             [at for _, at in lines], speech_durations,
-                            [(boundaries[line.clip - 1], boundaries[line.clip]) for line in narration], total,
+                            [(boundaries[line.clip - 1], boundaries[line.clip]) for line in narration], deadline,
                         )
                     if fitted is None:
                         if outside:
                             raise ValueError(f"A narration line starts after the film ends; the film is {total:.1f} s long.")
+                        if out_of_clip:
+                            raise ValueError(f"A narration line starts after clip {out_of_clip} ends. Start it earlier in that clip.")
                         raise ValueError(
                             f"The narration does not fit, so no film was made. Counted from the start of the film, the narrator speaks {late}. Start lines "
                             "earlier or later where there is room. If there is not enough, make a line again with fewer words, or up to a fifth shorter "
                             "with a higher speed (at most 1.3). Then call this again with the same clips. If the user fixed both the words and the "
                             "length, ask which to change.")
                     lines = [(file, at) for (file, _), at in zip(lines, fitted)]
-                film = media_tools.film_sound(film, lines, sounds[-1] if under else None, out.with_name("sound.mp4"), music_volume, bool(clips_talk))
+                film = media_tools.film_sound(film, lines, sounds[-1] if under else None, out.with_name("sound.mp4"),
+                                              music_volume, bool(clips_talk), compensate_latency=can_fit)
                 captions += [(at + times[0], at + times[-1], words, [at + t for t in times[:-1]]) for (file, at), line in zip(lines, narration)
                              if line.captions for words, times in media_tools.word_times(file, line.captions)]
             captions.sort()

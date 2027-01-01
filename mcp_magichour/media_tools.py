@@ -354,11 +354,10 @@ def sound_end(file: Path, *, exact_tail: bool = False) -> float:
     report = _ffmpeg(["-i", str(file), "-vn", "-af", filters, "-f", "null", "-"], capture=True)
     total = played_seconds(report)   # not from the header: some MP3s give a wrong length there, a browser recording none
     if exact_tail:
-        frames = re.findall(r"pts_time:([0-9.eE+-]+).*?rate:(\d+) nb_samples:(\d+)", report)
+        frames = re.findall(r"rate:(\d+) nb_samples:(\d+)", report)
         if not frames:
             raise ValueError("Could not measure the end of a recorded narration line.")
-        at, rate, samples = frames[-1]
-        total = float(at) + int(samples) / int(rate)
+        total = math.fsum(int(samples) / int(rate) for rate, samples in frames)
     marks = re.findall(r"silence_(start|end): (-?\d+\.?\d*)", report)
     if marks and marks[-1][0] == "end":
         silence_end = float(marks[-1][1])
@@ -369,14 +368,15 @@ def sound_end(file: Path, *, exact_tail: bool = False) -> float:
 
 
 def late_lines(lines: list[tuple[Path, float]], seconds: float, *, speech_durations: list[float] | None = None,
-               tolerance: float = 0.1) -> str | None:
+               tolerance: float = 0.1, end_at: float | None = None) -> str | None:
     """When each of the narrator's lines is spoken, if one still is when the next starts or a film of `seconds` ends. lines: as for film_sound."""
     up = lambda value: f"{math.ceil(round(value * 10, 2)) / 10:g}"   # so that a line can start at the second another is said to end
     late, told, order = False, [], sorted(range(len(lines)), key=lambda n: lines[n][1])
+    deadline = seconds if end_at is None else end_at
     for n, after in zip(order, [*order[1:], None]):
         file, at = lines[n]
         end = at + (sound_end(file) if speech_durations is None else speech_durations[n])
-        over = end - (seconds if after is None else lines[after][1])
+        over = end - (deadline if after is None else lines[after][1])
         told.append(f"line {n + 1} from {at:g} to {up(end)} s")
         if over > tolerance:
             late = True
@@ -387,7 +387,7 @@ def late_lines(lines: list[tuple[Path, float]], seconds: float, *, speech_durati
 def fit_narration_starts(starts: list[float], speech_durations: list[float], clip_windows: list[tuple[float, float]],
                          seconds: float) -> list[float] | None:
     """Keep voiceover in clip order at the mixer's millisecond precision."""
-    max_shift, mix_tail = 500, 12
+    max_shift = 500
     requested = [at * 1000 for at in starts]
     durations = [math.ceil(seconds * 1000 - 1e-7) for seconds in speech_durations]
     order = sorted(range(len(starts)), key=lambda i: (clip_windows[i][0], starts[i]))
@@ -395,7 +395,7 @@ def fit_narration_starts(starts: list[float], speech_durations: list[float], cli
                      for at, (clip_start, _) in zip(requested, clip_windows)]
     last_allowed = [min(math.floor(at + max_shift + 1e-7), math.ceil(clip_end * 1000 - 1e-7) - 1)
                     for at, (_, clip_end) in zip(requested, clip_windows)]
-    end = math.floor(min(seconds, round(seconds, 2)) * 1000 + 1e-7) - mix_tail
+    end = math.floor(seconds * 1000 + 1e-7)
 
     for gap in (80, 0):
         latest = [0] * len(starts)
@@ -427,7 +427,7 @@ def speech_gains(clips: list[Path], talking: list[int], music: bool) -> list[flo
 
 
 def film_sound(film: Path, lines: list[tuple[Path, float]], music: Path | None, out: Path, music_volume: float = 1.0,
-               clips_talk: bool = False) -> Path:
+               clips_talk: bool = False, *, compensate_latency: bool = False) -> Path:
     """A film's sound track mixed from its layers and set to TARGET_LUFS. lines: the narrator's lines, each a file and the second
     it starts. The music is set MUSIC_UNDER_SPEECH_DB under the measured voice, comes up while no line plays, and its ending is the film's; the film's own sound goes
     EFFECTS_UNDER_DB down while a line plays, and all through when there is music too. clips_talk: people speak in the clips: the
@@ -439,7 +439,8 @@ def film_sound(film: Path, lines: list[tuple[Path, float]], music: Path | None, 
     inputs, chain, spans, under, voice = ["-i", str(film)], [], [], "0", None
     said = loudness(film) if clips_talk else None
     if lines:
-        speech = mix_audio([{"file": file, "at": at} for file, at in lines], work / "speech.wav", seconds)
+        speech = mix_audio([{"file": file, "at": at} for file, at in lines], work / "speech.wav", seconds,
+                           compensate_latency=compensate_latency)
         for start, end in sorted((at, at + probe(file)["seconds"]) for file, at in lines):   # merged: a short gap stays lowered
             spans = [*spans[:-1], (spans[-1][0], max(spans[-1][1], end))] if spans and start - spans[-1][1] < DUCK_BRIDGE else [*spans, (start, end)]
         under = "max(" * (len(spans) - 1) + ",".join(   # 1 while a line plays, 0 elsewhere, a linear ramp at each edge
@@ -475,8 +476,9 @@ def film_sound(film: Path, lines: list[tuple[Path, float]], music: Path | None, 
     if music and not lines and loudness(film) is None:   # the music alone (joined clips get a silent track): the set loudness would undo
         # a quieter music_volume. Never louder: a song past the set loudness is squashed
         gain += min(0.0, 20 * math.log10(music_volume))
+    limiter = "alimiter=limit=0.89:level=0" + (":latency=1" if compensate_latency else "")
     _ffmpeg(["-i", str(film), "-i", str(mix), "-map", "0:v:0", "-map", "1:a", "-c:v", "copy",
-             "-af", f"volume={gain:.2f}dB,alimiter=limit=0.89:level=0", "-c:a", "aac", "-b:a", "192k",
+             "-af", f"volume={gain:.2f}dB,{limiter}", "-c:a", "aac", "-b:a", "192k",
              "-t", f"{seconds:.3f}", str(out)])
     return out
 
@@ -934,7 +936,8 @@ def recolor(video: Path, out: Path, warmth: float = 0.0, saturation: float = 1.0
 MIX_MAX_SECONDS = 600   # the longest mix (a mix padded to seconds=1e6 wrote a 63 GB file)
 
 
-def mix_audio(tracks: list[dict], out: Path, seconds: float | None = None, fade_out: float = 0.0) -> Path:
+def mix_audio(tracks: list[dict], out: Path, seconds: float | None = None, fade_out: float = 0.0, *,
+              compensate_latency: bool = False) -> Path:
     """Sound files laid over each other into one sound file (a voice over music, no picture).
     tracks: [{file, at (seconds into the mix), volume (1 = as it is), fade_in (seconds), fade_out (seconds, at the end of the mix)}]. seconds: the mix length
     (default: to the end of the longest track), at most MIX_MAX_SECONDS. fade_out: seconds of fade at the end of the mix."""
@@ -957,8 +960,9 @@ def mix_audio(tracks: list[dict], out: Path, seconds: float | None = None, fade_
     # alimiter: full-level tracks summed would clip; level=0 leaves a quieter mix as it is
     # apad: a `seconds` longer than the tracks ends in silence (a line padded to the video's length). -t ends it: with an atrim
     # behind the apad, ffmpeg 9 never finished some mixes of two or more tracks
+    limiter = "alimiter=limit=0.89:level=0" + (":latency=1" if compensate_latency else "")
     chain.append("".join(f"[t{i}]" for i in range(len(tracks)))
-                 + f"amix=inputs={len(tracks)}:duration=longest:normalize=0,alimiter=limit=0.89:level=0,apad{end}[a]")
+                 + f"amix=inputs={len(tracks)}:duration=longest:normalize=0,{limiter},apad{end}[a]")
     codec = {".wav": ["-c:a", "pcm_s16le"], ".mp3": ["-c:a", "libmp3lame", "-q:a", "2"]}.get(out.suffix.lower(), ["-c:a", "aac", "-b:a", "192k"])
     _ffmpeg([*inputs, "-filter_complex", ";".join(chain), "-map", "[a]", "-vn", *codec, "-t", f"{total:.2f}", str(out)])
     return out
