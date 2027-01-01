@@ -103,8 +103,8 @@ WORKFLOWS = {
         "models_and_costs_url": f"{DOCS}/api-reference/models#video-credit-costs",
         "creation_tool": "create_video_from_image",
         "steps": [
-            "For separate clips from a set of photos, use plan_photo_set if listed. Quote the set, make one approved "
-            "sample first and wait for the user to approve the rest. Count the sample toward the total.",
+            "For one clip per photo, quote the new photos with plan_photo_set if listed. For a new recipe, make one "
+            "sample with permission and wait for approval of the rest. Count the sample toward the total.",
             "Use the approved photo as the first frame. In ChatGPT, pass the attachment directly in image without a separate upload. "
             "For an existing upload or a direct image URL, use assets.image_file_path.",
             "The photo sets the video's shape. If it differs from the requested framing, offer to reframe it with edit_image first. "

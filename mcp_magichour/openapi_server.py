@@ -419,7 +419,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
     )
     async def plan_photo_set(
         count: Annotated[int, Field(ge=1, description="Number of new photos, excluding any already submitted.")],
-        end_seconds: Annotated[float, Field(ge=1, le=60, description="Seconds per clip. Check the model's supported durations on create_video_from_image.")],
+        end_seconds: Annotated[int, Field(ge=1, le=60, description="Seconds per clip. Check the model's supported durations on create_video_from_image.")],
         audio: Annotated[bool, Field(description="Use the same audio choice as create_video_from_image for every clip.")],
         model: Annotated[str | None, Field(description="Image to Video model. Omit for the account default.")] = None,
         resolution: Annotated[str | None, Field(description="Output resolution for every clip. Omit for the model default.")] = None,
@@ -434,15 +434,16 @@ def register_custom_tools(mcp: FastMCP) -> None:
             )
         quote = estimate.raise_for_status().json()
         balance = account.raise_for_status().json()["credits"]
-        if not quote.get("model") or not quote.get("resolution"):
-            raise ToolError("The quote did not identify the model and resolution. Check the settings before making clips.")
+        if (not quote.get("model") or not quote.get("resolution") or not quote.get("estimated_credits")
+                or model not in (None, "default", quote["model"]) or resolution not in (None, quote["resolution"])):
+            raise ToolError("No matching price was returned. Check the requested settings before making clips.")
         settings = {"model": quote["model"], "resolution": quote["resolution"], "end_seconds": end_seconds, "audio": audio}
         per_clip = quote["estimated_credits"]
         total = per_clip * count
         return {
             "count": count,
             "settings": settings,
-            "credits": {
+            "estimated_credits": {
                 "first_clip": per_clip,
                 "remaining_clips": total - per_clip,
                 "total": total,
@@ -451,19 +452,26 @@ def register_custom_tools(mcp: FastMCP) -> None:
                 "by_quantity": {str(n): n * per_clip for n in (10, 50, 100)},
             },
             "how": (
-                "For a quote only, stop here. Check eligibility, supported duration, audio and all requested settings "
-                "against create_video_from_image. An estimate grants no permission to spend. Show the first and total "
-                "cost before starting. Never spend beyond the available balance or the user's budget. "
-                "With permission make just the first clip with create_video_from_image, these settings and the "
-                "shared motion in style.prompt. Use image for a ChatGPT attachment or assets.image_file_path for an upload. "
-                "Show the finished clip and wait for approval of the rest. After approval, recheck the remaining cost and balance. "
-                "Keep a project ID per photo. Skip submitted photos, stop on errors or uncertain submissions and recover by ID. "
-                "Give the user the approved motion and settings to reuse with new photos, without attachment links."
+                "Price alone does not confirm eligibility. Before presenting a runnable plan, verify plan access and check "
+                "the resolved model's duration, resolution and audio in create_video_from_image. For price only, stop there. "
+                "Show first and total costs. Never exceed the available balance or approved budget. "
+                "With permission, make one sample, show it and wait for approval of the rest. Skip the sample only "
+                "when the user has approved the unchanged recipe and authorized these new photos. Recheck price and "
+                "balance for remaining photos only. Call create_video_from_image with these settings, the shared motion "
+                "in style.prompt and image for a ChatGPT attachment or assets.image_file_path for an upload. "
+                "Keep a unique name and Idempotency-Key per photo and record each project ID. Skip submitted photos. "
+                "On an error stop. If an ID is missing, match the name in list_video_projects results. Never resubmit."
+            ),
+            "reuse": (
+                "Give the user this request with [approved prompt] filled in from the accepted clip, without file links: "
+                f'Use this motion [approved prompt] for one {end_seconds}s clip per new photo with {settings["model"]}, '
+                f'{settings["resolution"]}, audio {"on" if audio else "off"}. Quote the new photos and wait for my approval.'
             ),
             "api": {
                 "method": "POST",
                 "path": "/v1/image-to-video",
-                "instructions": "Copy settings into the request body. Add the approved style.prompt and each new assets.image_file_path.",
+                "instructions": "Copy settings into the body. Add the approved style.prompt and assets.image_file_path. "
+                "Send a unique Idempotency-Key header per photo (24-hour window).",
                 "recipe": "https://docs.magichour.ai/get-started/starter-recipes",
             },
         }
