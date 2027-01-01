@@ -230,7 +230,7 @@ AI Talking Photo
 
 **Response 200:**
 - `id` (string, required): Unique ID of the video. Use it with the [Get video Project API](https://docs.magichour.ai/api-reference/video-projects/get-video-details) to fetch status and downloads.
-- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. If the status is not 'complete', this value is an estimate and may be adjusted upon completion based on the actual FPS of the output video.
+- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. For tools that charge an estimate at submission, the amount can change when processing completes.
 
 #### POST /v1/ai-ugc-ad
 `operationId: aiUgcAd.createVideo`
@@ -250,7 +250,7 @@ AI UGC Ad Generator
 
 **Response 200:**
 - `id` (string, required): Unique ID of the video. Use it with the [Get video Project API](https://docs.magichour.ai/api-reference/video-projects/get-video-details) to fetch status and downloads.
-- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. If the status is not 'complete', this value is an estimate and may be adjusted upon completion based on the actual FPS of the output video.
+- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. For tools that charge an estimate at submission, the amount can change when processing completes.
 
 #### POST /v1/ai-video-editor
 `operationId: aiVideoEditor.createVideo`
@@ -277,7 +277,7 @@ AI Video Editor
 
 **Response 200:**
 - `id` (string, required): Unique ID of the video. Use it with the [Get video Project API](https://docs.magichour.ai/api-reference/video-projects/get-video-details) to fetch status and downloads.
-- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. If the status is not 'complete', this value is an estimate and may be adjusted upon completion based on the actual FPS of the output video.
+- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. For tools that charge an estimate at submission, the amount can change when processing completes.
 
 #### POST /v1/ai-video-translator
 `operationId: aiVideoTranslator.createVideo`
@@ -298,7 +298,7 @@ AI Video Translator
 
 **Response 200:**
 - `id` (string, required): Unique ID of the video. Use it with the [Get video Project API](https://docs.magichour.ai/api-reference/video-projects/get-video-details) to fetch status and downloads.
-- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. If the status is not 'complete', this value is an estimate and may be adjusted upon completion based on the actual FPS of the output video.
+- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. For tools that charge an estimate at submission, the amount can change when processing completes.
 
 #### POST /v1/ai-video-upscaler
 `operationId: aiVideoUpscaler.createVideo`
@@ -318,7 +318,7 @@ AI Video Upscaler
 
 **Response 200:**
 - `id` (string, required): Unique ID of the video. Use it with the [Get video Project API](https://docs.magichour.ai/api-reference/video-projects/get-video-details) to fetch status and downloads.
-- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. If the status is not 'complete', this value is an estimate and may be adjusted upon completion based on the actual FPS of the output video.
+- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. For tools that charge an estimate at submission, the amount can change when processing completes.
 
 #### POST /v1/animation
 `operationId: animation.createVideo`
@@ -349,7 +349,7 @@ Animation
 
 **Response 200:**
 - `id` (string, required): Unique ID of the video. Use it with the [Get video Project API](https://docs.magichour.ai/api-reference/video-projects/get-video-details) to fetch status and downloads.
-- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. If the status is not 'complete', this value is an estimate and may be adjusted upon completion based on the actual FPS of the output video.
+- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. For tools that charge an estimate at submission, the amount can change when processing completes.
 
 #### POST /v1/audio-to-video
 `operationId: audioToVideo.createVideo`
@@ -372,7 +372,7 @@ Audio-to-Video
 
 **Response 200:**
 - `id` (string, required): Unique ID of the video. Use it with the [Get video Project API](https://docs.magichour.ai/api-reference/video-projects/get-video-details) to fetch status and downloads.
-- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. If the status is not 'complete', this value is an estimate and may be adjusted upon completion based on the actual FPS of the output video.
+- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. For tools that charge an estimate at submission, the amount can change when processing completes.
 
 #### POST /v1/auto-subtitle-generator
 `operationId: autoSubtitleGenerator.createVideo`
@@ -403,7 +403,7 @@ Auto Subtitle Generator
 
 **Response 200:**
 - `id` (string, required): Unique ID of the video. Use it with the [Get video Project API](https://docs.magichour.ai/api-reference/video-projects/get-video-details) to fetch status and downloads.
-- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. If the status is not 'complete', this value is an estimate and may be adjusted upon completion based on the actual FPS of the output video.
+- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. For tools that charge an estimate at submission, the amount can change when processing completes.
 
 #### POST /v1/character-replace
 `operationId: characterReplace.createVideo`
@@ -434,7 +434,7 @@ Character Replace
 
 **Response 200:**
 - `id` (string, required): Unique ID of the video. Use it with the [Get video Project API](https://docs.magichour.ai/api-reference/video-projects/get-video-details) to fetch status and downloads.
-- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. If the status is not 'complete', this value is an estimate and may be adjusted upon completion based on the actual FPS of the output video.
+- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. For tools that charge an estimate at submission, the amount can change when processing completes.
 
 #### GET /v1/estimate/video
 `operationId: estimate.video`
@@ -485,7 +485,7 @@ Face Swap Video
 
 **Response 200:**
 - `id` (string, required): Unique ID of the video. Use it with the [Get video Project API](https://docs.magichour.ai/api-reference/video-projects/get-video-details) to fetch status and downloads.
-- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. If the status is not 'complete', this value is an estimate and may be adjusted upon completion based on the actual FPS of the output video.
+- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. For tools that charge an estimate at submission, the amount can change when processing completes.
 
 #### POST /v1/image-to-video
 `operationId: imageToVideo.createVideo`
@@ -509,7 +509,7 @@ Image-to-Video
 
 **Response 200:**
 - `id` (string, required): Unique ID of the video. Use it with the [Get video Project API](https://docs.magichour.ai/api-reference/video-projects/get-video-details) to fetch status and downloads.
-- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. If the status is not 'complete', this value is an estimate and may be adjusted upon completion based on the actual FPS of the output video.
+- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. For tools that charge an estimate at submission, the amount can change when processing completes.
 
 #### POST /v1/lip-sync
 `operationId: lipSync.createVideo`
@@ -535,7 +535,7 @@ Lip Sync
 
 **Response 200:**
 - `id` (string, required): Unique ID of the video. Use it with the [Get video Project API](https://docs.magichour.ai/api-reference/video-projects/get-video-details) to fetch status and downloads.
-- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. If the status is not 'complete', this value is an estimate and may be adjusted upon completion based on the actual FPS of the output video.
+- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. For tools that charge an estimate at submission, the amount can change when processing completes.
 
 #### POST /v1/text-to-video
 `operationId: textToVideo.createVideo`
@@ -561,7 +561,7 @@ Text-to-Video
 
 **Response 200:**
 - `id` (string, required): Unique ID of the video. Use it with the [Get video Project API](https://docs.magichour.ai/api-reference/video-projects/get-video-details) to fetch status and downloads.
-- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. If the status is not 'complete', this value is an estimate and may be adjusted upon completion based on the actual FPS of the output video.
+- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. For tools that charge an estimate at submission, the amount can change when processing completes.
 
 #### POST /v1/video-import
 `operationId: videoImport.createVideo`
@@ -580,7 +580,7 @@ Import Video
 
 **Response 200:**
 - `id` (string, required): Unique ID of the video. Use it with the [Get video Project API](https://docs.magichour.ai/api-reference/video-projects/get-video-details) to fetch status and downloads.
-- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. If the status is not 'complete', this value is an estimate and may be adjusted upon completion based on the actual FPS of the output video.
+- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. For tools that charge an estimate at submission, the amount can change when processing completes.
 
 #### GET /v1/video-projects
 `operationId: videoProjects.list`
@@ -621,7 +621,7 @@ Get video details
 - `enabled` (boolean, required): Whether this resource is active. If false, it is deleted.
 - `start_seconds` (number, required) range=[0,None]: Start time of your clip (seconds). Must be ≥ 0.
 - `end_seconds` (number, required) range=[0.1,None]: End time of your clip (seconds). Must be greater than start_seconds.
-- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. If the status is not 'complete', this value is an estimate and may be adjusted upon completion based on the actual FPS of the output video.
+- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. For tools that charge an estimate at submission, the amount can change when processing completes.
 - `fps` (number, required): Frame rate of the video. If the status is not 'complete', the frame rate is an estimate and will be adjusted when the video completes.
 - `error` (object, required): In the case of an error, this object will contain the error encountered during video render
   - `message` (string, required): Details on the reason why a failure happened.
@@ -669,7 +669,7 @@ Video-to-Video
 
 **Response 200:**
 - `id` (string, required): Unique ID of the video. Use it with the [Get video Project API](https://docs.magichour.ai/api-reference/video-projects/get-video-details) to fetch status and downloads.
-- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. If the status is not 'complete', this value is an estimate and may be adjusted upon completion based on the actual FPS of the output video.
+- `credits_charged` (integer, required): The amount of credits deducted from your account to generate the video. For tools that charge an estimate at submission, the amount can change when processing completes.
 
 ### Image projects
 
@@ -774,8 +774,8 @@ AI Image Editor
 **Request Body:**
 - `name` (string, optional) default=AI Image Editor - dateTime: Give your image a custom name for easy identification.
 - `image_count` (number, optional) enum=[1, 4, 9, 16] default=1: Number of images to generate. Maximum varies by model. Defaults to 1 if not specified.
-- `model` (string, optional) enum=[18 values, e.g. ['default', 'qwen-image-2.1', 'gpt-image-2', 'flux-2-klein', 'flux-3-klein', 'nano-banana-3'], ...]: The AI model to use for image editing. Each model has different capabilities and costs.
-- `aspect_ratio` (string, optional) enum=['auto', '16:9', '9:16', '4:3', '3:2', '1:1', '4:5', '2:3']: The aspect ratio of the output image(s). If not specified, defaults to `auto`. Ignored for `krea-2` and `flux-2-klein` when an input image is provided; the output keeps the source image's aspect ratio.
+- `model` (string, optional) enum=[21 values, e.g. ['default', 'qwen-image-2.1', 'gpt-image-2', 'flux-2-klein', 'flux-3-klein', 'nano-banana-3'], ...]: The AI model to use for image editing. Each model has different capabilities and costs.
+- `aspect_ratio` (string, optional) enum=['auto', '16:9', '9:16', '4:3', '3:2', '1:1', '4:5', '2:3']: The aspect ratio of the output image(s). If not specified, defaults to `auto`. Ignored for `flux-2-klein`, `krea-2`, `mai-image-2.7`, and `mai-image-2.7-flash` when an input image is provided; the output keeps the...
 - `resolution` (string, optional) enum=['auto', '640px', '1k', '2k', '4k']: Maximum resolution (longest edge) for the output image.
 - `style` (object, required):
   - `prompt` (string, required): The prompt used to edit the image.
@@ -798,7 +798,7 @@ AI Image Generator
 **Request Body:**
 - `name` (string, optional) default=AI Image - dateTime: Give your image a custom name for easy identification.
 - `image_count` (integer, required) range=[1,16]: Number of images to generate. Maximum varies by model.
-- `model` (string, optional) enum=[20 values, e.g. ['default', 'z-image-turbo', 'gpt-image-2', 'qwen-image-2.1', 'flux-2-klein', 'flux-3-klein'], ...]: The AI model to use for image generation. Each model has different capabilities and costs.
+- `model` (string, optional) enum=[23 values, e.g. ['default', 'z-image-turbo', 'gpt-image-2', 'qwen-image-2.1', 'flux-2-klein', 'flux-3-klein'], ...]: The AI model to use for image generation. Each model has different capabilities and costs.
 - `aspect_ratio` (string, optional) enum=['1:1', '16:9', '9:16']: The aspect ratio of the output image(s). If not specified, defaults to `1:1` (square).
 - `resolution` (string, optional) enum=['auto', '640px', '1k', '2k', '4k'] default=auto: Maximum resolution (longest edge) for the output image.
 - `style` (object, required): The art style to use for image generation.
