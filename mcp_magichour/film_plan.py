@@ -152,6 +152,9 @@ class FilmStory(BaseModel, extra="forbid"):
         f"True when get_account_info's tier is Free: its videos are at most {FREE_CLIP_SECONDS} s, so the film is made in shorter clips."))
     voice: str | None = Field(None, description=(
         "The narrator: the id of a voice, not its name. Omit to choose one when the plan comes back. " + VOICES))
+    flexible_narration_timing: bool = Field(False, description=(
+        "Set true when you choose voiceover starts and may move them by up to half a second at assembly. "
+        "Leave false when timing is fixed or voiceover must follow the picture."))
     music: str | None = Field(None, max_length=300, description=(
         "The music under the film: genre, tempo, two or three instruments; under a narrator also \"sparse, no lead melody, the beat in from the first second\", or it fights the voice or starts too late. A reel, an ad or a social post gets music unless the user says "
         "otherwise; omit for none. Choose what people who post about this subject put under it: a light, upbeat funk bass line for a trade, a trap or "
@@ -286,6 +289,7 @@ def _plan(story: FilmStory) -> dict[str, Any]:
     problems += [f"Beat {n + 1} has said_by, so it needs says: the line {beat.said_by} speaks." for n, beat in enumerate(story.beats) if beat.said_by and not beat.says]
     problems += [f"Beat {n + 1} has footage, so leave said_by out: the user's video has its own sound." for n, beat in enumerate(story.beats) if beat.said_by and beat.footage]
     talkers = {beat.said_by for beat in story.beats if beat.said_by}
+    flexible_narration = story.flexible_narration_timing and not talkers
     cut = cuts(story.beats)
     scenes = [sum(not beat.continues for beat in story.beats[:i + 1]) for i in range(len(story.beats))]   # beat -> its scene's number
     groups, clips, warnings = split(story.beats, cut, story.free), [], []
@@ -462,7 +466,8 @@ def _plan(story: FilmStory) -> dict[str, Any]:
             "arguments": {"style": {
                 "prompt": says, "voice_name": story.voice or f"<the id of one voice, the same for every line. {VOICES}>"}},
             "wait": {"tool": "wait_for_audio_project", "arguments": {
-                "id": f"<id for the line of beat {n}>", "narration_slot_seconds": narration_slots[n]}},
+                "id": f"<id for the line of beat {n}>", "narration_slot_seconds": narration_slots[n],
+                **({"flexible_narration_timing": True} if flexible_narration else {})}},
         })
     last: dict[str, Any] = {"ids": [f"<id of clip {clip['clip']}>" for clip in clips]}
     if talkers:
@@ -470,6 +475,8 @@ def _plan(story: FilmStory) -> dict[str, Any]:
     if spoken_captions:
         last["spoken"] = spoken_captions
     if lines:
+        if flexible_narration:
+            last["flexible_narration_timing"] = True
         last["narration"] = [{"id": f"<id for the line of beat {n}>", "clip": where[n - 1][0], "at": where[n - 1][1],
                               **({"captions": story.beats[n - 1].captions} if story.beats[n - 1].captions else {})} for n, _, _ in lines]
     high = story.name_on_product and any(beat.captions for beat in story.beats)
