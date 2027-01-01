@@ -192,7 +192,9 @@ FREE_DAILY_CREDITS = (
 )
 # For the model, with each film. A clip made again on its own left a jump: the next clip starts from its old last frame
 FILM_CHANGES = (
-    "When the user wants something in this film changed, make again only what they asked about, then call assemble_film with "
+    "For an explicit picture-only change with a finished replacement clip, call assemble_film with the original "
+    "arguments and replace_picture. This keeps the original sound and timing. Use it for cutaways or clips that "
+    "do not need new speech. For other edits, change only what the user asked about, then call assemble_film with "
     "everything else as in this call. Nothing is made again for words on screen, when they or a line come in, the clips' order (keep "
     "each line and text on its own clip's new number) or the music volume. The music or a narrator's line: only that; a line in the "
     "same voice, short enough to end before the next one (2.5 words a second). A scene: run its clip's steps again with the same "
@@ -861,7 +863,17 @@ def register_custom_tools(mcp: FastMCP) -> None:
         captions_high: Annotated[bool, Field(description=(
             "Captions are drawn two thirds down the picture. Look at the clips first: true draws them above the middle instead, for a film "
             "in which they would cover the name printed on a product, or a face."))] = False,
+        replace_picture: Annotated[FilmPictureReplacement | None, Field(description=(
+            "Swap only the picture in one clip with an already completed video project. Reuse the original ids "
+            "and assembly settings. The replacement must match its clip length within one frame. "
+            "The original sound, frame shape, timing, narration and text stay in place."
+        ))] = None,
     ) -> dict[str, Any]:
+        if replace_picture:
+            if replace_picture.clip > len(ids):
+                raise ToolError(f"replace_picture.clip must be between 1 and {len(ids)}.")
+            if ids[replace_picture.clip - 1] == replace_picture.id:
+                raise ToolError("replace_picture.id must differ from the ID of the clip being replaced.")
         talking = clips_talk if isinstance(clips_talk, list) else []
         if any(clip > len(ids) for clip in [*(line.clip for line in [*narration, *texts, *spoken]), *talking]):
             raise ToolError(f"A narration line, a text, a spoken line or clips_talk names a clip after the last one; there are {len(ids)}.")
@@ -881,9 +893,13 @@ def register_custom_tools(mcp: FastMCP) -> None:
         under = music_id or await _attachment(music, "audio")   # the attachment's bytes stand in for a project's file
 
         def edit(sources: list[Path], out: Path) -> Path:
-            clips, sounds = sources[:len(ids)], sources[len(ids):]
+            clips = sources[:len(ids)]
+            sounds = sources[len(ids):-1] if replace_picture else sources[len(ids):]
+            replacement = (replace_picture.clip - 1, sources[-1]) if replace_picture else None
             lengths: list[float] = []
-            film = media_tools.join(clips, out.with_name("joined.mp4"), up_to=1280, lengths=lengths, gains=media_tools.speech_gains(clips, talking, bool(under)) if talking else None)
+            gains = media_tools.speech_gains(clips, talking, bool(under)) if talking else None
+            film = media_tools.join(clips, out.with_name("joined.mp4"), up_to=1280, lengths=lengths,
+                                    gains=gains, replace_picture=replacement)
             # from the clips as they came out: a clip a little shorter or longer than planned does not move the later lines and words off their pictures
             drawn: list[dict[str, Any]] = []
             shape = media_tools.probe(film)   # upright films play under TikTok's and Instagram's buttons, on a phone
@@ -941,7 +957,10 @@ def register_custom_tools(mcp: FastMCP) -> None:
             return media_tools.add_text(film, drawn, out, short_side=1080 if shape["seconds"] <= 65 else 720, copy_audio=True,
                                         marked=any(media_tools.probe(clip)["marked"] for clip in clips))
         sounds = [*(line.id for line in narration), *([under] if under else [])]
-        saved = await _edit_video(ids, None, edit, [("audio", one) for one in sounds], name="Film")
+        extra = [("audio", one) for one in sounds]
+        if replace_picture:
+            extra.append(("video", replace_picture.id))
+        saved = await _edit_video(ids, None, edit, extra, name="Film")
         return {**saved, "to_change": FILM_CHANGES}
 
     @mcp.resource(
@@ -1437,6 +1456,11 @@ class VideoText(BaseModel, extra="forbid"):
     size: Literal["small", "normal", "large"] = "normal"
     start_seconds: float = Field(0, ge=0, description="When the text appears.")
     end_seconds: float | None = Field(None, gt=0, description="When the text goes. Omit to keep it to the end.")
+
+
+class FilmPictureReplacement(BaseModel, extra="forbid"):
+    clip: int = Field(ge=1, description="Clip to replace, counted from 1 in the original ids list.")
+    id: str = Field(min_length=1, description="ID of the completed replacement video on the connected account.")
 
 
 class FilmText(BaseModel, extra="forbid"):
