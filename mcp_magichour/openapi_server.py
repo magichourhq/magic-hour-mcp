@@ -434,8 +434,13 @@ def register_custom_tools(mcp: FastMCP) -> None:
             )
         quote = estimate.raise_for_status().json()
         balance = account.raise_for_status().json()["credits"]
+        canonical = {
+            "sora-2": "minimax-h3", "seedance": "seedance-1.5",
+            "kling-2.5-audio": "kling-2.5", "veo3.1-audio": "veo3.1",
+        }.get(model, model)
         if (not quote.get("model") or not quote.get("resolution") or not quote.get("estimated_credits")
-                or model not in (None, "default", quote["model"]) or resolution not in (None, quote["resolution"])):
+                or (model not in (None, "default") and quote["model"] not in (model, canonical))
+                or resolution not in (None, quote["resolution"])):
             raise ToolError("No matching price was returned. Check the requested settings before making clips.")
         settings = {"model": quote["model"], "resolution": quote["resolution"], "end_seconds": end_seconds, "audio": audio}
         per_clip = quote["estimated_credits"]
@@ -472,7 +477,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
                 "path": "/v1/image-to-video",
                 "instructions": "Copy settings into the body. Add the approved style.prompt and assets.image_file_path. "
                 "Send a unique Idempotency-Key header per photo (24-hour window).",
-                "recipe": "https://docs.magichour.ai/get-started/starter-recipes",
+                "recipe": "https://docs.magichour.ai/integration/chatgpt-video-workflows#run-the-same-jobs-through-the-api",
             },
         }
 
