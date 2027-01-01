@@ -386,12 +386,12 @@ def late_lines(lines: list[tuple[Path, float]], seconds: float, *, speech_durati
 
 def fit_narration_starts(starts: list[float], speech_durations: list[float], clip_windows: list[tuple[float, float]],
                          seconds: float) -> list[float] | None:
-    """Keep flexible narration in order, within half a second of its requested start and in its original clip."""
-    max_shift = 0.5
+    """Keep flexible narration in order and in its original clip, with room for the mixer's delay."""
+    max_shift, mix_tail = 0.5, 0.012
     order = sorted(range(len(starts)), key=starts.__getitem__)
     for gap in (0.08, 0.001):
         latest = [0.0] * len(starts)
-        next_start = min(seconds, round(seconds, 2)) - 0.001
+        next_start = min(seconds, round(seconds, 2)) - mix_tail
         for i in reversed(order):
             clip_end = clip_windows[i][1]
             latest[i] = min(starts[i] + max_shift, clip_end - 0.001, next_start - speech_durations[i])
