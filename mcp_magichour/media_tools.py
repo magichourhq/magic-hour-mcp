@@ -149,10 +149,21 @@ def contact_sheet(video: Path, out: Path, start: float = 0.0, end: float | None 
     return times
 
 
-def cut_times(video: Path, start: float = 0.0, end: float | None = None) -> list[float]:
+_TEXT_SAMPLE_SIZE = 96
+_TEXT_SAMPLE_RATE = 2
+
+
+def cut_times(video: Path, start: float = 0.0, end: float | None = None, *, text_samples: Path | None = None) -> list[float]:
     """The seconds at which the picture cuts to another shot, from `start` to `end`."""
     part = ["-ss", f"{start:.3f}", *(["-t", f"{end - start:.3f}"] if end is not None else [])]
-    report = _ffmpeg([*part, "-i", str(video), "-an", "-vf", "scale=320:-2,select='gt(scene,0.25)',showinfo", "-f", "null", "-"], capture=True)
+    cuts = "select='gt(scene,0.25)',showinfo"
+    if text_samples is None:
+        filters = ["-an", "-vf", f"scale=320:-2,{cuts}", "-f", "null", "-"]
+    else:
+        samples = f"fps={_TEXT_SAMPLE_RATE},scale={_TEXT_SAMPLE_SIZE}:{_TEXT_SAMPLE_SIZE}:flags=area,format=gray"
+        filters = ["-filter_complex", f"[0:v]scale=320:-2,split[for_cuts][for_text];[for_cuts]{cuts}[cuts];[for_text]{samples}[detail]",
+                   "-map", "[cuts]", "-an", "-f", "null", "-", "-map", "[detail]", "-an", "-f", "rawvideo", str(text_samples)]
+    report = _ffmpeg([*part, "-i", str(video), *filters], capture=True)
     return [round(start + float(at), 2) for at in re.findall(r"pts_time:(\d+\.?\d*)", report)]
 
 
@@ -708,6 +719,95 @@ def _text_png(text: str, size: tuple[int, int], out: Path, at: float, share: flo
     return out
 
 
+def _text_canvas(width: int, height: int, short_side: int) -> tuple[int, int]:
+    if min(width, height) >= short_side:
+        return width, height
+    scale = short_side / min(width, height)
+    return round(width * scale / 8) * 8, round(height * scale / 8) * 8
+
+
+def place_film_text(samples: Path, texts: list[dict], shape: dict, cuts: list[float], short_side: int, *, marked: bool) -> None:
+    from bisect import bisect_left, bisect_right
+    from PIL import Image, ImageFilter, ImageStat
+
+    groups = {}
+    for text in texts:
+        if span := text.get("auto_span"):
+            start, end = span
+            first = bisect_right(cuts, start + 0.01)
+            last = max(first, bisect_left(cuts, end - 0.01))
+            groups.setdefault((first, last, text["place"]), []).append(text)
+    if not groups:
+        return
+
+    side, rate = _TEXT_SAMPLE_SIZE, _TEXT_SAMPLE_RATE
+    try:
+        raw = samples.read_bytes()
+    except OSError:
+        return
+
+    frames = {}
+    frame_bytes = side * side
+    for index, offset in enumerate(range(0, len(raw) - frame_bytes + 1, frame_bytes)):
+        shot = bisect_right(cuts, (index + 0.5) / rate)
+        frame = Image.frombytes("L", (side, side), raw[offset:offset + frame_bytes])
+        frames.setdefault(shot, []).append(frame.filter(ImageFilter.FIND_EDGES))
+
+    size = _text_canvas(shape["width"], shape["height"], short_side)
+    limit = above_watermark(*size) / size[1] if marked else 1.0
+    lengths = {}
+
+    def half_height(text):
+        key = (text["text"], text["size"])
+        if key not in lengths:
+            share = text_share(key[0], size, key[1])
+            if joined := _joined_lines(key[0], size, share):
+                lines, _, step = joined
+            else:
+                _, points, lines = text_lines(key[0], size, share)
+                step = round(points * 1.3)
+            lengths[key] = (len(lines) * step + round(min(size) * share * 0.5)) / (2 * size[1])
+        return lengths[key]
+
+    for (first, last, original), group in groups.items():
+        active_frames = [frame for shot in range(first, last + 1) for frame in frames.get(shot, ())]
+        if not active_frames:
+            continue
+        start = min(text["start_seconds"] for text in group)
+        end = max(text["end_seconds"] for text in group)
+        radius = max(half_height(text) for text in group)
+        group_ids = {id(text) for text in group}
+        occupied = []
+        for other in texts:
+            if other["start_seconds"] >= end or other["end_seconds"] <= start or id(other) in group_ids:
+                continue
+            margin = half_height(other)
+            center = max(margin, min(TEXT_PLACES[other["place"]], limit - margin))
+            occupied.append((center, margin, other["place"]))
+
+        def detail(center):
+            top = max(1, int((center - radius) * side))
+            bottom = min(side - 1, math.ceil((center + radius) * side))
+            box = (side // 7, top, side - side // 7, bottom)
+            return max(ImageStat.Stat(frame.crop(box)).mean[0] for frame in active_frames)
+
+        original_score = detail(max(radius, min(TEXT_PLACES[original], limit - radius)))
+        conflicts = any(place == original for _, _, place in occupied)
+        options = []
+        for place, center in TEXT_PLACES.items():
+            if place in (original, "middle") or center - radius < 0.05 or center + radius > min(0.87, limit):
+                continue
+            if any(abs(center - used) < radius + margin + 0.04 for used, margin, _ in occupied):
+                continue
+            score = detail(center)
+            if conflicts or score < original_score * 0.70 - 1.0:
+                options.append((score, abs(center - TEXT_PLACES[original]), place))
+        if options:
+            _, _, place = min(options)
+            for text in group:
+                text["place"] = place
+
+
 def add_text(video: Path, texts: list[dict], out: Path, short_side: int = 0, *, copy_audio: bool = False, marked: bool = False) -> Path:
     """Exact words drawn on a video. texts: [{text, place (TEXT_PLACES), size (TEXT_SIZES), start_seconds, end_seconds
     (None: to the end)}]. Keeps the sound. short_side: a video with a shorter one is scaled up to it first, so the letters are drawn sharp.
@@ -717,8 +817,8 @@ def add_text(video: Path, texts: list[dict], out: Path, short_side: int = 0, *, 
     info = probe(video)
     if not info["width"]:
         raise ValueError("This file has no picture.")
-    grow = max(1.0, short_side / min(info["width"], info["height"]))
-    info |= {side: round(info[side] * grow / 8) * 8 if grow > 1 else info[side] for side in ("width", "height")}   # 480x854 gives 1080x1920
+    grow = min(info["width"], info["height"]) < short_side
+    info["width"], info["height"] = _text_canvas(info["width"], info["height"], short_side)
     lowest = above_watermark(info["width"], info["height"]) if marked or info["marked"] else None
     others, tracks = " ".join(t["text"] for t in texts), {}
     for i, t in sorted(enumerate(texts), key=lambda one: one[1]["place"] != "middle"):
@@ -736,7 +836,7 @@ def add_text(video: Path, texts: list[dict], out: Path, short_side: int = 0, *, 
     Image.new("RGBA", (info["width"], info["height"]), (0, 0, 0, 0)).save(clear := out.with_name("clear.png"))
     # not started again at a cut where the clips' colour tags differ: ffmpeg 9 then drops the pictures it has already read.
     # The scale keeps a video that changes size part way, as a screen recording can, at its first size
-    sharp = ",unsharp=7:7:0.8:7:7:0" if grow > 1 else ""   # what scaling up softens
+    sharp = ",unsharp=7:7:0.8:7:7:0" if grow else ""   # what scaling up softens
     inputs, chain = ["-reinit_filter", "0", "-i", str(video)], [f"[0:v]scale={info['width']}:{info['height']}:flags=lanczos{sharp}[v]"]
     for n, (place, track) in enumerate(tracks.items()):
         shown, at = [], 0.0
