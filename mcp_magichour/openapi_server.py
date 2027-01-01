@@ -914,7 +914,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
                 if outside and not can_fit:
                     raise ValueError(f"A narration line starts after the film ends; the film is {total:.1f} s long.")
                 speech_durations = [media_tools.sound_end(file, exact_tail=True) for file, _ in lines] if can_fit else None
-                late = media_tools.late_lines(lines, total, speech_durations=speech_durations, tolerance=0.0 if can_fit else 0.1)
+                late = media_tools.late_lines(lines, total, speech_durations=speech_durations, tolerance=1e-9 if can_fit else 0.1)
                 if outside or late:
                     fitted = None
                     if speech_durations is not None:

@@ -386,28 +386,34 @@ def late_lines(lines: list[tuple[Path, float]], seconds: float, *, speech_durati
 
 def fit_narration_starts(starts: list[float], speech_durations: list[float], clip_windows: list[tuple[float, float]],
                          seconds: float) -> list[float] | None:
-    """Keep flexible narration in order and in its original clip, with room for the mixer's delay."""
-    max_shift, mix_tail = 0.5, 0.012
-    order = sorted(range(len(starts)), key=starts.__getitem__)
-    for gap in (0.08, 0.001):
-        latest = [0.0] * len(starts)
-        next_start = min(seconds, round(seconds, 2)) - mix_tail
+    """Keep voiceover in clip order at the mixer's millisecond precision."""
+    max_shift, mix_tail = 500, 12
+    requested = [at * 1000 for at in starts]
+    durations = [math.ceil(seconds * 1000 - 1e-7) for seconds in speech_durations]
+    order = sorted(range(len(starts)), key=lambda i: (clip_windows[i][0], starts[i]))
+    first_allowed = [math.ceil(max(at - max_shift, clip_start * 1000) - 1e-7)
+                     for at, (clip_start, _) in zip(requested, clip_windows)]
+    last_allowed = [min(math.floor(at + max_shift + 1e-7), math.ceil(clip_end * 1000 - 1e-7) - 1)
+                    for at, (_, clip_end) in zip(requested, clip_windows)]
+    end = math.floor(min(seconds, round(seconds, 2)) * 1000 + 1e-7) - mix_tail
+
+    for gap in (80, 0):
+        latest = [0] * len(starts)
+        next_start = end
         for i in reversed(order):
-            clip_end = clip_windows[i][1]
-            latest[i] = min(starts[i] + max_shift, clip_end - 0.001, next_start - speech_durations[i])
+            latest[i] = min(last_allowed[i], next_start - durations[i])
             next_start = latest[i] - gap
 
-        fitted = starts.copy()
-        next_start = 0.0
+        fitted = [0] * len(starts)
+        next_start = 0
         for i in order:
-            clip_start = clip_windows[i][0]
-            earliest = max(starts[i] - max_shift, clip_start, next_start)
-            if earliest - latest[i] > 1e-9:
+            earliest = max(first_allowed[i], next_start)
+            if earliest > latest[i]:
                 break
-            fitted[i] = max(earliest, min(starts[i], latest[i]))
-            next_start = fitted[i] + speech_durations[i] + gap
+            fitted[i] = max(earliest, min(round(requested[i]), latest[i]))
+            next_start = fitted[i] + durations[i] + gap
         else:
-            return fitted
+            return [math.nextafter(at / 1000, math.inf) for at in fitted]
     return None
 
 
