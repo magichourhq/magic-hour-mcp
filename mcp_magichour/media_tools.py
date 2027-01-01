@@ -357,19 +357,43 @@ def sound_end(file: Path) -> float:
     return max(0.0, float(marks[-1][1])) if marks and marks[-1][0] == "start" else total
 
 
-def late_lines(lines: list[tuple[Path, float]], seconds: float) -> str | None:
+def late_lines(lines: list[tuple[Path, float]], seconds: float, *, speech_durations: list[float] | None = None) -> str | None:
     """When each of the narrator's lines is spoken, if one still is when the next starts or a film of `seconds` ends. lines: as for film_sound."""
     up = lambda value: f"{math.ceil(round(value * 10, 2)) / 10:g}"   # so that a line can start at the second another is said to end
     late, told, order = False, [], sorted(range(len(lines)), key=lambda n: lines[n][1])
     for n, after in zip(order, [*order[1:], None]):
         file, at = lines[n]
-        end = at + sound_end(file)
+        end = at + (sound_end(file) if speech_durations is None else speech_durations[n])
         over = end - (seconds if after is None else lines[after][1])
         told.append(f"line {n + 1} from {at:g} to {up(end)} s")
         if over > 0.1:   # less is not heard
             late = True
             told[-1] += f" ({up(over)} s {'past the end' if after is None else f'into line {after + 1}'})"
     return f"{', '.join(told)}, and the film ends at {seconds:.1f} s" if late else None
+
+
+def fit_narration_starts(starts: list[float], speech_durations: list[float], clip_windows: list[tuple[float, float]],
+                         seconds: float) -> list[float] | None:
+    """Keep flexible narration in order, within half a second of its requested start and in its original clip."""
+    gap, max_shift = 0.08, 0.5
+    order = sorted(range(len(starts)), key=starts.__getitem__)
+    latest = [0.0] * len(starts)
+    next_start = seconds - 0.01
+    for i in reversed(order):
+        clip_end = clip_windows[i][1]
+        latest[i] = min(starts[i] + max_shift, clip_end - 0.001, next_start - speech_durations[i])
+        next_start = latest[i] - gap
+
+    fitted = starts.copy()
+    next_start = 0.0
+    for i in order:
+        clip_start = clip_windows[i][0]
+        earliest = max(starts[i] - max_shift, clip_start, next_start)
+        if earliest - latest[i] > 1e-9:
+            return None
+        fitted[i] = max(earliest, min(starts[i], latest[i]))
+        next_start = fitted[i] + speech_durations[i] + gap
+    return fitted
 
 
 def speech_gains(clips: list[Path], talking: list[int], music: bool) -> list[float]:

@@ -823,6 +823,7 @@ def register_custom_tools(mcp: FastMCP) -> None:
         description=(
             "Joins finished clips, in order, into one film (or takes a single one) and lays a narration and music over it, then saves the "
             "film as a new video project on the connected account. The last step of a film made clip by clip. "
+            "Set flexible_narration_timing when you choose the voiceover timing and can move the lines slightly to keep the recorded speech. "
             "Each narration line starts at its own time; the music starts with the film, sits under the narrator and "
             "fades out at the end; the clips' own sound is lowered under both unless clips_talk says people speak in it, "
             "and the film is set to one loudness. The clips are fitted to the first clip's shape and frame rate, "
@@ -843,6 +844,10 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "IDs of completed video projects on the connected account, in playing order."
         ))],
         narration: Annotated[list[FilmLine], Field(max_length=40, description="The narrator's lines, each a completed audio project and when it starts.")] = [],
+        flexible_narration_timing: Annotated[bool, Field(description=(
+            "Set true when voiceover starts are flexible and there is no on-camera dialogue. If the recorded lines overlap or run past the "
+            "end, move their starts by up to half a second within their clips. Leave false when the user specifies timing or speech follows the picture."
+        ))] = False,
         music_id: Annotated[str | None, Field(description="ID of a completed audio project: the music under the whole film. Use this or music.")] = None,
         music: Annotated[ChatGPTFile, Field(description="The user's own music, a native ChatGPT audio attachment (up to 20 MiB). Use this or music_id.")] = None,
         music_volume: Annotated[float, Field(gt=0, le=4, description=(
@@ -902,15 +907,27 @@ def register_custom_tools(mcp: FastMCP) -> None:
                     raise ValueError(f"No voice is heard in clip {line.clip} from {line.at:g} s on. Leave that line out of spoken, and tell the user it is not said there.") from None
             if sounds or clips_talk or media_tools.loudness(film) is not None:   # one sound track for the film: each line at its time, the music and the clips' sound under them
                 total = media_tools.probe(film)["seconds"]
-                lines = [(file, sum(lengths[:line.clip - 1]) + line.at) for file, line in zip(sounds, narration)]
+                boundaries = list(itertools.accumulate(lengths, initial=0.0))
+                lines = [(file, boundaries[line.clip - 1] + line.at) for file, line in zip(sounds, narration)]
                 if any(at >= total for _, at in lines):
                     raise ValueError(f"A narration line starts after the film ends; the film is {total:.1f} s long.")
-                if late := media_tools.late_lines(lines, total):
-                    raise ValueError(
-                        f"The narration does not fit, so no film was made. Counted from the start of the film, the narrator speaks {late}. Start lines "
-                        "earlier or later where there is room. If there is not enough, make a line again with fewer words, or up to a fifth shorter "
-                        "with a higher speed (at most 1.3). Then call this again with the same clips. If the user fixed both the words and the "
-                        "length, ask which to change.")
+                speech_durations = None
+                if flexible_narration_timing and not (spoken or clips_talk):
+                    speech_durations = [media_tools.sound_end(file) for file, _ in lines]
+                if late := media_tools.late_lines(lines, total, speech_durations=speech_durations):
+                    fitted = None
+                    if speech_durations is not None:
+                        fitted = media_tools.fit_narration_starts(
+                            [at for _, at in lines], speech_durations,
+                            [(boundaries[line.clip - 1], boundaries[line.clip]) for line in narration], total,
+                        )
+                    if fitted is None:
+                        raise ValueError(
+                            f"The narration does not fit, so no film was made. Counted from the start of the film, the narrator speaks {late}. Start lines "
+                            "earlier or later where there is room. If there is not enough, make a line again with fewer words, or up to a fifth shorter "
+                            "with a higher speed (at most 1.3). Then call this again with the same clips. If the user fixed both the words and the "
+                            "length, ask which to change.")
+                    lines = [(file, at) for (file, _), at in zip(lines, fitted)]
                 film = media_tools.film_sound(film, lines, sounds[-1] if under else None, out.with_name("sound.mp4"), music_volume, bool(clips_talk))
                 captions += [(at + times[0], at + times[-1], words, [at + t for t in times[:-1]]) for (file, at), line in zip(lines, narration)
                              if line.captions for words, times in media_tools.word_times(file, line.captions)]
