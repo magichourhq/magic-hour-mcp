@@ -909,12 +909,13 @@ def register_custom_tools(mcp: FastMCP) -> None:
                 total = media_tools.probe(film)["seconds"]
                 boundaries = list(itertools.accumulate(lengths, initial=0.0))
                 lines = [(file, boundaries[line.clip - 1] + line.at) for file, line in zip(sounds, narration)]
-                if any(at >= total for _, at in lines):
+                outside = any(at >= total for _, at in lines)
+                can_fit = flexible_narration_timing and not (spoken or clips_talk)
+                if outside and not can_fit:
                     raise ValueError(f"A narration line starts after the film ends; the film is {total:.1f} s long.")
-                speech_durations = None
-                if flexible_narration_timing and not (spoken or clips_talk):
-                    speech_durations = [media_tools.sound_end(file) for file, _ in lines]
-                if late := media_tools.late_lines(lines, total, speech_durations=speech_durations):
+                speech_durations = [media_tools.sound_end(file, exact_tail=True) for file, _ in lines] if can_fit else None
+                late = media_tools.late_lines(lines, total, speech_durations=speech_durations, tolerance=0.0 if can_fit else 0.1)
+                if outside or late:
                     fitted = None
                     if speech_durations is not None:
                         fitted = media_tools.fit_narration_starts(
@@ -922,6 +923,8 @@ def register_custom_tools(mcp: FastMCP) -> None:
                             [(boundaries[line.clip - 1], boundaries[line.clip]) for line in narration], total,
                         )
                     if fitted is None:
+                        if outside:
+                            raise ValueError(f"A narration line starts after the film ends; the film is {total:.1f} s long.")
                         raise ValueError(
                             f"The narration does not fit, so no film was made. Counted from the start of the film, the narrator speaks {late}. Start lines "
                             "earlier or later where there is room. If there is not enough, make a line again with fewer words, or up to a fifth shorter "
@@ -1124,6 +1127,9 @@ def register_custom_tools(mcp: FastMCP) -> None:
             "For a planned narration line, seconds from its start to the next spoken beat or film end. "
             "Omit or set to 0 to skip this timing check."
         ))] = 0.0,
+        flexible_narration_timing: Annotated[bool, Field(description=(
+            "Use the same voiceover timing choice as assemble_film. A long recording can still fit when its start may move."
+        ))] = False,
     ) -> ToolResult:
         result = await _wait_for_project_result(
             "audio",
@@ -1149,7 +1155,9 @@ def register_custom_tools(mcp: FastMCP) -> None:
                 if over > Decimal("0.60"):
                     warning = (
                         f"The {duration:g} s recording runs {over:g} s past its {narration_slot_seconds:g} s narration slot. "
-                        "Check the end for trailing silence and preserve every spoken word. Ask the user before changing the timing or script."
+                        "Check the end for trailing silence and preserve every spoken word. "
+                        + ("Assembly can check for room using flexible_narration_timing and the existing recordings."
+                           if flexible_narration_timing else "Ask the user before changing the timing or script.")
                     )
                     result.structured_content["narration_warning"] = warning
                     result.content.append(TextContent(type="text", text=warning))
