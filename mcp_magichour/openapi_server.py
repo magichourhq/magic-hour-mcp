@@ -858,9 +858,9 @@ def register_custom_tools(mcp: FastMCP) -> None:
         spoken: Annotated[list[FilmSpoken], Field(max_length=40, description=(
             "The captions of what people say in the clips, when the words are known, as in clips made from plan_film. For the user's own video, whose "
             "words are not known, use add_subtitles_to_video on the finished film instead."))] = [],
-        captions_high: Annotated[bool, Field(description=(
-            "Captions are drawn two thirds down the picture. Look at the clips first: true draws them above the middle instead, for a film "
-            "in which they would cover the name printed on a product, or a face."))] = False,
+        captions_high: Annotated[bool | None, Field(description=(
+            "Omit to let the assembler choose a clear part of each shot. Set true for fixed high captions or false for fixed low captions "
+            "when the user requests a position."))] = None,
     ) -> dict[str, Any]:
         talking = clips_talk if isinstance(clips_talk, list) else []
         if any(clip > len(ids) for clip in [*(line.clip for line in [*narration, *texts, *spoken]), *talking]):
@@ -925,7 +925,19 @@ def register_custom_tools(mcp: FastMCP) -> None:
                     for word, (a, b) in enumerate(itertools.pairwise(marks)):   # each word lights up as it is said
                         if a < b:
                             drawn.append({"text": words.rstrip("，、。") or words, **under_buttons,   # as Chinese and Japanese captions are written
-                                          "start_seconds": a, "end_seconds": b, "lit": word})
+                                          "start_seconds": a, "end_seconds": b, "lit": word,
+                                          **({"auto_span": (start, end)} if captions_high is None else {})})
+            automatic = any(t.place == "auto" for t in texts) or any(t.get("auto_span") for t in drawn)
+            shot_cuts = None
+            placement_frames = out.with_name("placement.gray")
+            if automatic:
+                try:
+                    cuts = media_tools.cut_times(film, text_samples=placement_frames)
+                    if placement_frames.exists() and placement_frames.stat().st_size:
+                        shot_cuts = cuts
+                except (OSError, RuntimeError):
+                    pass
+            title_place = "top" if shape["height"] > shape["width"] or captions else "bottom"
             for t in texts:
                 if t.at >= lengths[t.clip - 1]:
                     raise ValueError(f"A text starts {t.at} s into clip {t.clip}, which came out {lengths[t.clip - 1]:.1f} s long. Start it earlier.")
@@ -933,13 +945,24 @@ def register_custom_tools(mcp: FastMCP) -> None:
                 # the overlay times are, so words that end as the next start do not overlap by a float error
                 at = sum(lengths[:t.clip - 1]) + t.at
                 end = min(at + t.seconds, sum(lengths[:t.clip]))
-                cuts = media_tools.cut_times(film, max(0.0, at - 1), at + 1) if t.at else []
+                if not t.at:
+                    cuts = []
+                elif t.place == "auto" and shot_cuts is not None:
+                    cuts = [cut for cut in shot_cuts if at - 1 <= cut <= at + 1]
+                else:
+                    cuts = media_tools.cut_times(film, max(0.0, at - 1), at + 1)
                 cut = min(cuts, key=lambda cut: abs(cut - at), default=at)
-                drawn.append({"text": t.text, "place": t.place, "size": t.size, "start_seconds": round(cut if at < cut <= end - 1 else at, 2),
-                              "end_seconds": round(end, 2)})
+                start, end = round(cut if at < cut <= end - 1 else at, 2), round(end, 2)
+                drawn.append({"text": t.text, "place": title_place if t.place == "auto" else t.place, "size": t.size,
+                              "start_seconds": start, "end_seconds": end,
+                              **({"auto_span": (start, end)} if t.place == "auto" else {})})
+            marked = any(media_tools.probe(clip)["marked"] for clip in clips)
             # 1080p, whatever the clips: TikTok takes no ad under 540 px wide, and most clips are 480p. A long film at 1080p nears the hosted server's time limit
-            return media_tools.add_text(film, drawn, out, short_side=1080 if shape["seconds"] <= 65 else 720, copy_audio=True,
-                                        marked=any(media_tools.probe(clip)["marked"] for clip in clips))
+            short_side = 1080 if shape["seconds"] <= 65 else 720
+            if shot_cuts is not None:
+                boundaries = sorted(set(shot_cuts) | {round(sum(lengths[:i]), 2) for i in range(1, len(lengths))})
+                media_tools.place_film_text(placement_frames, drawn, shape, boundaries, short_side, marked=marked)
+            return media_tools.add_text(film, drawn, out, short_side=short_side, copy_audio=True, marked=marked)
         sounds = [*(line.id for line in narration), *([under] if under else [])]
         saved = await _edit_video(ids, None, edit, [("audio", one) for one in sounds], name="Film")
         return {**saved, "to_change": FILM_CHANGES}
@@ -1441,7 +1464,7 @@ class VideoText(BaseModel, extra="forbid"):
 
 class FilmText(BaseModel, extra="forbid"):
     text: str = Field(min_length=1, max_length=500, description=TEXT_DESCRIPTION)
-    place: Literal["top", "middle", "bottom"] = "bottom"
+    place: Literal["top", "middle", "bottom", "auto"] = Field("bottom", description="Use auto when the user leaves title placement to the assembler.")
     size: Literal["small", "normal", "large"] = "normal"
     clip: int = Field(1, ge=1, description="The clip the words belong to, counted from 1.")
     at: float = Field(0, ge=0, description="Seconds after that clip starts.")

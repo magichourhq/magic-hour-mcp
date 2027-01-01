@@ -481,7 +481,7 @@ def _plan(story: FilmStory) -> dict[str, Any]:
             if beat.words and beat.captions:
                 beat.words = "\n".join(line for line in beat.words.split("\n") if len(line.split()) < 3
                                        or any(re.search(r"\d", word) and word.strip(".,!?").lower() not in heard for word in line.split())) or None
-    if texts := [{"text": b.words, "clip": where[i][0], "at": where[i][1], "seconds": b.seconds, "size": size, **({"place": "top"} if story.aspect_ratio == "9:16" or any(beat.captions for beat in story.beats) else {})}   # captions and an app's buttons are at the bottom
+    if texts := [{"text": b.words, "clip": where[i][0], "at": where[i][1], "seconds": b.seconds, "size": size, "place": "auto"}
                  for i, b in enumerate(story.beats) if b.words]:
         last["texts"] = texts
     if high:
