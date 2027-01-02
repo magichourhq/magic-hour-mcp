@@ -123,13 +123,13 @@ class FilmBeat(BaseModel, extra="forbid"):
 
     @model_validator(mode="after")
     def once(self) -> "FilmBeat":
-        """No line on screen that says what the beat's caption says: three of five words the same. A name of one or two words may be both."""
-        letters = lambda words: "".join(filter(str.isalnum, words.lower()))
-        if self.words and self.says and self.captions:
-            heard = {letters(word) for word in self.says.split()}
-            new = lambda line: [word for word in line.split() if letters(word) not in heard]
-            same = lambda line: letters(line) in letters(self.says) or len(new(line)) <= 0.4 * len(line.split()) and not re.search(r"\d", "".join(new(line)))   # $12, heard as twelve dollars, stays
-            self.words = "\n".join(line for line in self.words.split("\n") if len(line.split()) < 3 or not same(line)) or None
+        """Drop a line that repeats the entire caption. A shorter title can share its words with a longer sentence."""
+        if self.words and self.captions:
+            def words(text: str) -> list[str]:
+                return text.casefold().rstrip(" .!?…。！？").split()
+
+            caption = words(" ".join(self.captions))
+            self.words = "\n".join(line for line in self.words.split("\n") if len(line.split()) < 3 or words(line) != caption) or None
         return self
 
 
