@@ -87,6 +87,25 @@ function projectUrls(project: Record<string, unknown>): string[] {
   });
 }
 
+function matchRefreshedPaths(
+  previous: Record<string, unknown>, next: Record<string, unknown>,
+  previousPaths: string[], nextPaths: (string | null)[],
+): (string | null)[] {
+  const id = previous.id;
+  const previousUrls = previous.exact_download_urls;
+  const nextUrls = next.exact_download_urls;
+  if (typeof id !== "string" || !id || id.includes("/") || next.id !== id
+    || previous.project_type !== "video" || next.project_type !== "video"
+    || previous.status !== "complete" || next.status !== "complete"
+    || !Array.isArray(previousUrls) || previousUrls.length !== 1
+    || !Array.isArray(nextUrls) || nextUrls.length !== 1
+    || nextPaths[0] !== `/${id}/original.mp4`) {
+    return nextPaths;
+  }
+  const [previousPath] = previousPaths;
+  return previousPath === `/${id}/video.mp4` || previousPath === `/${id}/output.mp4` ? [previousPath] : nextPaths;
+}
+
 function receiveToolOutput(current: ResultState, toolOutput: unknown, readOrigin: string): ResultState {
   const previous = record(current.toolOutput);
   const next = record(toolOutput);
@@ -99,7 +118,7 @@ function receiveToolOutput(current: ResultState, toolOutput: unknown, readOrigin
     const previousPaths = projectUrls(previous).map((url) => new URL(url).pathname);
     const selectedPath = previousPaths[current.selectedOutput];
     if (selectedPath) {
-      const nextPaths = projectUrls(next).map((url) => new URL(url).pathname);
+      const nextPaths = matchRefreshedPaths(previous, next, previousPaths, projectUrls(next).map((url) => new URL(url).pathname));
       if (previousPaths.filter((path) => path === selectedPath).length !== 1 || nextPaths.filter((path) => path === selectedPath).length !== 1) {
         return { ...current, pendingRead: null, feedback: { message: "Could not match this output. Your selection is unchanged.", action: "preview" } };
       }
@@ -442,7 +461,9 @@ export default function App() {
       if (activeRead.current !== request) return true;
       const candidate = record(response.structuredContent);
       const refreshedUrls = Array.isArray(candidate.exact_download_urls) ? candidate.exact_download_urls.map(safeMediaUrl) : [];
-      const refreshedPaths = refreshedUrls.map((url) => url ? new URL(url).pathname : null);
+      const refreshedPaths = matchRefreshedPaths(
+        project, candidate, originalPaths, refreshedUrls.map((url) => url ? new URL(url).pathname : null),
+      );
       if (response.isError || candidate.id !== id || candidate.project_type !== projectType
         || (refreshing && !(candidate.status === "complete" && refreshedPaths.length > 0 && !refreshedPaths.includes(null)
           && new Set(originalPaths).size === originalPaths.length
