@@ -79,6 +79,7 @@ from .project_result_app import (
 )
 from .tool_logging import ToolCallLoggingMiddleware
 from .film_plan import register_film_plan
+from .tool_list_compression import ToolListCompressionMiddleware
 from .tool_profiles import ToolProfileMiddleware
 from .workflow_guidance import register_workflow_guidance
 
@@ -2176,6 +2177,7 @@ middleware = [
         allow_headers=["mcp-protocol-version", "mcp-session-id", "Authorization", "Content-Type"],
         expose_headers=["mcp-session-id"],
     ),
+    Middleware(ToolListCompressionMiddleware),
 ]
 
 # Path "/" preserves the existing repo convention: standalone dev runs at root,
