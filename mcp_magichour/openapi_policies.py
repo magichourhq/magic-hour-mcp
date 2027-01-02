@@ -174,29 +174,29 @@ API_TOOL_METADATA = {
     ("POST", "/v1/character-replace"): (
         "replace_character_in_video",
         "Replace character in video",
-        "Replaces a subject in a video with a character from a reference image, or transfers the "
-        "video's motion onto that character. Use it, not swap_face_in_video, to put a person from a "
-        "photo into a video when their hair, skin or build differ a lot from the person in the video: "
-        "a face swap keeps the video person's hair and skin. The whole person is replaced, so the "
-        "clothes may change to the photo's; tell the user. For one of several people, use replace mode "
-        "with point selection (wan-animate or minimax-h3 only) at that person's position in the first "
-        "frame of the chosen range, not auto: with auto the model chooses the person. One person per "
-        "call: run it again on the result for a second person. Head swap in a video with one person "
-        "(the user's face and hair, everything else kept): trim_video to the wanted part, "
-        "get_first_frame, swap_head_in_photo on that frame, then this tool in animate mode with the "
-        "head-swapped frame as the picture: the clothes, room, motion and sound stay. Starts a "
-        "background job that costs credits; returns a project id for wait_for_video_project.",
+        "Replaces the whole person in a video using a reference image, or transfers the video's "
+        "motion to that character. Warn that replacement can change clothing. For face-only edits "
+        "or a new identity with the source body and outfit kept, use swap_face_in_video even if "
+        "hair, skin tone or build differ. If unclear, ask what should change before spending credits. "
+        "For one of several people, use replace mode and point selection (wan-animate or minimax-h3 only) "
+        "on that person in the range's first frame. Auto picks the person. Replace one person per call. "
+        "For an explicit face-and-hair change in a single-person video, use trim_video, get_first_frame "
+        "and swap_head_in_photo, then use this tool in animate mode with the edited frame as the "
+        "reference to keep clothes, scene, motion and sound. "
+        "Starts a job that costs credits. Pass its project ID to wait_for_video_project.",
     ),
     ("POST", "/v1/face-swap"): (
         "swap_face_in_video",
         "Swap face in video",
         "Swaps faces in an existing video: all faces with a reference image, or selected faces "
-        "using detect_faces results. It changes the face only: hair, skin tone and build stay those "
-        "of the person in the video. Before you use it, compare the photo with a frame of the video. "
-        "If the hair (colour, length, curl) or skin tone differ, the result does not look like the "
-        "photo's person (in testing, dark curly hair onto a blonde woman was not recognisable): when "
-        "replace_character_in_video is listed, use it instead, even when the user says 'face' (its "
-        "head swap route for one person, point selection for one of several). "
+        "using detect_faces results. Use this for a face-only edit or when the user wants to change "
+        "identity while keeping the source person's body and outfit. Honor requests to preserve props "
+        "and the scene. The source person's hair, skin tone and build stay. Differences from the "
+        "reference can affect resemblance but do not change "
+        "the requested scope. Use replace_character_in_video for a requested whole-person change, "
+        "or follow its head swap workflow when the user explicitly wants both face and hair changed "
+        "in a video with one person. If the desired scope is unclear, ask which parts should change "
+        "before starting a job that costs credits. "
         "When mapping individual faces, map every face crop of the chosen person: detection lists "
         "one person more than once when the head turns, and an unmapped crop keeps the old face. "
         "Starts a background job that costs credits; returns a project id for wait_for_video_project.",
