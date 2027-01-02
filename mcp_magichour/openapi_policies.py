@@ -204,8 +204,8 @@ API_TOOL_METADATA = {
     ("POST", "/v1/image-to-video"): (
         "create_video_from_image",
         "Create video from image",
-        "Use a still image as the first frame and describe what should move: one shot. For an ad or a reel about what "
-        "it shows, call plan_film if listed. There is no "
+        "Animate one still image as the first frame. Describe the motion. "
+        "For one clip per photo use plan_photo_set if listed. For an ad or reel use plan_film if listed. There is no "
         "aspect_ratio setting; the video's shape comes from the image. If the user wants a shape "
         "for where the video will be used (9:16 for TikTok, Reels, Shorts or Stories) and the "
         "image is a different shape, say so and offer to reframe it first with edit_image. "

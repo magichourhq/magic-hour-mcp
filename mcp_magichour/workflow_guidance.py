@@ -69,7 +69,8 @@ WORKFLOWS = {
             "Call replace_character_in_video, then wait_for_video_project with the returned id if no video card appears.",
         ],
         "example_request": "Replace the person in my video with this robot. Keep the background, the movement and the sound.",
-        "follow_up": "To replace a second person, run it again on the accepted result.",
+        "follow_up": "For separate versions, pair each new character image with the original video and the same time range. "
+        "To replace a second person in one version, start from the accepted result.",
         "review": "Check that the right person was replaced, that the new character looks like the picture, and that hands, movement and "
         "background hold up through the whole clip. The clothes may change to the ones in the picture. Obtain permission for the likenesses used.",
     },
@@ -104,6 +105,8 @@ WORKFLOWS = {
         "models_and_costs_url": f"{DOCS}/api-reference/models#video-credit-costs",
         "creation_tool": "create_video_from_image",
         "steps": [
+            "For one clip per photo, quote the new photos with plan_photo_set if listed. For a new recipe, make one "
+            "sample with permission and wait for approval of the rest. Count the sample toward the total.",
             "Use the approved photo as the first frame. In ChatGPT, pass the attachment directly in image without a separate upload. "
             "For an existing upload or a direct image URL, use assets.image_file_path.",
             "The photo sets the video's shape. If it differs from the requested framing, offer to reframe it with edit_image first. "
@@ -114,7 +117,8 @@ WORKFLOWS = {
             "(the next clip or assemble_film in a plan_film plan), call wait_for_video_project with the returned id.",
         ],
         "example_request": "Turn this product photo into a five-second Instagram Reel. Push in slowly and keep the label in focus.",
-        "follow_up": "Keep the accepted footage for captions, lip sync or later editing. For a new shot, reuse the same reference image.",
+        "follow_up": "Keep the accepted footage for captions, lip sync or later editing. For a new shot, reuse the same reference image. "
+        "For a new photo set, carry over the approved motion, model, resolution, seconds and audio. Recheck the price before creating clips.",
         "review": "Check the first and last frames and the motion between them. Look for changes to faces, anatomy, product shape, labels and lighting. "
         "Use a separate editing step for exact text.",
     },
