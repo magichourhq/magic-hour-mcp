@@ -1279,7 +1279,14 @@ def _register_media_fetch_tool(mcp: FastMCP, media_type: ProjectType) -> None:
         if project_id:
             async with _pooled("api", build_api_client) as client:
                 project = await _read_project(client, media_type, project_id)
-            urls = _project_download_urls(project) if project.get("status") == "complete" else []
+            status = project.get("status")
+            if status in ("queued", "rendering"):
+                raise ToolError(
+                    f"This project is {status}. Use wait_for_{media_type}_project with id set to the same project_id. "
+                    "Do not submit the generation again. Keep any original download_url and output_index "
+                    "when fetching the completed result."
+                )
+            urls = _project_download_urls(project) if status == "complete" else []
             if not urls:
                 raise ToolError("This project has no completed download. Check the same project for updates.")
             if download_url is not None:
